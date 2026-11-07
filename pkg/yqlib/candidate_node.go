@@ -495,6 +495,7 @@ func (n *CandidateNode) UpdateFrom(other *CandidateNode, prefs assignPreferences
 		// source's style, as a raw expression is only written as such with its decoded style
 		n.Style = other.Style
 	}
+	normaliseEmptyCollectionMapKeyComment(n)
 }
 
 func (n *CandidateNode) UpdateAttributesFrom(other *CandidateNode, prefs assignPreferences) {
