@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"errors"
+	"io"
 
 	"github.com/mikefarah/yq/v4/pkg/yqlib"
 	"github.com/spf13/cobra"
@@ -58,6 +59,9 @@ func evaluateAll(cmd *cobra.Command, args []string) (cmdError error) {
 	}
 
 	out := cmd.OutOrStdout()
+	if quiet {
+		out = io.Discard
+	}
 
 	if writeInplace {
 		// only use colours if its forced
@@ -137,6 +141,8 @@ func evaluateAll(cmd *cobra.Command, args []string) (cmdError error) {
 	completedSuccessfully = err == nil
 
 	if err == nil && exitStatus && !printer.PrintedAnything() {
+		// with --quiet the exit status is the whole answer
+		cmd.SilenceErrors = quiet
 		return errors.New("no matches found")
 	}
 
