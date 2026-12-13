@@ -1,3 +1,8 @@
+4.55.1:
+  - Added jq-style `startswith(str)` and `endswith(str)` operators (#2990) Thanks @eliasehmann
+  - Fixed build workflow compatibility with the Go 1.27 scanner (#3035)
+  - Bumped dependencies
+
 4.54.3:
   - Fixed preservation of YAML aliases across documents within the same input stream, without leaking anchors between files (#2956) Thanks @ingydotnet
   - Restricted `--split-exp` output paths to the current directory by default. Use `--security-allow-write-any-path` with trusted input to restore the previous behaviour (#2965)
