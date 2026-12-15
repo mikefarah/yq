@@ -389,4 +389,20 @@ EOM
 
 }
 
+testLuaUnsafeScalars() {
+  cat >test.yml <<'EOL'
+x: !!float 'print("INJECTED") or 1'
+EOL
+
+  for command in e ea; do
+    result=$(./yq "$command" -o=lua '.' test.yml 2>&1)
+    assertEquals 1 "$?"
+    assertContains "$result" "--security-allow-unsafe-lua-scalars"
+
+    result=$(./yq "$command" -o=lua --security-allow-unsafe-lua-scalars '.' test.yml)
+    assertEquals 0 "$?"
+    assertContains "$result" 'print("INJECTED") or 1'
+  done
+}
+
 source ./scripts/shunit2
