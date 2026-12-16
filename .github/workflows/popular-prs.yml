@@ -35,7 +35,7 @@ jobs:
       MAINTAINER: mikefarah
     steps:
       - name: Score open PRs and label popular ones
-        uses: actions/github-script@d746ffe35508b1917358783b479e04febd2b8f71 # v9.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const threshold = parseInt(process.env.POPULAR_THRESHOLD, 10) || 4;
