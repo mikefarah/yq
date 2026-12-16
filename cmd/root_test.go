@@ -1,9 +1,72 @@
 package cmd
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mikefarah/yq/v4/pkg/yqlib"
 )
+
+func TestAliasExpansionLimitFlag(t *testing.T) {
+	previousSecurity := yqlib.ConfiguredSecurityPreferences
+	previousOutputFormat, previousIndent := outputFormat, indent
+	defer func() {
+		yqlib.ConfiguredSecurityPreferences = previousSecurity
+		outputFormat, indent = previousOutputFormat, previousIndent
+	}()
+	for _, scenario := range []struct {
+		name     string
+		args     []string
+		document string
+		expected string
+		err      string
+	}{
+		{"default", []string{"-o=json", "-I=0"}, "a: &a [x, y]\nb: *a\n", "{\"a\":[\"x\",\"y\"],\"b\":[\"x\",\"y\"]}\n", ""},
+		{"zero without aliases", []string{"-o=json", "-I=0", "--security-max-alias-expansion-nodes=0"}, "a: x\n", "{\"a\":\"x\"}\n", ""},
+		{"lower limit", []string{"-o=json", "--security-max-alias-expansion-nodes=2"}, "a: &a [x, y]\nb: *a\n", "", "YAML alias expansion exceeds limit of 2 nodes"},
+		{"lower properties limit", []string{"-o=props", "--security-max-alias-expansion-nodes=2"}, "a: &a [x, y]\nb: *a\n", "", "YAML alias expansion exceeds limit of 2 nodes"},
+		{"lower explode limit", []string{"--security-max-alias-expansion-nodes=2", "explode(.)"}, "a: &a [x, y]\nb: *a\n", "", "YAML alias expansion exceeds limit of 2 nodes"},
+		{"lower expression encoding limit", []string{"--security-max-alias-expansion-nodes=2", "to_json(0)"}, "a: &a [x, y]\nb: *a\n", "", "YAML alias expansion exceeds limit of 2 nodes"},
+		{"exact limit", []string{"-o=json", "-I=0", "--security-max-alias-expansion-nodes=3"}, "a: &a [x, y]\nb: *a\n", "{\"a\":[\"x\",\"y\"],\"b\":[\"x\",\"y\"]}\n", ""},
+		{"disabled", []string{"-o=props", "--security-max-alias-expansion-nodes", "-1"}, "a: &a [x, y]\nb: *a\n", "a.0 = x\na.1 = y\nb.0 = x\nb.1 = y\n", ""},
+		{"cycle with disabled limit", []string{"-o=json", "--security-max-alias-expansion-nodes=-1"}, "a: &a [*a]\n", "", "cannot expand cyclic YAML alias"},
+		{"invalid limit", []string{"--security-max-alias-expansion-nodes=-2"}, "a: x\n", "", "--security-max-alias-expansion-nodes must be -1 or greater"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			for _, arg := range scenario.args {
+				if (arg == "-o=json" || arg == "to_json(0)") && yqlib.NewJSONEncoder(yqlib.ConfiguredJSONPreferences) == nil {
+					t.Skip("no support for JSON output")
+				}
+				if arg == "-o=props" && yqlib.NewPropertiesEncoder(yqlib.ConfiguredPropertiesPreferences) == nil {
+					t.Skip("no support for properties output")
+				}
+			}
+			file := filepath.Join(t.TempDir(), "input.yml")
+			if err := os.WriteFile(file, []byte(scenario.document), 0600); err != nil {
+				t.Fatal(err)
+			}
+			command := New()
+			command.SilenceErrors = true
+			command.SilenceUsage = true
+			var output bytes.Buffer
+			command.SetOut(&output)
+			command.SetArgs(append(append([]string{"eval"}, scenario.args...), file))
+			err := command.Execute()
+			if scenario.err == "" && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if scenario.err != "" && (err == nil || err.Error() != scenario.err) {
+				t.Fatalf("expected error %q, got %v", scenario.err, err)
+			}
+			if output.String() != scenario.expected {
+				t.Fatalf("expected output %q, got %q", scenario.expected, output.String())
+			}
+		})
+	}
+}
 
 func TestNewRuneVar(t *testing.T) {
 	var r rune

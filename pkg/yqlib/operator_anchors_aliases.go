@@ -7,6 +7,71 @@ import (
 
 var showMergeAnchorToSpecWarning = true
 
+type aliasExpansionSize struct {
+	nodes    uint64
+	expanded uint64
+}
+
+func checkAliasExpansion(node *CandidateNode) error {
+	limit := ConfiguredSecurityPreferences.MaxAliasExpansionNodes
+	if limit < -1 {
+		return fmt.Errorf("alias expansion limit must be -1 or greater")
+	}
+	ceiling := uint64(1)
+	if limit >= 0 {
+		ceiling = uint64(limit) + 1
+	}
+	add := func(first, second uint64) uint64 {
+		if second > ceiling-first {
+			return ceiling
+		}
+		return first + second
+	}
+	cache := make(map[*CandidateNode]aliasExpansionSize)
+	visiting := make(map[*CandidateNode]bool)
+	var measure func(*CandidateNode) (aliasExpansionSize, error)
+	measure = func(current *CandidateNode) (aliasExpansionSize, error) {
+		if current == nil {
+			return aliasExpansionSize{}, nil
+		}
+		if visiting[current] {
+			return aliasExpansionSize{}, fmt.Errorf("cannot expand cyclic YAML alias")
+		}
+		if size, ok := cache[current]; ok {
+			return size, nil
+		}
+		visiting[current] = true
+		size := aliasExpansionSize{nodes: 1}
+		if current.Kind == AliasNode && current.Alias != nil {
+			target, err := measure(current.Alias)
+			if err != nil {
+				return size, err
+			}
+			size = aliasExpansionSize{nodes: target.nodes, expanded: target.nodes}
+		} else {
+			for _, child := range current.Content {
+				childSize, err := measure(child)
+				if err != nil {
+					return size, err
+				}
+				size.nodes = add(size.nodes, childSize.nodes)
+				size.expanded = add(size.expanded, childSize.expanded)
+			}
+		}
+		delete(visiting, current)
+		cache[current] = size
+		return size, nil
+	}
+	size, err := measure(node)
+	if err != nil {
+		return err
+	}
+	if limit >= 0 && size.expanded > uint64(limit) {
+		return fmt.Errorf("YAML alias expansion exceeds limit of %d nodes", limit)
+	}
+	return nil
+}
+
 func assignAliasOperator(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {
 
 	log.Debugf("AssignAlias operator!")
@@ -129,7 +194,11 @@ func explodeOperator(d *dataTreeNavigator, context Context, expressionNode *Expr
 			return Context{}, err
 		}
 		for childEl := rhs.MatchingNodes.Front(); childEl != nil; childEl = childEl.Next() {
-			err = explodeNode(childEl.Value.(*CandidateNode), context)
+			child := childEl.Value.(*CandidateNode)
+			if err = checkAliasExpansion(child); err != nil {
+				return Context{}, err
+			}
+			err = explodeNode(child, context)
 			if err != nil {
 				return Context{}, err
 			}

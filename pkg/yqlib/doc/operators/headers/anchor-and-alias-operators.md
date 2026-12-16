@@ -2,6 +2,8 @@
 
 Use the `alias` and `anchor` operators to read and write yaml aliases and anchors. The `explode` operator normalises a yaml file (dereference (or expands) aliases and remove anchor names).
 
+To prevent excessive memory use, `explode` and output formats that expand aliases reject documents when the estimated alias expansion exceeds 1,000,000 nodes, or when aliases form a cycle. Set `--security-max-alias-expansion-nodes` to change the limit; `-1` disables the count but still rejects cycles. Library users can set `yqlib.ConfiguredSecurityPreferences.MaxAliasExpansionNodes`. Disabling the limit is unsafe for untrusted input. The estimate is conservative and may count merge entries that are later overridden. YAML output retains aliases and is not subject to this limit unless `explode` is used.
+
 `yq` supports merge keys (like `<<: *blah`) from YAML 1.1. These are no longer part of the YAML 1.2 standard, but remain common in practice. Plain `<<:` keys are recognised as merge keys and round-trip as `<<:` without an explicit `!!merge` tag. When the source uses an explicit `!!merge` tag, that is preserved on output. Internally, when `yq` synthesises a `<<` map key (for example during merge operations), it tags the key as `!!merge` rather than `!!str`.
 
 

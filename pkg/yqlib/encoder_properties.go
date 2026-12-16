@@ -64,6 +64,9 @@ func (pe *propertiesEncoder) PrintLeadingContent(writer io.Writer, content strin
 }
 
 func (pe *propertiesEncoder) Encode(writer io.Writer, node *CandidateNode) error {
+	if err := checkAliasExpansion(node); err != nil {
+		return err
+	}
 
 	if node.Kind == ScalarNode {
 		return writeString(writer, node.Value+"\n")

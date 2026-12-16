@@ -343,6 +343,99 @@ func TestPrinterMultipleDocsJson(t *testing.T) {
 	test.AssertResult(t, expected, output.String())
 }
 
+const aliasBomb = `a: &a ["x","x","x","x","x","x","x","x","x"]
+b: &b [*a,*a,*a,*a,*a,*a,*a,*a,*a]
+c: &c [*b,*b,*b,*b,*b,*b,*b,*b,*b]
+d: &d [*c,*c,*c,*c,*c,*c,*c,*c,*c]
+e: &e [*d,*d,*d,*d,*d,*d,*d,*d,*d]
+f: &f [*e,*e,*e,*e,*e,*e,*e,*e,*e]
+g: &g [*f,*f,*f,*f,*f,*f,*f,*f,*f]
+`
+
+func TestPrinterAliasExpansion(t *testing.T) {
+	jsonPrefs := ConfiguredJSONPreferences.Copy()
+	jsonPrefs.Indent = 0
+	encoders := []struct {
+		name     string
+		encoder  func() Encoder
+		expected string
+	}{
+		{"json", func() Encoder { return NewJSONEncoder(jsonPrefs) }, "{\"a\":[\"x\",\"y\"],\"b\":[\"x\",\"y\"]}\n"},
+		{"properties", func() Encoder { return NewPropertiesEncoder(ConfiguredPropertiesPreferences) }, "a.0 = x\na.1 = y\nb.0 = x\nb.1 = y\n"},
+	}
+	for _, encoder := range encoders {
+		t.Run(encoder.name, func(t *testing.T) {
+			if encoder.encoder() == nil {
+				t.Skipf("no support for %s output format", encoder.name)
+			}
+			for _, input := range []struct {
+				name     string
+				document string
+				expected string
+				err      string
+			}{
+				{"ordinary alias", "a: &a [x, y]\nb: *a\n", encoder.expected, ""},
+				{"alias bomb", aliasBomb, "", "YAML alias expansion exceeds limit of 1000000 nodes"},
+			} {
+				t.Run(input.name, func(t *testing.T) {
+					var output bytes.Buffer
+					writer := bufio.NewWriter(&output)
+					printer := NewPrinter(encoder.encoder(), NewSinglePrinterWriter(writer))
+					documents, err := readDocuments(strings.NewReader(input.document), "sample.yml", 0, NewYamlDecoder(ConfiguredYamlPreferences))
+					if err != nil {
+						t.Fatal(err)
+					}
+					err = printer.PrintResults(documents)
+					if input.err != "" {
+						if err == nil || err.Error() != input.err {
+							t.Fatalf("expected error %q, got %v", input.err, err)
+						}
+					} else if err != nil {
+						t.Fatal(err)
+					}
+					if err := writer.Flush(); err != nil {
+						t.Fatal(err)
+					}
+					test.AssertResult(t, input.expected, output.String())
+				})
+			}
+			t.Run("direct encoder", func(t *testing.T) {
+				documents, err := readDocuments(strings.NewReader(aliasBomb), "sample.yml", 0, NewYamlDecoder(ConfiguredYamlPreferences))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var output bytes.Buffer
+				err = encoder.encoder().Encode(&output, documents.Front().Value.(*CandidateNode))
+				if err == nil || err.Error() != "YAML alias expansion exceeds limit of 1000000 nodes" {
+					t.Fatalf("expected alias expansion error, got %v", err)
+				}
+				if output.Len() != 0 {
+					t.Fatalf("unexpected output: %q", output.String())
+				}
+			})
+		})
+	}
+}
+
+func TestPrinterAliasBombYAML(t *testing.T) {
+	var output bytes.Buffer
+	writer := bufio.NewWriter(&output)
+	printer := NewSimpleYamlPrinter(writer, true, 2, false)
+	documents, err := readDocuments(strings.NewReader(aliasBomb), "sample.yml", 0, NewYamlDecoder(ConfiguredYamlPreferences))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := printer.PrintResults(documents); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output.String(), "&g") || !strings.Contains(output.String(), "*f") {
+		t.Fatalf("expected YAML anchors and aliases to remain intact: %s", output.String())
+	}
+}
+
 func TestPrinterNulSeparator(t *testing.T) {
 	var output bytes.Buffer
 	var writer = bufio.NewWriter(&output)

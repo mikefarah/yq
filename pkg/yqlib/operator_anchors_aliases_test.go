@@ -612,6 +612,168 @@ func TestAnchorAliasOperatorScenarios(t *testing.T) {
 	documentOperatorScenarios(t, "anchor-and-alias-operators", append(anchorOperatorScenarios, badAnchorOperatorScenarios...))
 }
 
+func TestExplodeRejectsAliasBomb(t *testing.T) {
+	testScenario(t, &expressionScenario{
+		description:   "reject excessive alias expansion",
+		document:      aliasBomb,
+		expression:    "explode(.)",
+		expectedError: "YAML alias expansion exceeds limit of 1000000 nodes",
+	})
+}
+
+func TestExplodeRejectsMergeAliasBomb(t *testing.T) {
+	document := `a: &a {value: x}
+b: &b {a: *a, b: *a, c: *a, d: *a, e: *a, f: *a, g: *a, h: *a, i: *a}
+c: &c {a: *b, b: *b, c: *b, d: *b, e: *b, f: *b, g: *b, h: *b, i: *b}
+d: &d {a: *c, b: *c, c: *c, d: *c, e: *c, f: *c, g: *c, h: *c, i: *c}
+e: &e {a: *d, b: *d, c: *d, d: *d, e: *d, f: *d, g: *d, h: *d, i: *d}
+f: &f {a: *e, b: *e, c: *e, d: *e, e: *e, f: *e, g: *e, h: *e, i: *e}
+g: &g {a: *f, b: *f, c: *f, d: *f, e: *f, f: *f, g: *f, h: *f, i: *f}
+root: {<<: *g}
+`
+	previous := ConfiguredYamlPreferences.FixMergeAnchorToSpec
+	defer func() { ConfiguredYamlPreferences.FixMergeAnchorToSpec = previous }()
+	for _, fixed := range []bool{false, true} {
+		ConfiguredYamlPreferences.FixMergeAnchorToSpec = fixed
+		testScenario(t, &expressionScenario{
+			description:   "reject excessive merge alias expansion",
+			document:      document,
+			expression:    "explode(.)",
+			expectedError: "YAML alias expansion exceeds limit of 1000000 nodes",
+		})
+	}
+}
+
+func TestEncodeRejectsAliasBomb(t *testing.T) {
+	for _, format := range []struct {
+		expression string
+		encoder    func() Encoder
+	}{
+		{"to_json", func() Encoder { return NewJSONEncoder(ConfiguredJSONPreferences) }},
+		{"to_props", func() Encoder { return NewPropertiesEncoder(ConfiguredPropertiesPreferences) }},
+	} {
+		if format.encoder() == nil {
+			continue
+		}
+		testScenario(t, &expressionScenario{
+			description:   "reject excessive alias expansion in " + format.expression,
+			document:      aliasBomb,
+			expression:    format.expression,
+			expectedError: "YAML alias expansion exceeds limit of 1000000 nodes",
+		})
+	}
+}
+
+func TestAliasExpansionCycle(t *testing.T) {
+	sequence := &CandidateNode{Kind: SequenceNode}
+	sequence.Content = []*CandidateNode{{Kind: AliasNode, Alias: sequence}}
+	if err := checkAliasExpansion(sequence); err == nil || err.Error() != "cannot expand cyclic YAML alias" {
+		t.Fatalf("expected cyclic alias error, got %v", err)
+	}
+}
+
+func TestAliasExpansionLimit(t *testing.T) {
+	leaf := &CandidateNode{Kind: ScalarNode}
+	branch := &CandidateNode{Kind: SequenceNode, Content: make([]*CandidateNode, 999)}
+	for index := range branch.Content {
+		branch.Content[index] = leaf
+	}
+	root := &CandidateNode{Kind: SequenceNode, Content: make([]*CandidateNode, 1000)}
+	for index := range root.Content {
+		root.Content[index] = branch
+	}
+	if err := checkAliasExpansion(root); err != nil {
+		t.Fatalf("large document without aliases: %v", err)
+	}
+	alias := &CandidateNode{Kind: AliasNode, Alias: root}
+	root.Content = root.Content[:999]
+	if err := checkAliasExpansion(alias); err != nil {
+		t.Fatalf("alias below limit: %v", err)
+	}
+	root.Content = append(root.Content, branch)
+	if err := checkAliasExpansion(alias); err == nil || err.Error() != "YAML alias expansion exceeds limit of 1000000 nodes" {
+		t.Fatalf("expected alias expansion error above limit, got %v", err)
+	}
+}
+
+func TestConfigurableAliasExpansionLimit(t *testing.T) {
+	previous := ConfiguredSecurityPreferences.MaxAliasExpansionNodes
+	defer func() { ConfiguredSecurityPreferences.MaxAliasExpansionNodes = previous }()
+	sequence := &CandidateNode{Kind: SequenceNode, Content: []*CandidateNode{{Kind: ScalarNode}, {Kind: ScalarNode}}}
+	alias := &CandidateNode{Kind: AliasNode, Alias: sequence}
+	for _, scenario := range []struct {
+		limit       int
+		expectedErr string
+	}{
+		{0, "YAML alias expansion exceeds limit of 0 nodes"},
+		{2, "YAML alias expansion exceeds limit of 2 nodes"},
+		{3, ""},
+		{4, ""},
+		{-1, ""},
+		{-2, "alias expansion limit must be -1 or greater"},
+	} {
+		ConfiguredSecurityPreferences.MaxAliasExpansionNodes = scenario.limit
+		err := checkAliasExpansion(alias)
+		if scenario.expectedErr == "" && err != nil {
+			t.Errorf("limit %d: unexpected error: %v", scenario.limit, err)
+		} else if scenario.expectedErr != "" && (err == nil || err.Error() != scenario.expectedErr) {
+			t.Errorf("limit %d: expected %q, got %v", scenario.limit, scenario.expectedErr, err)
+		}
+	}
+	ConfiguredSecurityPreferences.MaxAliasExpansionNodes = -1
+	sequence.Content = append(sequence.Content, alias)
+	if err := checkAliasExpansion(sequence); err == nil || err.Error() != "cannot expand cyclic YAML alias" {
+		t.Fatalf("disabled limit must still reject cycles, got %v", err)
+	}
+}
+
+func TestAliasExpansionLimitOverflow(t *testing.T) {
+	previous := ConfiguredSecurityPreferences.MaxAliasExpansionNodes
+	defer func() { ConfiguredSecurityPreferences.MaxAliasExpansionNodes = previous }()
+	root := &CandidateNode{Kind: ScalarNode}
+	for index := 0; index < 70; index++ {
+		root = &CandidateNode{Kind: SequenceNode, Content: []*CandidateNode{
+			{Kind: AliasNode, Alias: root},
+			{Kind: AliasNode, Alias: root},
+		}}
+	}
+	ConfiguredSecurityPreferences.MaxAliasExpansionNodes = int(^uint(0) >> 1)
+	if err := checkAliasExpansion(root); err == nil {
+		t.Fatal("expected expansion above the largest limit to be rejected")
+	}
+	ConfiguredSecurityPreferences.MaxAliasExpansionNodes = -1
+	if err := checkAliasExpansion(root); err != nil {
+		t.Fatalf("disabled limit: %v", err)
+	}
+}
+
+func TestAliasExpansionRaisedLimit(t *testing.T) {
+	previous := ConfiguredSecurityPreferences.MaxAliasExpansionNodes
+	defer func() { ConfiguredSecurityPreferences.MaxAliasExpansionNodes = previous }()
+	leaf := &CandidateNode{Kind: ScalarNode}
+	branch := &CandidateNode{Kind: SequenceNode, Content: make([]*CandidateNode, 999)}
+	for index := range branch.Content {
+		branch.Content[index] = leaf
+	}
+	root := &CandidateNode{Kind: SequenceNode, Content: make([]*CandidateNode, 1000)}
+	for index := range root.Content {
+		root.Content[index] = branch
+	}
+	alias := &CandidateNode{Kind: AliasNode, Alias: root}
+	ConfiguredSecurityPreferences.MaxAliasExpansionNodes = DefaultMaxAliasExpansionNodes
+	if err := checkAliasExpansion(alias); err == nil {
+		t.Fatal("expected expansion above the default limit to be rejected")
+	}
+	ConfiguredSecurityPreferences.MaxAliasExpansionNodes = DefaultMaxAliasExpansionNodes + 1
+	if err := checkAliasExpansion(alias); err != nil {
+		t.Fatalf("raised limit: %v", err)
+	}
+	ConfiguredSecurityPreferences.MaxAliasExpansionNodes = -1
+	if err := checkAliasExpansion(alias); err != nil {
+		t.Fatalf("disabled limit: %v", err)
+	}
+}
+
 func TestAnchorAliasOperatorAlignedToSpecScenarios(t *testing.T) {
 	ConfiguredYamlPreferences.FixMergeAnchorToSpec = true
 	for _, tt := range append(fixedAnchorOperatorScenarios, anchorOperatorScenarios...) {

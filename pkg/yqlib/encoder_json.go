@@ -37,6 +37,9 @@ func (je *jsonEncoder) PrintLeadingContent(_ io.Writer, _ string) error {
 }
 
 func (je *jsonEncoder) Encode(writer io.Writer, node *CandidateNode) error {
+	if err := checkAliasExpansion(node); err != nil {
+		return err
+	}
 	log.Debugf("I need to encode %v", NodeToString(node))
 	log.Debugf("kids %v", len(node.Content))
 
