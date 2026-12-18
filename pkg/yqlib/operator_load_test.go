@@ -2,10 +2,13 @@ package yqlib
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+const allowLoadAnyPathFlag = "--security-allow-load-any-path"
 
 func TestOpenLoadFileMissingPathError(t *testing.T) {
 	originalAllowLoadAnyPath := ConfiguredSecurityPreferences.AllowLoadAnyPath
@@ -80,6 +83,13 @@ func TestOpenLoadFileRestrictedToWorkingDirectory(t *testing.T) {
 		_ = file.Close()
 	}
 
+	internalAbsoluteFile := filepath.Join(workingDirectory, "local.txt")
+	file, err := openLoadFile(internalAbsoluteFile)
+	if err != nil {
+		t.Fatalf("expected internal absolute filename to be allowed: %v", err)
+	}
+	_ = file.Close()
+
 	for _, filename := range []string{"../outside.txt", outsideFile} {
 		if _, err := openLoadFile(filename); err == nil {
 			t.Errorf("expected %q to be rejected", filename)
@@ -94,8 +104,32 @@ func TestOpenLoadFileRestrictedToWorkingDirectory(t *testing.T) {
 		t.Error("expected symbolic link escaping the working directory to be rejected")
 	}
 
+	nestedDirectoryParent := filepath.Join(workingDirectory, "nested")
+	if err := os.WriteFile(filepath.Join(workingDirectory, "value.txt"), []byte("working"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nestedDirectoryParent, "value.txt"), []byte("nested"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	symlinkName = filepath.Join(workingDirectory, "directory-link")
+	if err := os.Symlink("nested/directory", symlinkName); err != nil {
+		t.Fatal(err)
+	}
+	file, err = openLoadFile("directory-link/../value.txt")
+	if err != nil {
+		t.Fatalf("expected symlink followed by dot-dot path to be allowed: %v", err)
+	}
+	contents, err := io.ReadAll(file)
+	_ = file.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(contents) != "nested" {
+		t.Errorf("symlink and dot-dot path resolved to %q, want %q", contents, "nested")
+	}
+
 	ConfiguredSecurityPreferences.AllowLoadAnyPath = true
-	file, err := openLoadFile(outsideFile)
+	file, err = openLoadFile(outsideFile)
 	if err != nil {
 		t.Fatalf("expected outside file to be allowed by security override: %v", err)
 	}
@@ -154,6 +188,7 @@ var loadScenarios = []expressionScenario{
 	},
 	{
 		description: "Simple example",
+		yqFlags:     allowLoadAnyPathFlag,
 		document:    `{myFile: "../../examples/thing.yml"}`,
 		expression:  `load(.myFile)`,
 		expected: []string{
@@ -163,6 +198,7 @@ var loadScenarios = []expressionScenario{
 	{
 		description:    "Replace node with referenced file",
 		subdescription: "Note that you can modify the filename in the load operator if needed.",
+		yqFlags:        allowLoadAnyPathFlag,
 		document:       `{something: {file: "thing.yml"}}`,
 		expression:     `.something |= load("../../examples/" + .file)`,
 		expected: []string{
@@ -172,6 +208,7 @@ var loadScenarios = []expressionScenario{
 	{
 		description:    "Replace _all_ nodes with referenced file",
 		subdescription: "Recursively match all the nodes (`..`) and then filter the ones that have a 'file' attribute. ",
+		yqFlags:        allowLoadAnyPathFlag,
 		document:       `{something: {file: "thing.yml"}, over: {here: [{file: "thing.yml"}]}}`,
 		expression:     `(.. | select(has("file"))) |= load("../../examples/" + .file)`,
 		expected: []string{
@@ -181,6 +218,7 @@ var loadScenarios = []expressionScenario{
 	{
 		description:    "Replace node with referenced file as string",
 		subdescription: "This will work for any text based file",
+		yqFlags:        allowLoadAnyPathFlag,
 		document:       `{something: {file: "thing.yml"}}`,
 		expression:     `.something |= load_str("../../examples/" + .file)`,
 		expected: []string{
@@ -190,6 +228,7 @@ var loadScenarios = []expressionScenario{
 	{
 		requiresFormat: "xml",
 		description:    "Load from XML",
+		yqFlags:        allowLoadAnyPathFlag,
 		document:       "cool: things",
 		expression:     `.more_stuff = load_xml("../../examples/small.xml")`,
 		expected: []string{
@@ -198,6 +237,7 @@ var loadScenarios = []expressionScenario{
 	},
 	{
 		description: "Load from Properties",
+		yqFlags:     allowLoadAnyPathFlag,
 		document:    "cool: things",
 		expression:  `.more_stuff = load_props("../../examples/small.properties")`,
 		expected: []string{
@@ -207,6 +247,7 @@ var loadScenarios = []expressionScenario{
 	{
 		description:    "Merge from properties",
 		subdescription: "This can be used as a convenient way to update a yaml document",
+		yqFlags:        allowLoadAnyPathFlag,
 		document:       "this:\n  is: from yaml\n  cool: ay\n",
 		expression:     `. *= load_props("../../examples/small.properties")`,
 		expected: []string{
@@ -215,6 +256,7 @@ var loadScenarios = []expressionScenario{
 	},
 	{
 		description: "Load from base64 encoded file",
+		yqFlags:     allowLoadAnyPathFlag,
 		document:    "cool: things",
 		expression:  `.more_stuff = load_base64("../../examples/base64.txt")`,
 		expected: []string{

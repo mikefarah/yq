@@ -26,11 +26,17 @@ func openLoadFile(filename string) (*os.File, error) {
 		return os.Open(filename) // #nosec G304 -- explicitly allowed by --security-allow-load-any-path
 	}
 
+	localName := filename
 	if filepath.IsAbs(filename) {
-		return nil, fmt.Errorf("path must stay within the current directory")
+		workingDirectory, err := os.Getwd()
+		if err != nil {
+			return nil, err
+		}
+		localName, err = filepath.Rel(workingDirectory, filename)
+		if err != nil {
+			return nil, fmt.Errorf("path must stay within the current directory")
+		}
 	}
-
-	localName := filepath.Clean(filename)
 	if !filepath.IsLocal(localName) {
 		return nil, fmt.Errorf("path must stay within the current directory")
 	}
