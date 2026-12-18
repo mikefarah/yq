@@ -435,6 +435,7 @@ Flags:
   -P, --prettyPrint                     pretty print, shorthand for '... style = ""'
       --properties-array-brackets       use [x] in array paths (e.g. for SpringBoot)
       --properties-separator string     separator to use between keys and values (default " = ")
+      --security-allow-load-any-path    Allow load operators to access paths outside the current directory.
       --security-allow-write-any-path   Allow split-exp to write to paths outside the current directory.
       --security-disable-env-ops        Disable env related operations.
       --security-disable-file-ops       Disable file related operations (e.g. load)

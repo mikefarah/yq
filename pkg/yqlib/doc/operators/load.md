@@ -50,6 +50,8 @@ bXkgc2VjcmV0IGNoaWxsaSByZWNpcGUgaXMuLi4u
 ## Disabling file operators
 If required, you can use the `--security-disable-file-ops` to disable file operations.
 
+Load operators only read paths within the current working directory by default. Use
+`--security-allow-load-any-path` to allow paths outside the current directory.
 
 ## Simple example
 Given a sample.yml file of:

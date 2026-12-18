@@ -1,8 +1,106 @@
 package yqlib
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 )
+
+func TestOpenLoadFileMissingPathError(t *testing.T) {
+	originalAllowLoadAnyPath := ConfiguredSecurityPreferences.AllowLoadAnyPath
+	ConfiguredSecurityPreferences.AllowLoadAnyPath = false
+	t.Cleanup(func() {
+		ConfiguredSecurityPreferences.AllowLoadAnyPath = originalAllowLoadAnyPath
+	})
+
+	for _, filename := range []string{"nonexistent-yq-load-test", "./nonexistent-yq-load-test/file"} {
+		t.Run(filename, func(t *testing.T) {
+			original, originalErr := os.Open(filename)
+			if originalErr == nil {
+				_ = original.Close()
+				t.Fatalf("expected %q to be missing", filename)
+			}
+			file, err := openLoadFile(filename)
+			if err == nil {
+				_ = file.Close()
+				t.Fatalf("expected an error opening %q", filename)
+			}
+			if err.Error() != originalErr.Error() {
+				t.Errorf("error = %q, want %q", err, originalErr)
+			}
+			if !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("error %v does not wrap os.ErrNotExist", err)
+			}
+		})
+	}
+}
+
+func TestOpenLoadFileRestrictedToWorkingDirectory(t *testing.T) {
+	originalAllowLoadAnyPath := ConfiguredSecurityPreferences.AllowLoadAnyPath
+	originalWorkingDirectory, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tempDirectory := t.TempDir()
+	workingDirectory := filepath.Join(tempDirectory, "working")
+	if err := os.Mkdir(workingDirectory, 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workingDirectory, "local.txt"), []byte("local"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	nestedDirectory := filepath.Join(workingDirectory, "nested", "directory")
+	if err := os.MkdirAll(nestedDirectory, 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nestedDirectory, "nested.txt"), []byte("nested"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	outsideFile := filepath.Join(tempDirectory, "outside.txt")
+	if err := os.WriteFile(outsideFile, []byte("outside"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(workingDirectory); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		ConfiguredSecurityPreferences.AllowLoadAnyPath = originalAllowLoadAnyPath
+		if err := os.Chdir(originalWorkingDirectory); err != nil {
+			t.Errorf("failed to restore working directory: %v", err)
+		}
+	}()
+	ConfiguredSecurityPreferences.AllowLoadAnyPath = false
+
+	for _, filename := range []string{"local.txt", "nested/directory/nested.txt"} {
+		file, err := openLoadFile(filename)
+		if err != nil {
+			t.Fatalf("expected %q to be allowed: %v", filename, err)
+		}
+		_ = file.Close()
+	}
+
+	for _, filename := range []string{"../outside.txt", outsideFile} {
+		if _, err := openLoadFile(filename); err == nil {
+			t.Errorf("expected %q to be rejected", filename)
+		}
+	}
+
+	symlinkName := filepath.Join(workingDirectory, "outside-link.txt")
+	if err := os.Symlink(outsideFile, symlinkName); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openLoadFile("outside-link.txt"); err == nil {
+		t.Error("expected symbolic link escaping the working directory to be rejected")
+	}
+
+	ConfiguredSecurityPreferences.AllowLoadAnyPath = true
+	file, err := openLoadFile(outsideFile)
+	if err != nil {
+		t.Fatalf("expected outside file to be allowed by security override: %v", err)
+	}
+	_ = file.Close()
+}
 
 var loadScenarios = []expressionScenario{
 	{
@@ -126,6 +224,12 @@ var loadScenarios = []expressionScenario{
 }
 
 func TestLoadScenarios(t *testing.T) {
+	originalAllowLoadAnyPath := ConfiguredSecurityPreferences.AllowLoadAnyPath
+	ConfiguredSecurityPreferences.AllowLoadAnyPath = true
+	defer func() {
+		ConfiguredSecurityPreferences.AllowLoadAnyPath = originalAllowLoadAnyPath
+	}()
+
 	for _, tt := range loadScenarios {
 		testScenario(t, &tt)
 	}
