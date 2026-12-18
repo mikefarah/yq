@@ -8,26 +8,39 @@ import (
 var showMergeAnchorToSpecWarning = true
 
 type aliasExpansionSize struct {
-	nodes    uint64
-	expanded uint64
+	nodes       uint64
+	expanded    uint64
+	scalarBytes uint64
+	hasAliases  bool
 }
 
 func checkAliasExpansion(node *CandidateNode) error {
-	limit := ConfiguredSecurityPreferences.MaxAliasExpansionNodes
+	limit := ConfiguredSecurityPreferences.EffectiveMaxAliasExpansionNodes()
 	if limit < -1 {
 		return fmt.Errorf("alias expansion limit must be -1 or greater")
 	}
-	ceiling := uint64(1)
-	if limit >= 0 {
-		ceiling = uint64(limit) + 1
+	byteLimit := ConfiguredSecurityPreferences.EffectiveMaxAliasExpansionBytes()
+	if byteLimit < -1 {
+		return fmt.Errorf("alias expansion byte limit must be -1 or greater")
 	}
-	add := func(first, second uint64) uint64 {
+	if limit == -1 {
+		byteLimit = -1
+	}
+	nodeCeiling := ^uint64(0)
+	if limit >= 0 {
+		nodeCeiling = uint64(limit) + 1
+	}
+	byteCeiling := ^uint64(0)
+	if byteLimit >= 0 {
+		byteCeiling = uint64(byteLimit) + 1
+	}
+	add := func(first, second uint64, ceiling uint64) uint64 {
 		if second > ceiling-first {
 			return ceiling
 		}
 		return first + second
 	}
-	cache := make(map[*CandidateNode]aliasExpansionSize)
+	targetCache := make(map[*CandidateNode]aliasExpansionSize)
 	visiting := make(map[*CandidateNode]bool)
 	var measure func(*CandidateNode) (aliasExpansionSize, error)
 	measure = func(current *CandidateNode) (aliasExpansionSize, error) {
@@ -37,29 +50,40 @@ func checkAliasExpansion(node *CandidateNode) error {
 		if visiting[current] {
 			return aliasExpansionSize{}, fmt.Errorf("cannot expand cyclic YAML alias")
 		}
-		if size, ok := cache[current]; ok {
-			return size, nil
-		}
 		visiting[current] = true
 		size := aliasExpansionSize{nodes: 1}
+		if current.Kind == ScalarNode {
+			size.scalarBytes = uint64(len(current.Value))
+		}
 		if current.Kind == AliasNode && current.Alias != nil {
-			target, err := measure(current.Alias)
-			if err != nil {
-				return size, err
+			target, ok := targetCache[current.Alias]
+			if !ok {
+				var err error
+				target, err = measure(current.Alias)
+				if err != nil {
+					return size, err
+				}
+				targetCache[current.Alias] = target
 			}
-			size = aliasExpansionSize{nodes: target.nodes, expanded: target.nodes}
+			size = aliasExpansionSize{
+				nodes:       target.nodes,
+				expanded:    add(target.nodes, target.expanded, nodeCeiling),
+				scalarBytes: target.scalarBytes,
+				hasAliases:  true,
+			}
 		} else {
 			for _, child := range current.Content {
 				childSize, err := measure(child)
 				if err != nil {
 					return size, err
 				}
-				size.nodes = add(size.nodes, childSize.nodes)
-				size.expanded = add(size.expanded, childSize.expanded)
+				size.nodes = add(size.nodes, childSize.nodes, ^uint64(0))
+				size.expanded = add(size.expanded, childSize.expanded, nodeCeiling)
+				size.scalarBytes = add(size.scalarBytes, childSize.scalarBytes, byteCeiling)
+				size.hasAliases = size.hasAliases || childSize.hasAliases
 			}
 		}
 		delete(visiting, current)
-		cache[current] = size
 		return size, nil
 	}
 	size, err := measure(node)
@@ -67,7 +91,10 @@ func checkAliasExpansion(node *CandidateNode) error {
 		return err
 	}
 	if limit >= 0 && size.expanded > uint64(limit) {
-		return fmt.Errorf("YAML alias expansion exceeds limit of %d nodes", limit)
+		return fmt.Errorf("YAML alias expansion exceeds limit of %d nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)", limit)
+	}
+	if byteLimit >= 0 && size.hasAliases && size.scalarBytes > uint64(byteLimit) {
+		return fmt.Errorf("YAML alias expansion exceeds estimated scalar data limit of %d bytes; use --security-max-alias-expansion-bytes=-1 or --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)", byteLimit)
 	}
 	return nil
 }

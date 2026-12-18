@@ -26,14 +26,18 @@ func TestAliasExpansionLimitFlag(t *testing.T) {
 	}{
 		{"default", []string{"-o=json", "-I=0"}, "a: &a [x, y]\nb: *a\n", "{\"a\":[\"x\",\"y\"],\"b\":[\"x\",\"y\"]}\n", ""},
 		{"zero without aliases", []string{"-o=json", "-I=0", "--security-max-alias-expansion-nodes=0"}, "a: x\n", "{\"a\":\"x\"}\n", ""},
-		{"lower limit", []string{"-o=json", "--security-max-alias-expansion-nodes=2"}, "a: &a [x, y]\nb: *a\n", "", "YAML alias expansion exceeds limit of 2 nodes"},
-		{"lower properties limit", []string{"-o=props", "--security-max-alias-expansion-nodes=2"}, "a: &a [x, y]\nb: *a\n", "", "YAML alias expansion exceeds limit of 2 nodes"},
-		{"lower explode limit", []string{"--security-max-alias-expansion-nodes=2", "explode(.)"}, "a: &a [x, y]\nb: *a\n", "", "YAML alias expansion exceeds limit of 2 nodes"},
-		{"lower expression encoding limit", []string{"--security-max-alias-expansion-nodes=2", "to_json(0)"}, "a: &a [x, y]\nb: *a\n", "", "YAML alias expansion exceeds limit of 2 nodes"},
+		{"zero byte limit", []string{"-o=json", "--security-max-alias-expansion-bytes=0"}, "a: &a [x]\nb: *a\n", "", "YAML alias expansion exceeds estimated scalar data limit of 0 bytes; use --security-max-alias-expansion-bytes=-1 or --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"},
+		{"lower byte limit", []string{"-o=json", "-I=0", "--security-max-alias-expansion-bytes=3"}, "a: &a [x, y]\nb: *a\n", "", "YAML alias expansion exceeds estimated scalar data limit of 3 bytes; use --security-max-alias-expansion-bytes=-1 or --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"},
+		{"lower limit", []string{"-o=json", "--security-max-alias-expansion-nodes=2"}, "a: &a [x, y]\nb: *a\n", "", "YAML alias expansion exceeds limit of 2 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"},
+		{"lower properties limit", []string{"-o=props", "--security-max-alias-expansion-nodes=2"}, "a: &a [x, y]\nb: *a\n", "", "YAML alias expansion exceeds limit of 2 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"},
+		{"lower explode limit", []string{"--security-max-alias-expansion-nodes=2", "explode(.)"}, "a: &a [x, y]\nb: *a\n", "", "YAML alias expansion exceeds limit of 2 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"},
+		{"lower expression encoding limit", []string{"--security-max-alias-expansion-nodes=2", "to_json(0)"}, "a: &a [x, y]\nb: *a\n", "", "YAML alias expansion exceeds limit of 2 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"},
 		{"exact limit", []string{"-o=json", "-I=0", "--security-max-alias-expansion-nodes=3"}, "a: &a [x, y]\nb: *a\n", "{\"a\":[\"x\",\"y\"],\"b\":[\"x\",\"y\"]}\n", ""},
 		{"disabled", []string{"-o=props", "--security-max-alias-expansion-nodes", "-1"}, "a: &a [x, y]\nb: *a\n", "a.0 = x\na.1 = y\nb.0 = x\nb.1 = y\n", ""},
+		{"byte limit disabled", []string{"-o=json", "-I=0", "--security-max-alias-expansion-bytes=-1"}, "a: &a [x, y]\nb: *a\n", "{\"a\":[\"x\",\"y\"],\"b\":[\"x\",\"y\"]}\n", ""},
 		{"cycle with disabled limit", []string{"-o=json", "--security-max-alias-expansion-nodes=-1"}, "a: &a [*a]\n", "", "cannot expand cyclic YAML alias"},
 		{"invalid limit", []string{"--security-max-alias-expansion-nodes=-2"}, "a: x\n", "", "--security-max-alias-expansion-nodes must be -1 or greater"},
+		{"invalid byte limit", []string{"--security-max-alias-expansion-bytes=-2"}, "a: x\n", "", "--security-max-alias-expansion-bytes must be -1 or greater"},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			for _, arg := range scenario.args {

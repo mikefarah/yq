@@ -34,6 +34,9 @@ func (pe *shellVariablesEncoder) PrintLeadingContent(_ io.Writer, _ string) erro
 }
 
 func (pe *shellVariablesEncoder) Encode(writer io.Writer, node *CandidateNode) error {
+	if err := checkAliasExpansion(node); err != nil {
+		return err
+	}
 
 	mapKeysToStrings(node)
 	err := pe.doEncode(&writer, node, "")

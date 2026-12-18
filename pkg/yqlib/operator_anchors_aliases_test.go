@@ -1,6 +1,8 @@
 package yqlib
 
 import (
+	"bytes"
+	"strings"
 	"testing"
 )
 
@@ -617,7 +619,7 @@ func TestExplodeRejectsAliasBomb(t *testing.T) {
 		description:   "reject excessive alias expansion",
 		document:      aliasBomb,
 		expression:    "explode(.)",
-		expectedError: "YAML alias expansion exceeds limit of 1000000 nodes",
+		expectedError: "YAML alias expansion exceeds limit of 1000000 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)",
 	})
 }
 
@@ -639,7 +641,7 @@ root: {<<: *g}
 			description:   "reject excessive merge alias expansion",
 			document:      document,
 			expression:    "explode(.)",
-			expectedError: "YAML alias expansion exceeds limit of 1000000 nodes",
+			expectedError: "YAML alias expansion exceeds limit of 1000000 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)",
 		})
 	}
 }
@@ -659,8 +661,110 @@ func TestEncodeRejectsAliasBomb(t *testing.T) {
 			description:   "reject excessive alias expansion in " + format.expression,
 			document:      aliasBomb,
 			expression:    format.expression,
-			expectedError: "YAML alias expansion exceeds limit of 1000000 nodes",
+			expectedError: "YAML alias expansion exceeds limit of 1000000 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)",
 		})
+	}
+}
+
+func TestDirectEncodersRejectAliasBomb(t *testing.T) {
+	encoders := []struct {
+		name    string
+		encoder func() Encoder
+	}{
+		{"kyaml", func() Encoder { return NewKYamlEncoder(ConfiguredKYamlPreferences) }},
+		{"shell variables", func() Encoder { return NewShellVariablesEncoder() }},
+	}
+	for _, format := range encoders {
+		t.Run(format.name, func(t *testing.T) {
+			documents, err := readDocuments(strings.NewReader(aliasBomb), "sample.yml", 0, NewYamlDecoder(ConfiguredYamlPreferences))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var output bytes.Buffer
+			err = format.encoder().Encode(&output, documents.Front().Value.(*CandidateNode))
+			if err == nil || err.Error() != "YAML alias expansion exceeds limit of 1000000 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)" {
+				t.Fatalf("expected alias expansion error, got %v", err)
+			}
+			if output.Len() != 0 {
+				t.Fatalf("unexpected output: %q", output.String())
+			}
+		})
+	}
+}
+
+func TestAliasExpansionScalarBytes(t *testing.T) {
+	previous := ConfiguredSecurityPreferences
+	defer func() { ConfiguredSecurityPreferences = previous }()
+	ConfiguredSecurityPreferences = SecurityPreferences{}
+
+	largeScalar := &CandidateNode{Kind: ScalarNode, Value: strings.Repeat("x", 1024*1024)}
+	if err := checkAliasExpansion(largeScalar); err != nil {
+		t.Fatalf("direct scalar should not count as expanded scalar data: %v", err)
+	}
+
+	root := &CandidateNode{Kind: SequenceNode, Content: make([]*CandidateNode, 11000)}
+	for index := range root.Content {
+		root.Content[index] = &CandidateNode{Kind: AliasNode, Alias: largeScalar}
+	}
+	err := checkAliasExpansion(root)
+	expected := "YAML alias expansion exceeds estimated scalar data limit of 134217728 bytes; use --security-max-alias-expansion-bytes=-1 or --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"
+	if err == nil || err.Error() != expected {
+		t.Fatalf("expected scalar byte limit error %q, got %v", expected, err)
+	}
+
+	ConfiguredSecurityPreferences.MaxAliasExpansionNodes = -1
+	ConfiguredSecurityPreferences.MaxAliasExpansionNodesSet = true
+	if err := checkAliasExpansion(root); err != nil {
+		t.Fatalf("disabled alias expansion limits should allow large scalar aliases: %v", err)
+	}
+}
+
+func TestConfigurableAliasExpansionByteLimit(t *testing.T) {
+	previous := ConfiguredSecurityPreferences
+	defer func() { ConfiguredSecurityPreferences = previous }()
+	ConfiguredSecurityPreferences = SecurityPreferences{
+		MaxAliasExpansionNodes:    DefaultMaxAliasExpansionNodes,
+		MaxAliasExpansionNodesSet: true,
+		MaxAliasExpansionBytes:    1,
+		MaxAliasExpansionBytesSet: true,
+	}
+	scalar := &CandidateNode{Kind: ScalarNode, Value: "x"}
+	root := &CandidateNode{Kind: SequenceNode, Content: []*CandidateNode{
+		scalar,
+		{Kind: AliasNode, Alias: scalar},
+	}}
+	expected := "YAML alias expansion exceeds estimated scalar data limit of 1 bytes; use --security-max-alias-expansion-bytes=-1 or --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"
+	if err := checkAliasExpansion(root); err == nil || err.Error() != expected {
+		t.Fatalf("expected byte limit error %q, got %v", expected, err)
+	}
+
+	ConfiguredSecurityPreferences.MaxAliasExpansionBytes = 2
+	if err := checkAliasExpansion(root); err != nil {
+		t.Fatalf("raised byte limit: %v", err)
+	}
+	ConfiguredSecurityPreferences.MaxAliasExpansionBytes = -1
+	if err := checkAliasExpansion(root); err != nil {
+		t.Fatalf("disabled byte limit: %v", err)
+	}
+}
+
+func TestExistingSecurityPreferencesUseAliasDefaults(t *testing.T) {
+	previous := ConfiguredSecurityPreferences
+	defer func() { ConfiguredSecurityPreferences = previous }()
+
+	ConfiguredSecurityPreferences = SecurityPreferences{DisableFileOps: true}
+	sequence := &CandidateNode{Kind: SequenceNode, Content: []*CandidateNode{{Kind: ScalarNode}, {Kind: ScalarNode}}}
+	alias := &CandidateNode{Kind: AliasNode, Alias: sequence}
+	if err := checkAliasExpansion(alias); err != nil {
+		t.Fatalf("existing keyed security preferences should use the default alias limit: %v", err)
+	}
+
+	ConfiguredSecurityPreferences = SecurityPreferences{
+		MaxAliasExpansionNodes:    0,
+		MaxAliasExpansionNodesSet: true,
+	}
+	if err := checkAliasExpansion(alias); err == nil || err.Error() != "YAML alias expansion exceeds limit of 0 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)" {
+		t.Fatalf("explicit zero alias limit should be preserved, got %v", err)
 	}
 }
 
@@ -691,28 +795,29 @@ func TestAliasExpansionLimit(t *testing.T) {
 		t.Fatalf("alias below limit: %v", err)
 	}
 	root.Content = append(root.Content, branch)
-	if err := checkAliasExpansion(alias); err == nil || err.Error() != "YAML alias expansion exceeds limit of 1000000 nodes" {
+	if err := checkAliasExpansion(alias); err == nil || err.Error() != "YAML alias expansion exceeds limit of 1000000 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)" {
 		t.Fatalf("expected alias expansion error above limit, got %v", err)
 	}
 }
 
 func TestConfigurableAliasExpansionLimit(t *testing.T) {
-	previous := ConfiguredSecurityPreferences.MaxAliasExpansionNodes
-	defer func() { ConfiguredSecurityPreferences.MaxAliasExpansionNodes = previous }()
+	previous := ConfiguredSecurityPreferences
+	defer func() { ConfiguredSecurityPreferences = previous }()
 	sequence := &CandidateNode{Kind: SequenceNode, Content: []*CandidateNode{{Kind: ScalarNode}, {Kind: ScalarNode}}}
 	alias := &CandidateNode{Kind: AliasNode, Alias: sequence}
 	for _, scenario := range []struct {
 		limit       int
 		expectedErr string
 	}{
-		{0, "YAML alias expansion exceeds limit of 0 nodes"},
-		{2, "YAML alias expansion exceeds limit of 2 nodes"},
+		{0, "YAML alias expansion exceeds limit of 0 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"},
+		{2, "YAML alias expansion exceeds limit of 2 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"},
 		{3, ""},
 		{4, ""},
 		{-1, ""},
 		{-2, "alias expansion limit must be -1 or greater"},
 	} {
 		ConfiguredSecurityPreferences.MaxAliasExpansionNodes = scenario.limit
+		ConfiguredSecurityPreferences.MaxAliasExpansionNodesSet = true
 		err := checkAliasExpansion(alias)
 		if scenario.expectedErr == "" && err != nil {
 			t.Errorf("limit %d: unexpected error: %v", scenario.limit, err)
@@ -721,6 +826,7 @@ func TestConfigurableAliasExpansionLimit(t *testing.T) {
 		}
 	}
 	ConfiguredSecurityPreferences.MaxAliasExpansionNodes = -1
+	ConfiguredSecurityPreferences.MaxAliasExpansionNodesSet = true
 	sequence.Content = append(sequence.Content, alias)
 	if err := checkAliasExpansion(sequence); err == nil || err.Error() != "cannot expand cyclic YAML alias" {
 		t.Fatalf("disabled limit must still reject cycles, got %v", err)

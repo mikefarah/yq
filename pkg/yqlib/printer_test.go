@@ -375,7 +375,7 @@ func TestPrinterAliasExpansion(t *testing.T) {
 				err      string
 			}{
 				{"ordinary alias", "a: &a [x, y]\nb: *a\n", encoder.expected, ""},
-				{"alias bomb", aliasBomb, "", "YAML alias expansion exceeds limit of 1000000 nodes"},
+				{"alias bomb", aliasBomb, "", "YAML alias expansion exceeds limit of 1000000 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"},
 			} {
 				t.Run(input.name, func(t *testing.T) {
 					var output bytes.Buffer
@@ -406,7 +406,7 @@ func TestPrinterAliasExpansion(t *testing.T) {
 				}
 				var output bytes.Buffer
 				err = encoder.encoder().Encode(&output, documents.Front().Value.(*CandidateNode))
-				if err == nil || err.Error() != "YAML alias expansion exceeds limit of 1000000 nodes" {
+				if err == nil || err.Error() != "YAML alias expansion exceeds limit of 1000000 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)" {
 					t.Fatalf("expected alias expansion error, got %v", err)
 				}
 				if output.Len() != 0 {
