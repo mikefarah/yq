@@ -514,11 +514,18 @@ func TestLuaDecoderCircularReference(t *testing.T) {
 }
 
 func TestLuaDecoderSharedTableIsNotCircular(t *testing.T) {
-	decoder := NewLuaDecoder(ConfiguredLuaPreferences)
-	if err := decoder.Init(strings.NewReader("local s = {1}; return {a = s, b = s}")); err != nil {
-		t.Fatal(err)
+	scenario := formatScenario{
+		description: "Shared Lua table is decoded for each reference",
+		input:       "local s = {1}; return {a = s, b = s}",
+		expected: `a:
+  - 1
+b:
+  - 1
+`,
 	}
-	if _, err := decoder.Decode(); err != nil {
-		t.Fatal(err)
-	}
+	test.AssertResultWithContext(t, scenario.expected, mustProcessFormatScenario(
+		scenario,
+		NewLuaDecoder(ConfiguredLuaPreferences),
+		NewYamlEncoder(ConfiguredYamlPreferences),
+	), scenario.description)
 }
