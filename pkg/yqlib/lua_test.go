@@ -496,3 +496,36 @@ func TestLuaCommentsCannotEscape(t *testing.T) {
 		}
 	}
 }
+
+func TestLuaDecoderCircularReference(t *testing.T) {
+	for _, input := range []string{
+		"local a = {}; a[1] = a; return a",
+		"local a = {}; a.b = {c = a}; return a",
+	} {
+		decoder := NewLuaDecoder(ConfiguredLuaPreferences)
+		if err := decoder.Init(strings.NewReader(input)); err != nil {
+			t.Fatal(err)
+		}
+		_, err := decoder.Decode()
+		if err == nil || !strings.Contains(err.Error(), "circular reference") {
+			t.Fatalf("expected circular reference error for %q, got %v", input, err)
+		}
+	}
+}
+
+func TestLuaDecoderSharedTableIsNotCircular(t *testing.T) {
+	scenario := formatScenario{
+		description: "Shared Lua table is decoded for each reference",
+		input:       "local s = {1}; return {a = s, b = s}",
+		expected: `a:
+  - 1
+b:
+  - 1
+`,
+	}
+	test.AssertResultWithContext(t, scenario.expected, mustProcessFormatScenario(
+		scenario,
+		NewLuaDecoder(ConfiguredLuaPreferences),
+		NewYamlEncoder(ConfiguredYamlPreferences),
+	), scenario.description)
+}
