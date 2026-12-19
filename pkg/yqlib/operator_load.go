@@ -3,8 +3,12 @@ package yqlib
 import (
 	"bufio"
 	"container/list"
+	"errors"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
+	"strings"
 )
 
 var LoadYamlPreferences = YamlPreferences{
@@ -18,11 +22,58 @@ type loadPrefs struct {
 	decoder Decoder
 }
 
-func loadString(filename string) (*CandidateNode, error) {
-	// ignore CWE-22 gosec issue - that's more targeted for http based apps that run in a public directory,
-	// and ensuring that it's not possible to give a path to a file outside that directory.
+func openLoadFile(filename string) (*os.File, error) {
+	if ConfiguredSecurityPreferences.AllowLoadAnyPath {
+		return os.Open(filename) // #nosec G304 -- explicitly allowed by --security-allow-load-any-path
+	}
 
-	filebytes, err := os.ReadFile(filename) // #nosec
+	localName := filename
+	if filepath.IsAbs(filename) {
+		workingDirectory, err := os.Getwd()
+		if err != nil {
+			return nil, err
+		}
+		workingDirectory = filepath.ToSlash(filepath.Clean(workingDirectory))
+		absoluteName := filepath.ToSlash(filename)
+		if absoluteName == workingDirectory {
+			localName = "."
+		} else {
+			rootPrefix := workingDirectory
+			if !strings.HasSuffix(rootPrefix, "/") {
+				rootPrefix += "/"
+			}
+			if !strings.HasPrefix(absoluteName, rootPrefix) {
+				return nil, fmt.Errorf("path must stay within the current directory")
+			}
+			localName = filepath.FromSlash(strings.TrimLeft(absoluteName[len(rootPrefix):], "/"))
+		}
+	}
+	if !filepath.IsLocal(localName) {
+		return nil, fmt.Errorf("path must stay within the current directory")
+	}
+
+	root, err := os.OpenRoot(".")
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+
+	file, err := root.Open(localName)
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return nil, &os.PathError{Op: "open", Path: filename, Err: pathErr.Err}
+	}
+	return file, err
+}
+
+func loadString(filename string) (*CandidateNode, error) {
+	file, err := openLoadFile(filename)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	filebytes, err := io.ReadAll(file)
 	if err != nil {
 		return nil, err
 	}
@@ -35,10 +86,12 @@ func loadWithDecoder(filename string, decoder Decoder) (*CandidateNode, error) {
 		return nil, fmt.Errorf("could not load %s", filename)
 	}
 
-	file, err := os.Open(filename) // #nosec
+	file, err := openLoadFile(filename)
 	if err != nil {
 		return nil, err
 	}
+	defer file.Close()
+
 	reader := bufio.NewReader(file)
 
 	documents, err := readDocuments(reader, filename, 0, decoder)

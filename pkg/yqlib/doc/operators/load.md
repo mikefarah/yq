@@ -50,6 +50,8 @@ bXkgc2VjcmV0IGNoaWxsaSByZWNpcGUgaXMuLi4u
 ## Disabling file operators
 If required, you can use the `--security-disable-file-ops` to disable file operations.
 
+Load operators only read paths within the current working directory by default. Use
+`--security-allow-load-any-path` to allow paths outside the current directory.
 
 ## Simple example
 Given a sample.yml file of:
@@ -58,7 +60,7 @@ myFile: ../../examples/thing.yml
 ```
 then
 ```bash
-yq 'load(.myFile)' sample.yml
+yq --security-allow-load-any-path 'load(.myFile)' sample.yml
 ```
 will output
 ```yaml
@@ -76,7 +78,7 @@ something:
 ```
 then
 ```bash
-yq '.something |= load("../../examples/" + .file)' sample.yml
+yq --security-allow-load-any-path '.something |= load("../../examples/" + .file)' sample.yml
 ```
 will output
 ```yaml
@@ -98,7 +100,7 @@ over:
 ```
 then
 ```bash
-yq '(.. | select(has("file"))) |= load("../../examples/" + .file)' sample.yml
+yq --security-allow-load-any-path '(.. | select(has("file"))) |= load("../../examples/" + .file)' sample.yml
 ```
 will output
 ```yaml
@@ -121,7 +123,7 @@ something:
 ```
 then
 ```bash
-yq '.something |= load_str("../../examples/" + .file)' sample.yml
+yq --security-allow-load-any-path '.something |= load_str("../../examples/" + .file)' sample.yml
 ```
 will output
 ```yaml
@@ -137,7 +139,7 @@ cool: things
 ```
 then
 ```bash
-yq '.more_stuff = load_xml("../../examples/small.xml")' sample.yml
+yq --security-allow-load-any-path '.more_stuff = load_xml("../../examples/small.xml")' sample.yml
 ```
 will output
 ```yaml
@@ -153,7 +155,7 @@ cool: things
 ```
 then
 ```bash
-yq '.more_stuff = load_props("../../examples/small.properties")' sample.yml
+yq --security-allow-load-any-path '.more_stuff = load_props("../../examples/small.properties")' sample.yml
 ```
 will output
 ```yaml
@@ -174,7 +176,7 @@ this:
 ```
 then
 ```bash
-yq '. *= load_props("../../examples/small.properties")' sample.yml
+yq --security-allow-load-any-path '. *= load_props("../../examples/small.properties")' sample.yml
 ```
 will output
 ```yaml
@@ -190,7 +192,7 @@ cool: things
 ```
 then
 ```bash
-yq '.more_stuff = load_base64("../../examples/base64.txt")' sample.yml
+yq --security-allow-load-any-path '.more_stuff = load_base64("../../examples/base64.txt")' sample.yml
 ```
 will output
 ```yaml
