@@ -128,6 +128,22 @@ func TestOpenLoadFileRestrictedToWorkingDirectory(t *testing.T) {
 		t.Errorf("symlink and dot-dot path resolved to %q, want %q", contents, "nested")
 	}
 
+	absoluteSymlinkPath := workingDirectory + string(filepath.Separator) +
+		"directory-link" + string(filepath.Separator) + ".." +
+		string(filepath.Separator) + "value.txt"
+	file, err = openLoadFile(absoluteSymlinkPath)
+	if err != nil {
+		t.Fatalf("expected absolute symlink followed by dot-dot path to be allowed: %v", err)
+	}
+	contents, err = io.ReadAll(file)
+	_ = file.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(contents) != "nested" {
+		t.Errorf("absolute symlink and dot-dot path resolved to %q, want %q", contents, "nested")
+	}
+
 	ConfiguredSecurityPreferences.AllowLoadAnyPath = true
 	file, err = openLoadFile(outsideFile)
 	if err != nil {

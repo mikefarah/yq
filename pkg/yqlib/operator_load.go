@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 var LoadYamlPreferences = YamlPreferences{
@@ -32,9 +33,19 @@ func openLoadFile(filename string) (*os.File, error) {
 		if err != nil {
 			return nil, err
 		}
-		localName, err = filepath.Rel(workingDirectory, filename)
-		if err != nil {
-			return nil, fmt.Errorf("path must stay within the current directory")
+		workingDirectory = filepath.ToSlash(filepath.Clean(workingDirectory))
+		absoluteName := filepath.ToSlash(filename)
+		if absoluteName == workingDirectory {
+			localName = "."
+		} else {
+			rootPrefix := workingDirectory
+			if !strings.HasSuffix(rootPrefix, "/") {
+				rootPrefix += "/"
+			}
+			if !strings.HasPrefix(absoluteName, rootPrefix) {
+				return nil, fmt.Errorf("path must stay within the current directory")
+			}
+			localName = filepath.FromSlash(strings.TrimLeft(absoluteName[len(rootPrefix):], "/"))
 		}
 	}
 	if !filepath.IsLocal(localName) {
