@@ -67,7 +67,10 @@ func (pe *propertiesEncoder) Encode(writer io.Writer, node *CandidateNode) error
 	if err := checkAliasExpansion(node); err != nil {
 		return err
 	}
+	return pe.encodeAfterAliasExpansionCheck(writer, node)
+}
 
+func (pe *propertiesEncoder) encodeAfterAliasExpansionCheck(writer io.Writer, node *CandidateNode) error {
 	if node.Kind == ScalarNode {
 		return writeString(writer, node.Value+"\n")
 	}

@@ -37,7 +37,10 @@ func (pe *shellVariablesEncoder) Encode(writer io.Writer, node *CandidateNode) e
 	if err := checkAliasExpansion(node); err != nil {
 		return err
 	}
+	return pe.encodeAfterAliasExpansionCheck(writer, node)
+}
 
+func (pe *shellVariablesEncoder) encodeAfterAliasExpansionCheck(writer io.Writer, node *CandidateNode) error {
 	mapKeysToStrings(node)
 	err := pe.doEncode(&writer, node, "")
 	if err != nil {
