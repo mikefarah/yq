@@ -565,6 +565,20 @@ var xmlScenarios = []formatScenario{
 		scenarioType:   "encode",
 	},
 	{
+		description:  "Encode xml: content sequence",
+		skipDoc:      true,
+		input:        "p:\n  +content:\n    - Hello\n    - ', how are you?'\n  b: world\n",
+		expected:     "<p>Hello, how are you?\n  <b>world</b>\n</p>\n",
+		scenarioType: "encode",
+	},
+	{
+		description:  "Round trip xml: content split by children",
+		skipDoc:      true,
+		input:        "<p>Hello <b>world</b>, how are you?</p>\n",
+		expected:     "<p>Hello, how are you?\n  <b>world</b>\n</p>\n",
+		scenarioType: "roundtrip",
+	},
+	{
 		description:  "round trip multiline 1",
 		skipDoc:      true,
 		input:        "<x><!-- cats --></x>\n",

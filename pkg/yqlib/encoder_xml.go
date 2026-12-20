@@ -253,6 +253,28 @@ func (e *xmlEncoder) encodeArray(encoder *xml.Encoder, node *CandidateNode, star
 	return e.encodeComment(encoder, footComment(node))
 }
 
+// encodeContent writes the content field as character data. The decoder
+// collects text split by child elements or comments into a sequence, so each
+// item of a sequence is written in turn.
+func (e *xmlEncoder) encodeContent(encoder *xml.Encoder, node *CandidateNode) error {
+	if err := e.encodeComment(encoder, headAndLineComment(node)); err != nil {
+		return err
+	}
+	if node.Kind == SequenceNode {
+		for _, item := range node.Content {
+			if err := e.encodeContent(encoder, item); err != nil {
+				return err
+			}
+		}
+	} else {
+		var charData xml.CharData = []byte(node.Value)
+		if err := encoder.EncodeToken(charData); err != nil {
+			return err
+		}
+	}
+	return e.encodeComment(encoder, footComment(node))
+}
+
 func (e *xmlEncoder) isAttribute(name string) bool {
 	return strings.HasPrefix(name, e.prefs.AttributePrefix) &&
 		name != e.prefs.ContentName &&
@@ -304,18 +326,7 @@ func (e *xmlEncoder) encodeMap(encoder *xml.Encoder, node *CandidateNode, start 
 				return err
 			}
 		} else if key.Value == e.prefs.ContentName {
-			// directly encode the contents
-			err = e.encodeComment(encoder, headAndLineComment(value))
-			if err != nil {
-				return err
-			}
-			var charData xml.CharData = []byte(value.Value)
-			err = encoder.EncodeToken(charData)
-			if err != nil {
-				return err
-			}
-			err = e.encodeComment(encoder, footComment(value))
-			if err != nil {
+			if err := e.encodeContent(encoder, value); err != nil {
 				return err
 			}
 		} else if !e.isAttribute(key.Value) {
