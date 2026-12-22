@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -217,7 +216,8 @@ func TestArrayPaddingTotalLimitOverflow(t *testing.T) {
 
 func TestArrayPaddingLimitAcrossEmbeddedDecoding(t *testing.T) {
 	withArrayPaddingLimit(t, 3)
-	propsFile := filepath.Join(t.TempDir(), "sample.properties")
+	t.Chdir(t.TempDir()) // files can only be loaded from within the working directory
+	propsFile := "sample.properties"
 	if err := os.WriteFile(propsFile, []byte("a.2=x\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
