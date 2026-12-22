@@ -19,9 +19,14 @@ encoder/decoder behaviour as potential breaking changes.
 - Add regression tests for bug fixes. If existing behaviour changes, pin the
   old behaviour where possible and cover the new behaviour; explain user
   impact and migration steps when the change is intentional.
+- When a default must change (for example security hardening), provide an
+  opt-out that restores the old behaviour, such as
+  `--security-allow-write-any-path`, and make the new failure name that flag
+  on stderr.
 - Never hand-edit generated documentation under `pkg/yqlib/doc/`.
 - In reviews, end with **Compatibility risk: None / Low / Medium / High** and
-  explain which users or scripts may be affected.
+  explain which users or scripts may be affected. The `compat-review` skill
+  (`.claude/skills/compat-review/`) runs this review.
 
 See `.github/copilot-instructions.md` and the scoped compatibility instructions
 for detailed review criteria.
@@ -41,18 +46,56 @@ Use the smallest relevant test command, then broaden validation if needed:
 
 | Purpose | Command |
 |---|---|
+| Single test | `go test ./pkg/yqlib -run TestTraversePathOperatorScenarios` |
 | Unit tests | `bash scripts/test.sh` or `make local test` |
 | Build | `go build -o yq .` |
 | Acceptance tests | Build `./yq`, then run `bash scripts/acceptance.sh` |
+| Single acceptance script | Build `./yq`, then run `./acceptance_tests/flags.sh` |
 | Format | `./scripts/format.sh` |
 | Lint | `./scripts/check.sh lint` |
 | Spelling | `bash scripts/spelling.sh` |
 
 `make` without `local` uses Docker/Podman; use `make local <target>` when
-containers are unavailable. Run spelling before raising a PR. If a tool is
+containers are unavailable. `make local test` also runs vendor, format,
+spelling, security and lint checks, so use `bash scripts/test.sh` for quick
+iteration. Run spelling before raising a PR. If a tool is
 missing, `bash scripts/devtools.sh` installs the development tools; add
 `$HOME/go/bin` to `PATH` when needed. If Go reports inconsistent vendoring,
 run `make local vendor` rather than bypassing vendor mode.
+
+- `DEBUG=true go test ./pkg/yqlib -run <Test>` enables debug logging.
+- `GOCCY=true` runs yqlib tests against the alternative goccy YAML decoder;
+  scenarios opt out with `skipForGoccy`.
+- Acceptance tests are shunit2 scripts and create scratch files such as
+  `test.yml` in the repository root; do not treat those as fixtures.
+- Running yqlib tests regenerates `pkg/yqlib/doc/**`: each page is built from
+  `doc/<folder>/headers/<title>.md` plus every scenario without `skipDoc`
+  (see `documentScenarios` in `operators_test.go`). Change docs by editing the
+  header or scenario `description`/`subdescription`/`explanation`, then re-run
+  the tests. A diff under `doc/` after a test run shows user-visible behaviour
+  changed.
+
+## Architecture
+
+- `yq.go` calls `cmd/`, which uses cobra; `cmd/root.go` defines the flags.
+  `eval` (the default) uses `StreamEvaluator` and processes each document
+  separately; `eval-all`/`ea` uses `AllAtOnceEvaluator` over all documents
+  from all files.
+- Expression pipeline in `pkg/yqlib`: `lexer_participle.go` tokenises,
+  `expression_postfix.go` converts to postfix using the precedence in
+  `operation.go`, `expression_parser.go` builds an `ExpressionNode` tree, and
+  `data_tree_navigator.go` (`GetMatchingNodes`) walks it, dispatching to each
+  operation's `Handler` in `operator_*.go`.
+- Operators take and return a `Context`: a list of matching `*CandidateNode`s
+  plus variables. `CandidateNode` is the format-neutral document model; every
+  decoder produces it and every encoder consumes it, so changes there affect
+  all formats and operators.
+- Output goes through `printer.go` with an `Encoder` and a `PrinterWriter`
+  (single output, `--split-exp` multiple files, or in-place `-i` via
+  `write_in_place_handler.go`).
+- Optional formats have a `<format>.go`/`no_<format>.go` pair selected by the
+  `yq_no<format>` build tags.
+- `how-it-works.md` explains how context flows through pipes and assignment.
 
 ## yqlib implementation notes
 
