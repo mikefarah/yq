@@ -417,7 +417,7 @@ EOL
     assertEquals 'shouty = "upper(var.name)"
 greeting = "Hello, $${var.name}!"' "$result"
 
-    result=$(./yq "$command" -o=hcl --security-allow-unquoted-expressions '.' test.yml)
+    result=$(./yq "$command" -o=hcl --security-allow-unquoted-hcl-expressions '.' test.yml)
     assertEquals 0 "$?"
     assertEquals 'shouty = upper(var.name)
 greeting = "Hello, ${var.name}!"' "$result"

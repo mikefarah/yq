@@ -477,7 +477,7 @@ func (he *hclEncoder) rawHclExpressionTokens(valueNode *CandidateNode) (hclwrite
 	if !he.prefs.SecurityAllowUnquotedExpressions {
 		if showHclQuotedExpressionWarning {
 			log.Warningf("HCL output: writing %q as a quoted string rather than an HCL expression, as it was not read unchanged from HCL input. "+
-				"If the input is trusted, use --security-allow-unquoted-expressions to write such strings as expressions. Further warnings are suppressed.", valueNode.Value)
+				"If the input is trusted, use --security-allow-unquoted-hcl-expressions to write such strings as expressions. Further warnings are suppressed.", valueNode.Value)
 			showHclQuotedExpressionWarning = false
 		}
 		return nil, false, nil

@@ -14,7 +14,7 @@ strings, including those from other formats, values assigned in the yq expressio
 written as quoted string literals, with `${` and `%{` escaped. yq logs a warning (once per run) when it quotes a string
 that would otherwise be written as an HCL expression, other than a bare word such as `prod`.
 
-For trusted input, `--security-allow-unquoted-expressions` also writes plain strings that are valid HCL expressions
+For trusted input, `--security-allow-unquoted-hcl-expressions` also writes plain strings that are valid HCL expressions
 unquoted, and double-quoted strings containing `${...}` or `%{...}` as templates. Other strings are still quoted. Tools
 such as Terraform evaluate these expressions, so never use it with untrusted input. This can help when converting HCL to
 another format and back, but other formats cannot record HCL escapes: an escaped `$${...}` in the original HCL comes back
@@ -220,7 +220,7 @@ resource "aws_instance" "db" {
 ```
 
 ## Encode YAML to HCL
-Strings from formats other than HCL are always written as quoted string literals, so they cannot inject HCL expressions, interpolations or blocks. Use `--security-allow-unquoted-expressions` to write them as raw expressions.
+Strings from formats other than HCL are always written as quoted string literals, so they cannot inject HCL expressions, interpolations or blocks. Use `--security-allow-unquoted-hcl-expressions` to write them as raw expressions.
 
 Given a sample.yml file of:
 ```yaml
@@ -247,7 +247,7 @@ tags {
 ```
 
 ## Encode YAML to HCL with unquoted expressions
-**UNSAFE** for untrusted input: `--security-allow-unquoted-expressions` writes plain strings as raw HCL expressions, and double-quoted strings containing `${...}` as templates. Tools such as Terraform will evaluate these. Strings that are not valid HCL expressions are still quoted.
+**UNSAFE** for untrusted input: `--security-allow-unquoted-hcl-expressions` writes plain strings as raw HCL expressions, and double-quoted strings containing `${...}` as templates. Tools such as Terraform will evaluate these. Strings that are not valid HCL expressions are still quoted.
 
 Given a sample.yml file of:
 ```yaml
@@ -257,7 +257,7 @@ literal: 'not an expression'
 ```
 then
 ```bash
-yq -o=hcl --security-allow-unquoted-expressions sample.yml
+yq -o=hcl --security-allow-unquoted-hcl-expressions sample.yml
 ```
 will output
 ```hcl

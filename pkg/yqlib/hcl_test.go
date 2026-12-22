@@ -547,14 +547,14 @@ var hclFormatScenarios = []formatScenario{
 	},
 	{
 		description:    "Encode YAML to HCL",
-		subdescription: "Strings from formats other than HCL are always written as quoted string literals, so they cannot inject HCL expressions, interpolations or blocks. Use `--security-allow-unquoted-expressions` to write them as raw expressions.",
+		subdescription: "Strings from formats other than HCL are always written as quoted string literals, so they cannot inject HCL expressions, interpolations or blocks. Use `--security-allow-unquoted-hcl-expressions` to write them as raw expressions.",
 		input:          "name: my-bucket\nregion: us-east-1\nshouty: upper(var.name)\ngreeting: \"Hello, ${var.name}!\"\ntags:\n  env: prod\n",
 		expected:       "name = \"my-bucket\"\nregion = \"us-east-1\"\nshouty = \"upper(var.name)\"\ngreeting = \"Hello, $${var.name}!\"\ntags {\n  env = \"prod\"\n}\n",
 		scenarioType:   "encode",
 	},
 	{
 		description:    "Encode YAML to HCL with unquoted expressions",
-		subdescription: "**UNSAFE** for untrusted input: `--security-allow-unquoted-expressions` writes plain strings as raw HCL expressions, and double-quoted strings containing `${...}` as templates. Tools such as Terraform will evaluate these. Strings that are not valid HCL expressions are still quoted.",
+		subdescription: "**UNSAFE** for untrusted input: `--security-allow-unquoted-hcl-expressions` writes plain strings as raw HCL expressions, and double-quoted strings containing `${...}` as templates. Tools such as Terraform will evaluate these. Strings that are not valid HCL expressions are still quoted.",
 		input:          "shouty: upper(var.name)\ngreeting: \"Hello, ${var.name}!\"\nliteral: 'not an expression'\n",
 		expected:       "shouty = upper(var.name)\ngreeting = \"Hello, ${var.name}!\"\nliteral = \"not an expression\"\n",
 		scenarioType:   "encode-unquoted",
@@ -938,7 +938,7 @@ func documentHclScenario(_ *testing.T, w *bufio.Writer, i interface{}) {
 	case "encode":
 		documentHclEncodeScenario(w, s, "", NewHclEncoder(ConfiguredHclPreferences))
 	case "encode-unquoted":
-		documentHclEncodeScenario(w, s, " --security-allow-unquoted-expressions", NewHclEncoder(unquotedExpressionsHclPreferences()))
+		documentHclEncodeScenario(w, s, " --security-allow-unquoted-hcl-expressions", NewHclEncoder(unquotedExpressionsHclPreferences()))
 	default:
 		panic(fmt.Sprintf("unhandled scenario type %q", s.scenarioType))
 	}
