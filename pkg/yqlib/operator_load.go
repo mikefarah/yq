@@ -49,14 +49,51 @@ func openLoadFile(filename string) (*os.File, error) {
 	defer root.Close()
 
 	file, err := root.Open(localName)
+	if isPathEscapesError(err) {
+		// os.Root refuses absolute symlinks, and relative ones that pass outside the root, even when
+		// they lead back inside it. Retry with the links resolved; os.Root still enforces containment.
+		if resolved, ok := resolveSymlinksWithinWorkingDirectory(localName); ok {
+			file, err = root.Open(resolved)
+		}
+	}
+	if isPathEscapesError(err) {
+		return nil, errors.New("path resolves outside the current directory through a symbolic link" + loadPathOverrideHint)
+	}
 	var pathErr *os.PathError
 	if errors.As(err, &pathErr) {
-		if pathErr.Err.Error() == errPathEscapesMessage {
-			return nil, errors.New("path resolves outside the current directory through a symbolic link" + loadPathOverrideHint)
-		}
 		return nil, &os.PathError{Op: "open", Path: filename, Err: pathErr.Err}
 	}
 	return file, err
+}
+
+func isPathEscapesError(err error) bool {
+	var pathErr *os.PathError
+	return errors.As(err, &pathErr) && pathErr.Err.Error() == errPathEscapesMessage
+}
+
+// resolveSymlinksWithinWorkingDirectory resolves all symbolic links in localName and returns
+// the result relative to the working directory, if it is within it.
+func resolveSymlinksWithinWorkingDirectory(localName string) (string, bool) {
+	realName, err := filepath.EvalSymlinks(localName)
+	if err != nil {
+		return "", false
+	}
+	workingDirectory, err := os.Getwd()
+	if err != nil {
+		return "", false
+	}
+	realWorkingDirectory, err := filepath.EvalSymlinks(workingDirectory)
+	if err != nil {
+		return "", false
+	}
+	if !filepath.IsAbs(realName) {
+		realName = filepath.Join(realWorkingDirectory, realName)
+	}
+	relative, err := filepath.Rel(realWorkingDirectory, realName)
+	if err != nil || !filepath.IsLocal(relative) {
+		return "", false
+	}
+	return relative, true
 }
 
 func localLoadPath(filename string) (string, error) {

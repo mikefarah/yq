@@ -434,3 +434,88 @@ func TestOpenLoadFileAbsolutePathThroughSymlinkedWorkingDirectory(t *testing.T) 
 		})
 	}
 }
+
+func TestOpenLoadFileSymlinksResolvingWithinWorkingDirectory(t *testing.T) {
+	setAllowLoadAnyPath(t, false)
+	tempDirectory, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	workingDirectory := filepath.Join(tempDirectory, "app")
+	realDirectory := filepath.Join(workingDirectory, "real")
+	if err := os.MkdirAll(realDirectory, 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(realDirectory, "values.yml"), []byte("inside"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	outsideFile := filepath.Join(tempDirectory, "outside.yml")
+	if err := os.WriteFile(outsideFile, []byte("outside"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	links := map[string]string{
+		"absolute.yml":         filepath.Join(realDirectory, "values.yml"),
+		"out-and-back.yml":     filepath.Join("..", "app", "real", "values.yml"),
+		"absolute-dir":         realDirectory,
+		"absolute-outside.yml": outsideFile,
+	}
+	for name, target := range links {
+		if err := os.Symlink(target, filepath.Join(workingDirectory, name)); err != nil {
+			t.Skipf("symbolic links unavailable: %v", err)
+		}
+	}
+	t.Chdir(workingDirectory)
+
+	for _, filename := range []string{
+		"absolute.yml",
+		"out-and-back.yml",
+		filepath.Join("absolute-dir", "values.yml"),
+		filepath.Join(workingDirectory, "absolute.yml"),
+	} {
+		t.Run(filename, func(t *testing.T) {
+			file, err := openLoadFile(filename)
+			if err != nil {
+				t.Fatalf("expected %q to be allowed: %v", filename, err)
+			}
+			contents, err := io.ReadAll(file)
+			_ = file.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(contents) != "inside" {
+				t.Errorf("read %q, want %q", contents, "inside")
+			}
+		})
+	}
+
+	assertLoadPathRejected(t, "absolute-outside.yml")
+	assertLoadPathRejected(t, filepath.Join(workingDirectory, "absolute-outside.yml"))
+}
+
+func TestOpenLoadFileMissingFileThroughSymlinkedWorkingDirectory(t *testing.T) {
+	setAllowLoadAnyPath(t, false)
+	tempDirectory, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	realDirectory := filepath.Join(tempDirectory, "real")
+	if err := os.Mkdir(realDirectory, 0750); err != nil {
+		t.Fatal(err)
+	}
+	linkDirectory := filepath.Join(tempDirectory, "link")
+	if err := os.Symlink(realDirectory, linkDirectory); err != nil {
+		t.Skipf("symbolic links unavailable: %v", err)
+	}
+	t.Chdir(linkDirectory)
+	t.Setenv("PWD", linkDirectory)
+
+	filename := filepath.Join(realDirectory, "missing", "file.yml")
+	file, err := openLoadFile(filename)
+	if err == nil {
+		_ = file.Close()
+		t.Fatalf("expected an error opening %q", filename)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("error %v does not wrap os.ErrNotExist", err)
+	}
+}

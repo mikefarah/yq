@@ -40,6 +40,8 @@ func TestRelativeToWorkingDirectory(t *testing.T) {
 		{"name reached through a symlink", work, filepath.Join(link, "a", "b.yml"), filepath.Join("a", "b.yml")},
 		{"working directory reached through a symlink", link, filepath.Join(work, "a", "b.yml"), filepath.Join("a", "b.yml")},
 		{"missing parent directory", work, filepath.Join(work, "missing", "b.yml"), filepath.Join("missing", "b.yml")},
+		{"missing parent directory through a symlinked working directory", link, filepath.Join(work, "missing", "deeper", "b.yml"), filepath.Join("missing", "deeper", "b.yml")},
+		{"missing parent directory reached through a symlink", work, filepath.Join(link, "missing", "b.yml"), filepath.Join("missing", "b.yml")},
 		{"outside the working directory", work, filepath.Join(elsewhere, "d.yml"), filepath.Join("..", "elsewhere", "d.yml")},
 		{"outside through a symlinked working directory", link, filepath.Join(elsewhere, "d.yml"), filepath.Join("..", "elsewhere", "d.yml")},
 	}

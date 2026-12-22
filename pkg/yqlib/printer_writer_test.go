@@ -264,6 +264,7 @@ func TestMultiPrinterWriterAllowsAbsolutePathsThroughSymlinkedWorkingDirectory(t
 	}{
 		{"real path from symlinked working directory", linkWorkDir, filepath.Join(realWorkDir, "real.txt")},
 		{"symlinked path from real working directory", realWorkDir, filepath.Join(linkWorkDir, "link.txt")},
+		{"new directory from symlinked working directory", linkWorkDir, filepath.Join(realWorkDir, "new", "dir", "created.txt")},
 	}
 	for _, s := range scenarios {
 		t.Run(s.description, func(t *testing.T) {
@@ -281,7 +282,11 @@ func TestMultiPrinterWriterAllowsAbsolutePathsThroughSymlinkedWorkingDirectory(t
 			if err := writer.Flush(); err != nil {
 				t.Fatal(err)
 			}
-			output, err := os.ReadFile(filepath.Join(realWorkDir, filepath.Base(s.path)))
+			relative, err := filepath.Rel(realWorkDir, s.path)
+			if err != nil || !filepath.IsLocal(relative) {
+				relative = filepath.Base(s.path)
+			}
+			output, err := os.ReadFile(filepath.Join(realWorkDir, relative))
 			if err != nil {
 				t.Fatal(err)
 			}

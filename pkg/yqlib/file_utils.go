@@ -1,8 +1,10 @@
 package yqlib
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -104,6 +106,7 @@ func createTempFile() (*os.File, error) {
 //	/work/a/b.yml      -> a/b.yml       lexical
 //	/work/shared/c.yml -> shared/c.yml  lexical; os.Root rejects it when opened
 //	/link/a/b.yml      -> a/b.yml       resolved, lexically "../link/a/b.yml"
+//	/link/new/e.yml    -> new/e.yml     resolved, though /work/new does not exist yet
 //	/other/d.yml       -> ../other/d.yml   not local: caller rejects it
 func relativeToWorkingDirectory(workingDirectory string, name string) (string, error) {
 	relative, err := filepath.Rel(workingDirectory, name)
@@ -111,7 +114,7 @@ func relativeToWorkingDirectory(workingDirectory string, name string) (string, e
 		return relative, nil
 	}
 	realWorkingDirectory, wdErr := filepath.EvalSymlinks(workingDirectory)
-	realParent, parentErr := filepath.EvalSymlinks(filepath.Dir(name))
+	realParent, parentErr := evalSymlinksAllowingMissing(filepath.Dir(name))
 	if wdErr == nil && parentErr == nil {
 		realRelative, realErr := filepath.Rel(realWorkingDirectory, filepath.Join(realParent, filepath.Base(name)))
 		if realErr == nil && filepath.IsLocal(realRelative) {
@@ -119,4 +122,23 @@ func relativeToWorkingDirectory(workingDirectory string, name string) (string, e
 		}
 	}
 	return relative, err
+}
+
+// evalSymlinksAllowingMissing is filepath.EvalSymlinks for a path whose trailing
+// elements may not exist yet (e.g. directories split-exp is about to create): the
+// deepest existing ancestor is resolved and the missing elements are re-appended.
+func evalSymlinksAllowingMissing(path string) (string, error) {
+	var missing []string
+	for {
+		realPath, err := filepath.EvalSymlinks(path)
+		if err == nil {
+			return filepath.Join(append([]string{realPath}, missing...)...), nil
+		}
+		parent := filepath.Dir(path)
+		if !errors.Is(err, fs.ErrNotExist) || parent == path {
+			return "", err
+		}
+		missing = append([]string{filepath.Base(path)}, missing...)
+		path = parent
+	}
 }
