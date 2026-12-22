@@ -324,6 +324,7 @@ func TestNew_FlagCompletions(t *testing.T) {
 		"security-allow-load-any-path",
 		"security-allow-write-any-path",
 		"security-allow-unsafe-lua-scalars",
+		"security-allow-unquoted-hcl-expressions",
 	}
 
 	for _, flagName := range flags {

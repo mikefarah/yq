@@ -1,7 +1,8 @@
 package yqlib
 
 type HclPreferences struct {
-	ColorsEnabled bool
+	ColorsEnabled                    bool
+	SecurityAllowUnquotedExpressions bool
 }
 
 func NewDefaultHclPreferences() HclPreferences {
@@ -9,7 +10,10 @@ func NewDefaultHclPreferences() HclPreferences {
 }
 
 func (p *HclPreferences) Copy() HclPreferences {
-	return HclPreferences{ColorsEnabled: p.ColorsEnabled}
+	return HclPreferences{
+		ColorsEnabled:                    p.ColorsEnabled,
+		SecurityAllowUnquotedExpressions: p.SecurityAllowUnquotedExpressions,
+	}
 }
 
 var ConfiguredHclPreferences = NewDefaultHclPreferences()

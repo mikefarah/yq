@@ -41,7 +41,20 @@ const (
 	// EncodeHintInline forces the node to be emitted as an inline / flow table
 	// (used by TOML inline-table decoder and TOML encoder).
 	EncodeHintInline
+	// EncodeHintBlock marks a mapping decoded from a block (e.g. an HCL block), so it is
+	// never rewritten as an inline object.
+	EncodeHintBlock
 )
+
+// RawExpression records the source text of a scalar that a decoder read from an
+// expression rather than a string literal (e.g. an HCL function call or template).
+// Encoders may write Source unquoted only while the node's Value and Style still equal
+// Value and Style, so a value changed by an operator is never written as an expression.
+type RawExpression struct {
+	Value  string
+	Style  Style
+	Source string
+}
 
 func createStringScalarNode(stringValue string) *CandidateNode {
 	var node = &CandidateNode{Kind: ScalarNode}
@@ -120,6 +133,8 @@ type CandidateNode struct {
 	// EncodeHint controls how a mapping node is serialised by format-specific encoders
 	// (e.g. TOML, HCL) that support both inline and block/section representations.
 	EncodeHint EncodeHint
+	// RawExpression is set by decoders for scalars read from source expressions.
+	RawExpression *RawExpression
 }
 
 func (n *CandidateNode) CreateChild() *CandidateNode {
@@ -431,7 +446,8 @@ func (n *CandidateNode) doCopy(cloneContent bool) *CandidateNode {
 		EvaluateTogether: n.EvaluateTogether,
 		IsMapKey:         n.IsMapKey,
 
-		EncodeHint: n.EncodeHint,
+		EncodeHint:    n.EncodeHint,
+		RawExpression: n.RawExpression,
 	}
 
 	if cloneContent {
@@ -460,8 +476,16 @@ func (n *CandidateNode) UpdateFrom(other *CandidateNode, prefs assignPreferences
 
 	n.Value = other.Value
 
+	targetIsRawExpression := n.RawExpression != nil
 	n.UpdateAttributesFrom(other, prefs)
 
+	// RawExpression describes the value, so it is only copied along with the value
+	n.RawExpression = other.RawExpression
+	if targetIsRawExpression && other.RawExpression != nil {
+		// when replacing one decoded expression with another (e.g. HCL to HCL), keep the
+		// source's style, as a raw expression is only written as such with its decoded style
+		n.Style = other.Style
+	}
 }
 
 func (n *CandidateNode) UpdateAttributesFrom(other *CandidateNode, prefs assignPreferences) {
