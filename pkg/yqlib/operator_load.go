@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 var LoadYamlPreferences = YamlPreferences{
@@ -22,34 +21,25 @@ type loadPrefs struct {
 	decoder Decoder
 }
 
+const loadPathOverrideHint = "; use --security-allow-load-any-path to override"
+
+var errLoadPathOutsideWorkingDirectory = errors.New("path must stay within the current directory" + loadPathOverrideHint)
+
+// errPathEscapesMessage matches the unexported error os.Root returns when a
+// path resolves outside the root, e.g. through a symbolic link.
+const errPathEscapesMessage = "path escapes from parent"
+
 func openLoadFile(filename string) (*os.File, error) {
 	if ConfiguredSecurityPreferences.AllowLoadAnyPath {
 		return os.Open(filename) // #nosec G304 -- explicitly allowed by --security-allow-load-any-path
 	}
 
-	localName := filename
-	if filepath.IsAbs(filename) {
-		workingDirectory, err := os.Getwd()
-		if err != nil {
-			return nil, err
-		}
-		workingDirectory = filepath.ToSlash(filepath.Clean(workingDirectory))
-		absoluteName := filepath.ToSlash(filename)
-		if absoluteName == workingDirectory {
-			localName = "."
-		} else {
-			rootPrefix := workingDirectory
-			if !strings.HasSuffix(rootPrefix, "/") {
-				rootPrefix += "/"
-			}
-			if !strings.HasPrefix(absoluteName, rootPrefix) {
-				return nil, fmt.Errorf("path must stay within the current directory")
-			}
-			localName = filepath.FromSlash(strings.TrimLeft(absoluteName[len(rootPrefix):], "/"))
-		}
+	localName, err := localLoadPath(filename)
+	if err != nil {
+		return nil, err
 	}
 	if !filepath.IsLocal(localName) {
-		return nil, fmt.Errorf("path must stay within the current directory")
+		return nil, errLoadPathOutsideWorkingDirectory
 	}
 
 	root, err := os.OpenRoot(".")
@@ -61,9 +51,34 @@ func openLoadFile(filename string) (*os.File, error) {
 	file, err := root.Open(localName)
 	var pathErr *os.PathError
 	if errors.As(err, &pathErr) {
+		if pathErr.Err.Error() == errPathEscapesMessage {
+			return nil, errors.New("path resolves outside the current directory through a symbolic link" + loadPathOverrideHint)
+		}
 		return nil, &os.PathError{Op: "open", Path: filename, Err: pathErr.Err}
 	}
 	return file, err
+}
+
+func localLoadPath(filename string) (string, error) {
+	if !filepath.IsAbs(filename) {
+		return filename, nil
+	}
+	name := filename
+	// Resolve the parent as opening the path would, so "symlink/.." is physical rather than lexical.
+	// filepath.Split is used as filepath.Dir would clean ".." away first.
+	parent, base := filepath.Split(filename)
+	if realParent, err := filepath.EvalSymlinks(parent); err == nil {
+		name = filepath.Join(realParent, base)
+	}
+	workingDirectory, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	relative, err := relativeToWorkingDirectory(workingDirectory, name)
+	if err != nil {
+		return "", errLoadPathOutsideWorkingDirectory
+	}
+	return relative, nil
 }
 
 func loadString(filename string) (*CandidateNode, error) {

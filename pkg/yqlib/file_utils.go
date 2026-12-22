@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 )
 
 func tryRenameFile(from string, to string) error {
@@ -84,4 +85,38 @@ func createTempFile() (*os.File, error) {
 	}
 
 	return file, err
+}
+
+// relativeToWorkingDirectory converts an absolute name into a path relative to
+// workingDirectory, so that it can be opened through an os.Root of the working
+// directory.
+//
+// It only converts the path; it is not the security check. The result may still
+// contain symbolic links, including ones that point outside the working
+// directory. Callers must:
+//   - reject results that are not filepath.IsLocal, which means the name is
+//     outside the working directory, and
+//   - open the result through os.Root, which refuses symlinks that escape it.
+//
+// For example, with the working directory /work, where /link -> /work and
+// /work/shared -> /elsewhere:
+//
+//	/work/a/b.yml      -> a/b.yml       lexical
+//	/work/shared/c.yml -> shared/c.yml  lexical; os.Root rejects it when opened
+//	/link/a/b.yml      -> a/b.yml       resolved, lexically "../link/a/b.yml"
+//	/other/d.yml       -> ../other/d.yml   not local: caller rejects it
+func relativeToWorkingDirectory(workingDirectory string, name string) (string, error) {
+	relative, err := filepath.Rel(workingDirectory, name)
+	if err == nil && filepath.IsLocal(relative) {
+		return relative, nil
+	}
+	realWorkingDirectory, wdErr := filepath.EvalSymlinks(workingDirectory)
+	realParent, parentErr := filepath.EvalSymlinks(filepath.Dir(name))
+	if wdErr == nil && parentErr == nil {
+		realRelative, realErr := filepath.Rel(realWorkingDirectory, filepath.Join(realParent, filepath.Base(name)))
+		if realErr == nil && filepath.IsLocal(realRelative) {
+			return realRelative, nil
+		}
+	}
+	return relative, err
 }

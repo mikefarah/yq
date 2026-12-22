@@ -100,11 +100,7 @@ func (sp *multiPrintWriter) createLocalFile(name string) (*os.File, error) {
 		return nil, err
 	}
 	if filepath.IsAbs(name) {
-		absoluteName, err := filepath.Abs(name)
-		if err != nil {
-			return nil, err
-		}
-		name, err = filepath.Rel(workingDirectory, absoluteName)
+		name, err = relativeToWorkingDirectory(workingDirectory, name)
 		if err != nil {
 			return nil, sp.rejectPath(name, err)
 		}

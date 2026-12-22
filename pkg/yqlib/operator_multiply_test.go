@@ -754,11 +754,7 @@ var multiplyOperatorScenarios = []expressionScenario{
 }
 
 func TestMultiplyOperatorScenarios(t *testing.T) {
-	originalAllowLoadAnyPath := ConfiguredSecurityPreferences.AllowLoadAnyPath
-	ConfiguredSecurityPreferences.AllowLoadAnyPath = true
-	t.Cleanup(func() {
-		ConfiguredSecurityPreferences.AllowLoadAnyPath = originalAllowLoadAnyPath
-	})
+	setAllowLoadAnyPath(t, true)
 
 	for _, tt := range multiplyOperatorScenarios {
 		testScenario(t, &tt)

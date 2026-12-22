@@ -56,11 +56,11 @@ Load operators only read paths within the current working directory by default. 
 ## Simple example
 Given a sample.yml file of:
 ```yaml
-myFile: ../../examples/thing.yml
+myFile: examples/thing.yml
 ```
 then
 ```bash
-yq --security-allow-load-any-path 'load(.myFile)' sample.yml
+yq 'load(.myFile)' sample.yml
 ```
 will output
 ```yaml
@@ -78,7 +78,7 @@ something:
 ```
 then
 ```bash
-yq --security-allow-load-any-path '.something |= load("../../examples/" + .file)' sample.yml
+yq '.something |= load("examples/" + .file)' sample.yml
 ```
 will output
 ```yaml
@@ -100,7 +100,7 @@ over:
 ```
 then
 ```bash
-yq --security-allow-load-any-path '(.. | select(has("file"))) |= load("../../examples/" + .file)' sample.yml
+yq '(.. | select(has("file"))) |= load("examples/" + .file)' sample.yml
 ```
 will output
 ```yaml
@@ -123,7 +123,7 @@ something:
 ```
 then
 ```bash
-yq --security-allow-load-any-path '.something |= load_str("../../examples/" + .file)' sample.yml
+yq '.something |= load_str("examples/" + .file)' sample.yml
 ```
 will output
 ```yaml
@@ -139,7 +139,7 @@ cool: things
 ```
 then
 ```bash
-yq --security-allow-load-any-path '.more_stuff = load_xml("../../examples/small.xml")' sample.yml
+yq '.more_stuff = load_xml("examples/small.xml")' sample.yml
 ```
 will output
 ```yaml
@@ -155,7 +155,7 @@ cool: things
 ```
 then
 ```bash
-yq --security-allow-load-any-path '.more_stuff = load_props("../../examples/small.properties")' sample.yml
+yq '.more_stuff = load_props("examples/small.properties")' sample.yml
 ```
 will output
 ```yaml
@@ -176,7 +176,7 @@ this:
 ```
 then
 ```bash
-yq --security-allow-load-any-path '. *= load_props("../../examples/small.properties")' sample.yml
+yq '. *= load_props("examples/small.properties")' sample.yml
 ```
 will output
 ```yaml
@@ -192,12 +192,41 @@ cool: things
 ```
 then
 ```bash
-yq --security-allow-load-any-path '.more_stuff = load_base64("../../examples/base64.txt")' sample.yml
+yq '.more_stuff = load_base64("examples/base64.txt")' sample.yml
 ```
 will output
 ```yaml
 cool: things
 more_stuff: my secret chilli recipe is....
+```
+
+## Loading files outside the current directory is rejected by default
+Load operators only read paths within the current working directory.
+
+Running
+```bash
+yq --null-input 'load("../outside.yml")'
+```
+will output
+```bash
+Error: failed to load ../outside.yml: path must stay within the current directory; use --security-allow-load-any-path to override
+```
+
+## Load files outside the current directory
+Use `--security-allow-load-any-path` to allow load operators to read paths outside the current working directory.
+
+Given a sample.yml file of:
+```yaml
+myFile: ../../examples/thing.yml
+```
+then
+```bash
+yq --security-allow-load-any-path 'load(.myFile)' sample.yml
+```
+will output
+```yaml
+a: apple is included
+b: cool.
 ```
 
 ## load() operation fails when security is enabled
