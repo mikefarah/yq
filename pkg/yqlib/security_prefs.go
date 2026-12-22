@@ -7,6 +7,7 @@ type SecurityPreferences struct {
 	DisableEnvOps             bool
 	DisableFileOps            bool
 	EnableSystemOps           bool
+	AllowLoadAnyPath          bool
 	AllowWriteAnyPath         bool
 	MaxAliasExpansionNodes    int
 	MaxAliasExpansionNodesSet bool
@@ -18,6 +19,7 @@ var ConfiguredSecurityPreferences = SecurityPreferences{
 	DisableEnvOps:             false,
 	DisableFileOps:            false,
 	EnableSystemOps:           false,
+	AllowLoadAnyPath:          false,
 	AllowWriteAnyPath:         false,
 	MaxAliasExpansionNodes:    DefaultMaxAliasExpansionNodes,
 	MaxAliasExpansionNodesSet: true,

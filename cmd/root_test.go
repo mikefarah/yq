@@ -321,6 +321,7 @@ func TestNew_FlagCompletions(t *testing.T) {
 		"front-matter",
 		"expression",
 		"split-exp",
+		"security-allow-load-any-path",
 		"security-allow-write-any-path",
 		"security-allow-unsafe-lua-scalars",
 	}
