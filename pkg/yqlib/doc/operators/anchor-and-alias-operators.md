@@ -2,6 +2,8 @@
 
 Use the `alias` and `anchor` operators to read and write yaml aliases and anchors. The `explode` operator normalises a yaml file (dereference (or expands) aliases and remove anchor names).
 
+To prevent excessive memory use, `explode` and output formats that expand aliases reject documents when the estimated alias expansion exceeds 1,000,000 nodes or 128 MiB of scalar data, or when aliases form a cycle. Set `--security-max-alias-expansion-nodes` or `--security-max-alias-expansion-bytes` to change the respective limits. Setting the node limit to `-1` disables both limits; setting the byte limit to `-1` disables only the byte limit. Cycles are always rejected. Library users can set `yqlib.ConfiguredSecurityPreferences.MaxAliasExpansionNodes` and `MaxAliasExpansionBytes`, with the corresponding `MaxAliasExpansionNodesSet` and `MaxAliasExpansionBytesSet` fields when explicitly configuring zero or another value. Disabling the limits is unsafe for untrusted input. The estimate is conservative and may count merge entries that are later overridden. YAML output retains aliases and is not subject to these limits unless `explode` is used.
+
 `yq` supports merge keys (like `<<: *blah`) from YAML 1.1. These are no longer part of the YAML 1.2 standard, but remain common in practice. Plain `<<:` keys are recognised as merge keys and round-trip as `<<:` without an explicit `!!merge` tag. When the source uses an explicit `!!merge` tag, that is preserved on output. Internally, when `yq` synthesises a `<<` map key (for example during merge operations), it tags the key as `!!merge` rather than `!!str`.
 
 
@@ -15,7 +17,6 @@ This flag also enables advanced merging, like inline maps, as well as fixes to e
 Long story short, you should be setting this flag to true.
 
 See examples of the flag differences below, where LEGACY is with the flag off; and FIXED is with the flag on.
-
 
 ## Merge one map
 see https://yaml.org/type/merge.html

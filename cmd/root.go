@@ -67,6 +67,18 @@ yq -P -oy sample.json
 
 		},
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			if cmd.Flags().Changed("security-max-alias-expansion-nodes") {
+				yqlib.ConfiguredSecurityPreferences.MaxAliasExpansionNodesSet = true
+			}
+			if cmd.Flags().Changed("security-max-alias-expansion-bytes") {
+				yqlib.ConfiguredSecurityPreferences.MaxAliasExpansionBytesSet = true
+			}
+			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxAliasExpansionNodes() < -1 {
+				return fmt.Errorf("--security-max-alias-expansion-nodes must be -1 or greater")
+			}
+			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxAliasExpansionBytes() < -1 {
+				return fmt.Errorf("--security-max-alias-expansion-bytes must be -1 or greater")
+			}
 			cmd.SetOut(cmd.OutOrStdout())
 
 			// when NO_COLOR environment variable presents and not an empty string the coloured output should be disabled;
@@ -221,6 +233,8 @@ yq -P -oy sample.json
 	rootCmd.PersistentFlags().BoolVarP(&yqlib.ConfiguredSecurityPreferences.EnableSystemOps, "security-enable-system-operator", "", false, "Enable system operator to allow execution of external commands.")
 	rootCmd.PersistentFlags().BoolVarP(&yqlib.ConfiguredSecurityPreferences.AllowLoadAnyPath, "security-allow-load-any-path", "", false, "Allow load operators to access paths outside the current directory.")
 	rootCmd.PersistentFlags().BoolVarP(&yqlib.ConfiguredSecurityPreferences.AllowWriteAnyPath, "security-allow-write-any-path", "", false, "Allow split-exp to write to paths outside the current directory.")
+	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxAliasExpansionNodes, "security-max-alias-expansion-nodes", yqlib.DefaultMaxAliasExpansionNodes, "Maximum estimated alias expansion nodes; -1 disables the limit (unsafe for untrusted input). Cycles are always rejected.")
+	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxAliasExpansionBytes, "security-max-alias-expansion-bytes", yqlib.DefaultMaxAliasExpansionBytes, "Maximum estimated alias-expanded scalar data in bytes; -1 disables the byte limit (unsafe for untrusted input).")
 
 	rootCmd.AddCommand(
 		createEvaluateSequenceCommand(),

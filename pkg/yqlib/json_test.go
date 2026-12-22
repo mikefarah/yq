@@ -172,7 +172,7 @@ var jsonScenarios = []formatScenario{
 		description:   "bad json",
 		skipDoc:       true,
 		input:         `{"a": 1 b": 2}`,
-		expectedError: `bad file 'sample.yml': json: string of object unexpected end of JSON input`,
+		expectedError: `bad file 'sample.yml': invalid character 'b' after object key:value pair`,
 		scenarioType:  "decode-error",
 	},
 	{
