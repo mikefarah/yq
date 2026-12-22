@@ -4,6 +4,8 @@ Encode and decode to and from XML. Whitespace is not conserved for round trips -
 
 Consecutive xml nodes with the same name are assumed to be arrays.
 
+To prevent excessive resource use, `yq` returns an error when XML elements are nested more than 10,000 levels deep. This also applies to `from_xml` and `load_xml`. Set `--security-max-xml-depth` to change the limit; `-1` disables it (unsafe for untrusted input).
+
 XML content data, attributes processing instructions and directives are all created as plain fields. 
 
 This can be controlled by:

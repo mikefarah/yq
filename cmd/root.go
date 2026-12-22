@@ -76,6 +76,9 @@ yq -P -oy sample.json
 			if cmd.Flags().Changed("security-max-array-padding-nodes") {
 				yqlib.ConfiguredSecurityPreferences.MaxArrayPaddingNodesSet = true
 			}
+			if cmd.Flags().Changed("security-max-xml-depth") {
+				yqlib.ConfiguredSecurityPreferences.MaxXMLDepthSet = true
+			}
 			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxAliasExpansionNodes() < -1 {
 				return fmt.Errorf("--security-max-alias-expansion-nodes must be -1 or greater")
 			}
@@ -84,6 +87,9 @@ yq -P -oy sample.json
 			}
 			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxArrayPaddingNodes() < -1 {
 				return fmt.Errorf("--security-max-array-padding-nodes must be -1 or greater")
+			}
+			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxXMLDepth() < -1 {
+				return fmt.Errorf("--security-max-xml-depth must be -1 or greater")
 			}
 			cmd.SetOut(cmd.OutOrStdout())
 
@@ -243,6 +249,7 @@ yq -P -oy sample.json
 	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxAliasExpansionNodes, "security-max-alias-expansion-nodes", yqlib.DefaultMaxAliasExpansionNodes, "Maximum estimated alias expansion nodes; -1 disables the limit (unsafe for untrusted input). Cycles are always rejected.")
 	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxAliasExpansionBytes, "security-max-alias-expansion-bytes", yqlib.DefaultMaxAliasExpansionBytes, "Maximum estimated alias-expanded scalar data in bytes; -1 disables the byte limit (unsafe for untrusted input).")
 	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxArrayPaddingNodes, "security-max-array-padding-nodes", yqlib.DefaultMaxArrayPaddingNodes, "Maximum null elements added to pad an array up to a requested index (also the total per file when decoding properties and TOML; expressions can add 10 times this in total); -1 disables the limit (unsafe for untrusted input).")
+	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxXMLDepth, "security-max-xml-depth", yqlib.DefaultMaxXMLDepth, "Maximum nesting depth of elements when decoding XML; -1 disables the limit (unsafe for untrusted input).")
 
 	rootCmd.AddCommand(
 		createEvaluateSequenceCommand(),

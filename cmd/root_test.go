@@ -382,3 +382,59 @@ func TestArrayPaddingLimitFlag(t *testing.T) {
 		})
 	}
 }
+
+func TestXMLDepthLimitFlag(t *testing.T) {
+	previousSecurity := yqlib.ConfiguredSecurityPreferences
+	previousInputFormat, previousOutputFormat, previousIndent := inputFormat, outputFormat, indent
+	defer func() {
+		yqlib.ConfiguredSecurityPreferences = previousSecurity
+		inputFormat, outputFormat, indent = previousInputFormat, previousOutputFormat, previousIndent
+	}()
+	const limitError = "XML nesting exceeds the limit of 2 levels; use --security-max-xml-depth=-1 to disable the limit (unsafe for untrusted input)"
+	deepXML := strings.Repeat("<a>", 10001) + strings.Repeat("</a>", 10001)
+
+	for _, scenario := range []struct {
+		name       string
+		args       []string
+		expression string
+		input      string
+		expected   string
+		err        string
+	}{
+		{"default", nil, "length", deepXML, "", strings.Replace(limitError, "2 levels", "10000 levels", 1)},
+		{"disabled", []string{"--security-max-xml-depth=-1"}, "length", deepXML, "1\n", ""},
+		{"exact limit", []string{"--security-max-xml-depth=2"}, ".a.b", "<a><b>x</b></a>", "x\n", ""},
+		{"over limit", []string{"--security-max-xml-depth=2"}, ".", "<a><b><c/></b></a>", "", limitError},
+		{"from_xml", []string{"--security-max-xml-depth=2"}, `"<a><b><c/></b></a>" | from_xml`, "<a/>", "", limitError},
+		{"load_xml", []string{"--security-max-xml-depth=2", "--security-allow-load-any-path"}, `load_xml("NESTED")`, "<a/>", "", limitError},
+		{"invalid limit", []string{"--security-max-xml-depth=-2"}, ".", "<a/>", "", "--security-max-xml-depth must be -1 or greater"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			directory := t.TempDir()
+			file := filepath.Join(directory, "input.xml")
+			nested := filepath.Join(directory, "nested.xml")
+			for path, content := range map[string]string{file: scenario.input, nested: "<a><b><c/></b></a>"} {
+				if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			command := New()
+			command.SilenceErrors = true
+			command.SilenceUsage = true
+			var output bytes.Buffer
+			command.SetOut(&output)
+			expression := strings.ReplaceAll(scenario.expression, "NESTED", filepath.ToSlash(nested))
+			command.SetArgs(append(append([]string{"eval", "-p=xml", "-o=yaml"}, scenario.args...), expression, file))
+			err := command.Execute()
+			if scenario.err == "" && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if scenario.err != "" && (err == nil || !strings.HasSuffix(err.Error(), scenario.err)) {
+				t.Fatalf("expected error %q, got %v", scenario.err, err)
+			}
+			if output.String() != scenario.expected {
+				t.Fatalf("expected output %q, got %q", scenario.expected, output.String())
+			}
+		})
+	}
+}
