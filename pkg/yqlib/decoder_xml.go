@@ -284,9 +284,12 @@ type element struct {
 // main changes are to decode into a structure that preserves the original order
 // of the map keys.
 func (dec *xmlDecoder) decodeXML(root *xmlNode) error {
-	maxDepth := ConfiguredSecurityPreferences.EffectiveMaxXMLDepth()
+	maxDepth := dec.prefs.MaxDepth
+	if maxDepth == 0 {
+		maxDepth = DefaultMaxXMLDepth
+	}
 	if maxDepth < -1 {
-		return errors.New("maximum XML depth must be -1 or greater")
+		return errors.New("maximum XML depth must be positive, or -1 to disable the limit")
 	}
 
 	xmlDec := xml.NewDecoder(dec.reader)
@@ -324,7 +327,7 @@ func (dec *xmlDecoder) decodeXML(root *xmlNode) error {
 				return errXMLUnexpectedEndElement
 			}
 			if maxDepth != -1 && elem.depth >= maxDepth {
-				return fmt.Errorf("XML nesting exceeds the limit of %d levels; use --security-max-xml-depth=-1 to disable the limit (unsafe for untrusted input)", maxDepth)
+				return fmt.Errorf("XML nesting exceeds the limit of %d levels; use --xml-max-depth=-1 to disable the limit (unsafe for untrusted input)", maxDepth)
 			}
 			log.Debugf("start element %v", se.Name.Local)
 			elem.state = "started"

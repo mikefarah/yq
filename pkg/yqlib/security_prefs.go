@@ -3,7 +3,6 @@ package yqlib
 const DefaultMaxAliasExpansionNodes = 1000000
 const DefaultMaxAliasExpansionBytes = 128 * 1024 * 1024
 const DefaultMaxArrayPaddingNodes = 100000
-const DefaultMaxXMLDepth = 10000
 
 type SecurityPreferences struct {
 	DisableEnvOps             bool
@@ -17,8 +16,6 @@ type SecurityPreferences struct {
 	MaxAliasExpansionBytesSet bool
 	MaxArrayPaddingNodes      int
 	MaxArrayPaddingNodesSet   bool
-	MaxXMLDepth               int
-	MaxXMLDepthSet            bool
 }
 
 var ConfiguredSecurityPreferences = SecurityPreferences{
@@ -33,8 +30,6 @@ var ConfiguredSecurityPreferences = SecurityPreferences{
 	MaxAliasExpansionBytesSet: true,
 	MaxArrayPaddingNodes:      DefaultMaxArrayPaddingNodes,
 	MaxArrayPaddingNodesSet:   true,
-	MaxXMLDepth:               DefaultMaxXMLDepth,
-	MaxXMLDepthSet:            true,
 }
 
 func (prefs SecurityPreferences) EffectiveMaxAliasExpansionNodes() int {
@@ -56,11 +51,4 @@ func (prefs SecurityPreferences) EffectiveMaxArrayPaddingNodes() int {
 		return DefaultMaxArrayPaddingNodes
 	}
 	return prefs.MaxArrayPaddingNodes
-}
-
-func (prefs SecurityPreferences) EffectiveMaxXMLDepth() int {
-	if prefs.MaxXMLDepth == 0 && !prefs.MaxXMLDepthSet {
-		return DefaultMaxXMLDepth
-	}
-	return prefs.MaxXMLDepth
 }

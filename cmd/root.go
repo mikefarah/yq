@@ -76,9 +76,6 @@ yq -P -oy sample.json
 			if cmd.Flags().Changed("security-max-array-padding-nodes") {
 				yqlib.ConfiguredSecurityPreferences.MaxArrayPaddingNodesSet = true
 			}
-			if cmd.Flags().Changed("security-max-xml-depth") {
-				yqlib.ConfiguredSecurityPreferences.MaxXMLDepthSet = true
-			}
 			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxAliasExpansionNodes() < -1 {
 				return fmt.Errorf("--security-max-alias-expansion-nodes must be -1 or greater")
 			}
@@ -88,8 +85,8 @@ yq -P -oy sample.json
 			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxArrayPaddingNodes() < -1 {
 				return fmt.Errorf("--security-max-array-padding-nodes must be -1 or greater")
 			}
-			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxXMLDepth() < -1 {
-				return fmt.Errorf("--security-max-xml-depth must be -1 or greater")
+			if maxDepth := yqlib.ConfiguredXMLPreferences.MaxDepth; maxDepth < -1 || (maxDepth == 0 && cmd.Flags().Changed("xml-max-depth")) {
+				return fmt.Errorf("--xml-max-depth must be positive, or -1 to disable the limit")
 			}
 			cmd.SetOut(cmd.OutOrStdout())
 
@@ -163,6 +160,10 @@ yq -P -oy sample.json
 	}
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredXMLPreferences.SkipProcInst, "xml-skip-proc-inst", yqlib.ConfiguredXMLPreferences.SkipProcInst, "skip over process instructions (e.g. <?xml version=\"1\"?>)")
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredXMLPreferences.SkipDirectives, "xml-skip-directives", yqlib.ConfiguredXMLPreferences.SkipDirectives, "skip over directives (e.g. <!DOCTYPE thing cat>)")
+	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredXMLPreferences.MaxDepth, "xml-max-depth", yqlib.ConfiguredXMLPreferences.MaxDepth, "maximum nesting depth of elements when decoding XML; -1 disables the limit (unsafe for untrusted input)")
+	if err = rootCmd.RegisterFlagCompletionFunc("xml-max-depth", cobra.NoFileCompletions); err != nil {
+		panic(err)
+	}
 
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredCsvPreferences.AutoParse, "csv-auto-parse", yqlib.ConfiguredCsvPreferences.AutoParse, "parse CSV YAML/JSON values")
 	rootCmd.PersistentFlags().Var(newRuneVar(&yqlib.ConfiguredCsvPreferences.Separator), "csv-separator", "CSV Separator character")
@@ -249,7 +250,6 @@ yq -P -oy sample.json
 	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxAliasExpansionNodes, "security-max-alias-expansion-nodes", yqlib.DefaultMaxAliasExpansionNodes, "Maximum estimated alias expansion nodes; -1 disables the limit (unsafe for untrusted input). Cycles are always rejected.")
 	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxAliasExpansionBytes, "security-max-alias-expansion-bytes", yqlib.DefaultMaxAliasExpansionBytes, "Maximum estimated alias-expanded scalar data in bytes; -1 disables the byte limit (unsafe for untrusted input).")
 	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxArrayPaddingNodes, "security-max-array-padding-nodes", yqlib.DefaultMaxArrayPaddingNodes, "Maximum null elements added to pad an array up to a requested index (also the total per file when decoding properties and TOML; expressions can add 10 times this in total); -1 disables the limit (unsafe for untrusted input).")
-	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxXMLDepth, "security-max-xml-depth", yqlib.DefaultMaxXMLDepth, "Maximum nesting depth of elements when decoding XML; -1 disables the limit (unsafe for untrusted input).")
 
 	rootCmd.AddCommand(
 		createEvaluateSequenceCommand(),

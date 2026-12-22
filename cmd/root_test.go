@@ -384,13 +384,13 @@ func TestArrayPaddingLimitFlag(t *testing.T) {
 }
 
 func TestXMLDepthLimitFlag(t *testing.T) {
-	previousSecurity := yqlib.ConfiguredSecurityPreferences
+	previousSecurity, previousXML := yqlib.ConfiguredSecurityPreferences, yqlib.ConfiguredXMLPreferences
 	previousInputFormat, previousOutputFormat, previousIndent := inputFormat, outputFormat, indent
 	defer func() {
-		yqlib.ConfiguredSecurityPreferences = previousSecurity
+		yqlib.ConfiguredSecurityPreferences, yqlib.ConfiguredXMLPreferences = previousSecurity, previousXML
 		inputFormat, outputFormat, indent = previousInputFormat, previousOutputFormat, previousIndent
 	}()
-	const limitError = "XML nesting exceeds the limit of 2 levels; use --security-max-xml-depth=-1 to disable the limit (unsafe for untrusted input)"
+	const limitError = "XML nesting exceeds the limit of 2 levels; use --xml-max-depth=-1 to disable the limit (unsafe for untrusted input)"
 	deepXML := strings.Repeat("<a>", 10001) + strings.Repeat("</a>", 10001)
 
 	for _, scenario := range []struct {
@@ -402,12 +402,14 @@ func TestXMLDepthLimitFlag(t *testing.T) {
 		err        string
 	}{
 		{"default", nil, "length", deepXML, "", strings.Replace(limitError, "2 levels", "10000 levels", 1)},
-		{"disabled", []string{"--security-max-xml-depth=-1"}, "length", deepXML, "1\n", ""},
-		{"exact limit", []string{"--security-max-xml-depth=2"}, ".a.b", "<a><b>x</b></a>", "x\n", ""},
-		{"over limit", []string{"--security-max-xml-depth=2"}, ".", "<a><b><c/></b></a>", "", limitError},
-		{"from_xml", []string{"--security-max-xml-depth=2"}, `"<a><b><c/></b></a>" | from_xml`, "<a/>", "", limitError},
-		{"load_xml", []string{"--security-max-xml-depth=2", "--security-allow-load-any-path"}, `load_xml("NESTED")`, "<a/>", "", limitError},
-		{"invalid limit", []string{"--security-max-xml-depth=-2"}, ".", "<a/>", "", "--security-max-xml-depth must be -1 or greater"},
+		{"disabled", []string{"--xml-max-depth=-1"}, "length", deepXML, "1\n", ""},
+		{"exact limit", []string{"--xml-max-depth=2"}, ".a.b", "<a><b>x</b></a>", "x\n", ""},
+		{"over limit", []string{"--xml-max-depth=2"}, ".", "<a><b><c/></b></a>", "", limitError},
+		{"from_xml", []string{"--xml-max-depth=2"}, `"<a><b><c/></b></a>" | from_xml`, "<a/>", "", limitError},
+		{"load_xml", []string{"--xml-max-depth=2", "--security-allow-load-any-path"}, `load_xml("NESTED")`, "<a/>", "", limitError},
+		{"invalid limit", []string{"--xml-max-depth=-2"}, ".", "<a/>", "", "--xml-max-depth must be positive, or -1 to disable the limit"},
+		{"zero", []string{"--xml-max-depth=0"}, ".", "<a/>", "", "--xml-max-depth must be positive, or -1 to disable the limit"},
+		{"load_xml disabled", []string{"--xml-max-depth=-1", "--security-allow-load-any-path"}, `load_xml("NESTED") | .a.b | has("c")`, "<a/>", "true\n", ""},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			directory := t.TempDir()
@@ -418,6 +420,8 @@ func TestXMLDepthLimitFlag(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			// flags write to the preferences, so each scenario needs to start from the defaults
+			yqlib.ConfiguredXMLPreferences = previousXML
 			command := New()
 			command.SilenceErrors = true
 			command.SilenceUsage = true
