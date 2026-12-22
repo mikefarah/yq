@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -35,6 +36,32 @@ func (dec *xmlDecoder) Init(reader io.Reader) error {
 	return nil
 }
 
+// The CandidateNode AddChild and AddKeyValueChild functions deep copy what they are
+// given. As the tree is built from the leaves up, that would copy each subtree once per
+// ancestor, taking quadratic time for deeply nested documents. Nodes created by this
+// decoder are not referenced anywhere else, so they can be attached directly.
+
+func attachXMLKeyValue(parent *CandidateNode, key *CandidateNode, value *CandidateNode) {
+	key.SetParent(parent)
+	key.IsMapKey = true
+
+	value.SetParent(parent)
+	value.Key = key
+
+	parent.Content = append(parent.Content, key, value)
+}
+
+func attachXMLSequenceItem(parent *CandidateNode, value *CandidateNode) {
+	index := len(parent.Content)
+	key := createScalarNode(index, strconv.Itoa(index))
+	key.SetParent(parent)
+
+	value.SetParent(parent)
+	value.Key = key
+
+	parent.Content = append(parent.Content, value)
+}
+
 func (dec *xmlDecoder) createSequence(nodes []*xmlNode) (*CandidateNode, error) {
 	yamlNode := &CandidateNode{Kind: SequenceNode, Tag: "!!seq"}
 	for _, child := range nodes {
@@ -42,7 +69,7 @@ func (dec *xmlDecoder) createSequence(nodes []*xmlNode) (*CandidateNode, error) 
 		if err != nil {
 			return nil, err
 		}
-		yamlNode.AddChild(yamlChild)
+		attachXMLSequenceItem(yamlNode, yamlChild)
 	}
 
 	return yamlNode, nil
@@ -71,10 +98,10 @@ func (dec *xmlDecoder) createMap(n *xmlNode) (*CandidateNode, error) {
 		log.Debugf("creating content node for map: %v", dec.prefs.ContentName)
 		label := dec.prefs.ContentName
 		labelNode := createScalarNode(label, label)
-		labelNode.HeadComment = dec.processComment(n.HeadComment)
-		labelNode.LineComment = dec.processComment(n.LineComment)
-		labelNode.FootComment = dec.processComment(n.FootComment)
-		yamlNode.AddKeyValueChild(labelNode, dec.createValueNodeFromData(n.Data))
+		labelNode.HeadComment = dec.processComment(n.HeadComment.String())
+		labelNode.LineComment = dec.processComment(n.LineComment.String())
+		labelNode.FootComment = dec.processComment(n.FootComment.String())
+		attachXMLKeyValue(yamlNode, labelNode, dec.createValueNodeFromData(n.Data))
 	}
 
 	for i, keyValuePair := range n.Children {
@@ -86,7 +113,7 @@ func (dec *xmlDecoder) createMap(n *xmlNode) (*CandidateNode, error) {
 
 		if i == 0 {
 			log.Debugf("head comment here")
-			labelNode.HeadComment = dec.processComment(n.HeadComment)
+			labelNode.HeadComment = dec.processComment(n.HeadComment.String())
 
 		}
 		log.Debugf("label=%v, i=%v, keyValuePair.FootComment: %v", label, i, keyValuePair.FootComment)
@@ -102,16 +129,16 @@ func (dec *xmlDecoder) createMap(n *xmlNode) (*CandidateNode, error) {
 			// comment hack for maps of scalars
 			// if the value is a scalar, the head comment of the scalar needs to go on the key?
 			// add tests for <z/> as well as multiple <ds> of inputXmlWithComments > yaml
-			if len(children[0].Children) == 0 && children[0].HeadComment != "" {
+			if len(children[0].Children) == 0 && len(children[0].HeadComment) > 0 {
 				if len(children[0].Data) > 0 {
 
 					log.Debugf("scalar comment hack, currentlabel [%v]", labelNode.HeadComment)
-					labelNode.HeadComment = joinComments([]string{labelNode.HeadComment, strings.TrimSpace(children[0].HeadComment)}, "\n")
-					children[0].HeadComment = ""
+					labelNode.HeadComment = joinComments([]string{labelNode.HeadComment, strings.TrimSpace(children[0].HeadComment.String())}, "\n")
+					children[0].HeadComment = nil
 				} else {
 					// child is null, put the headComment as a linecomment for reasons
 					children[0].LineComment = children[0].HeadComment
-					children[0].HeadComment = ""
+					children[0].HeadComment = nil
 				}
 			}
 			valueNode, err = dec.convertToYamlNode(children[0])
@@ -119,7 +146,7 @@ func (dec *xmlDecoder) createMap(n *xmlNode) (*CandidateNode, error) {
 				return nil, err
 			}
 		}
-		yamlNode.AddKeyValueChild(labelNode, valueNode)
+		attachXMLKeyValue(yamlNode, labelNode, valueNode)
 	}
 
 	return yamlNode, nil
@@ -132,15 +159,11 @@ func (dec *xmlDecoder) createValueNodeFromData(values []string) *CandidateNode {
 	case 1:
 		return createScalarNode(values[0], values[0])
 	default:
-		content := make([]*CandidateNode, 0)
+		sequence := &CandidateNode{Kind: SequenceNode, Tag: "!!seq"}
 		for _, value := range values {
-			content = append(content, createScalarNode(value, value))
+			attachXMLSequenceItem(sequence, createScalarNode(value, value))
 		}
-		return &CandidateNode{
-			Kind:    SequenceNode,
-			Tag:     "!!seq",
-			Content: content,
-		}
+		return sequence
 	}
 }
 
@@ -152,14 +175,14 @@ func (dec *xmlDecoder) convertToYamlNode(n *xmlNode) (*CandidateNode, error) {
 	scalar := dec.createValueNodeFromData(n.Data)
 
 	log.Debugf("scalar (%v), headC: %v, lineC: %v, footC: %v", scalar.Tag, n.HeadComment, n.LineComment, n.FootComment)
-	scalar.HeadComment = dec.processComment(n.HeadComment)
-	scalar.LineComment = dec.processComment(n.LineComment)
+	scalar.HeadComment = dec.processComment(n.HeadComment.String())
+	scalar.LineComment = dec.processComment(n.LineComment.String())
 	if scalar.Tag == "!!seq" {
 		scalar.Content[0].HeadComment = scalar.LineComment
 		scalar.LineComment = ""
 	}
 
-	scalar.FootComment = dec.processComment(n.FootComment)
+	scalar.FootComment = dec.processComment(n.FootComment.String())
 
 	return scalar, nil
 }
@@ -191,12 +214,33 @@ func (dec *xmlDecoder) Decode() (*CandidateNode, error) {
 	return firstNode, nil
 }
 
+// xmlComment accumulates comments in place, so that adding many of them to the same
+// node does not rebuild the whole comment each time.
+type xmlComment []byte
+
+func (c *xmlComment) add(comment string) {
+	if comment == "" {
+		return
+	}
+	if len(*c) > 0 {
+		*c = append(*c, ' ')
+	}
+	*c = append(*c, comment...)
+}
+
+func (c xmlComment) String() string {
+	return string(c)
+}
+
 type xmlNode struct {
 	Children    []*xmlChildrenKv
-	HeadComment string
-	FootComment string
-	LineComment string
+	HeadComment xmlComment
+	FootComment xmlComment
+	LineComment xmlComment
 	Data        []string
+
+	// indexes Children by key; Children remains the source of truth for ordering
+	childrenByKey map[string]*xmlChildrenKv
 }
 
 type xmlChildrenKv struct {
@@ -207,35 +251,47 @@ type xmlChildrenKv struct {
 
 // AddChild appends a node to the list of children
 func (n *xmlNode) AddChild(s string, c *xmlNode) {
-
-	if n.Children == nil {
-		n.Children = make([]*xmlChildrenKv, 0)
-	}
 	log.Debugf("looking for %s", s)
 	// see if we can find an existing entry to add to
-	for _, childEntry := range n.Children {
-		if childEntry.K == s {
-			log.Debugf("found it, appending an entry%s", s)
-			childEntry.V = append(childEntry.V, c)
-			log.Debugf("yay len of children in %v is %v", s, len(childEntry.V))
-			return
-		}
+	if childEntry, exists := n.childrenByKey[s]; exists {
+		log.Debugf("found it, appending an entry%s", s)
+		childEntry.V = append(childEntry.V, c)
+		log.Debugf("yay len of children in %v is %v", s, len(childEntry.V))
+		return
 	}
 	log.Debugf("not there, making a new one %s", s)
-	n.Children = append(n.Children, &xmlChildrenKv{K: s, V: []*xmlNode{c}})
+	if n.childrenByKey == nil {
+		n.childrenByKey = make(map[string]*xmlChildrenKv)
+	}
+	newEntry := &xmlChildrenKv{K: s, V: []*xmlNode{c}}
+	n.childrenByKey[s] = newEntry
+	n.Children = append(n.Children, newEntry)
 }
+
+// raw tokens are not checked for matching tags, so there can be more end elements than
+// start elements. Trailing ones are tolerated, but nothing can be added after them.
+var errXMLUnexpectedEndElement = errors.New("invalid XML: encountered content after an unexpected end element")
 
 type element struct {
 	parent *element
 	n      *xmlNode
 	label  string
 	state  string
+	depth  int
 }
 
 // this code is heavily based on https://github.com/basgys/goxml2json
 // main changes are to decode into a structure that preserves the original order
 // of the map keys.
 func (dec *xmlDecoder) decodeXML(root *xmlNode) error {
+	maxDepth := dec.prefs.MaxDepth
+	if maxDepth == 0 {
+		maxDepth = DefaultMaxXMLDepth
+	}
+	if maxDepth < -1 {
+		return errors.New("maximum XML depth must be positive, or -1 to disable the limit")
+	}
+
 	xmlDec := xml.NewDecoder(dec.reader)
 	xmlDec.Strict = dec.prefs.StrictMode
 	// That will convert the charset if the provided XML is non-UTF-8
@@ -267,6 +323,12 @@ func (dec *xmlDecoder) decodeXML(root *xmlNode) error {
 
 		switch se := t.(type) {
 		case xml.StartElement:
+			if elem == nil {
+				return errXMLUnexpectedEndElement
+			}
+			if maxDepth != -1 && elem.depth >= maxDepth {
+				return fmt.Errorf("XML nesting exceeds the limit of %d levels; use --xml-max-depth=-1 to disable the limit (unsafe for untrusted input)", maxDepth)
+			}
 			log.Debugf("start element %v", se.Name.Local)
 			elem.state = "started"
 			// Build new a new current element and link it to its parent
@@ -280,6 +342,7 @@ func (dec *xmlDecoder) decodeXML(root *xmlNode) error {
 				parent: elem,
 				n:      &xmlNode{},
 				label:  label,
+				depth:  elem.depth + 1,
 			}
 
 			// Extract attributes as children
@@ -300,6 +363,9 @@ func (dec *xmlDecoder) decodeXML(root *xmlNode) error {
 			}
 
 			if len(newBit) > 0 {
+				if elem == nil {
+					return errXMLUnexpectedEndElement
+				}
 				elem.n.Data = append(elem.n.Data, newBit)
 				elem.state = "chardata"
 				log.Debugf("chardata [%v] for %v", elem.n.Data, elem.label)
@@ -319,7 +385,9 @@ func (dec *xmlDecoder) decodeXML(root *xmlNode) error {
 			// Then change the current element to its parent
 			elem = elem.parent
 		case xml.Comment:
-
+			if elem == nil {
+				return errXMLUnexpectedEndElement
+			}
 			commentStr := string(xml.CharData(se))
 			switch elem.state {
 			case "started":
@@ -327,18 +395,24 @@ func (dec *xmlDecoder) decodeXML(root *xmlNode) error {
 
 			case "chardata":
 				log.Debugf("got a line comment for (%v) %v: [%v]", elem.state, elem.label, commentStr)
-				elem.n.LineComment = joinComments([]string{elem.n.LineComment, commentStr}, " ")
+				elem.n.LineComment.add(commentStr)
 			default:
 				log.Debugf("got a head comment for (%v) %v: [%v]", elem.state, elem.label, commentStr)
-				elem.n.HeadComment = joinComments([]string{elem.n.HeadComment, commentStr}, " ")
+				elem.n.HeadComment.add(commentStr)
 			}
 
 		case xml.ProcInst:
 			if !dec.prefs.SkipProcInst {
+				if elem == nil {
+					return errXMLUnexpectedEndElement
+				}
 				elem.n.AddChild(dec.prefs.ProcInstPrefix+se.Target, &xmlNode{Data: []string{string(se.Inst)}})
 			}
 		case xml.Directive:
 			if !dec.prefs.SkipDirectives {
+				if elem == nil {
+					return errXMLUnexpectedEndElement
+				}
 				elem.n.AddChild(dec.prefs.DirectiveName, &xmlNode{Data: []string{string(se)}})
 			}
 		}
@@ -358,13 +432,13 @@ func applyFootComment(elem *element, commentStr string) {
 		// if it's an array of scalars, put the foot comment on the scalar itself
 		if len(childKv.V) > 0 && len(childKv.V[0].Children) == 0 {
 			nodeToUpdate := childKv.V[len(childKv.V)-1]
-			nodeToUpdate.FootComment = joinComments([]string{nodeToUpdate.FootComment, commentStr}, " ")
+			nodeToUpdate.FootComment.add(commentStr)
 		} else {
-			childKv.FootComment = joinComments([]string{elem.n.FootComment, commentStr}, " ")
+			childKv.FootComment = joinComments([]string{elem.n.FootComment.String(), commentStr}, " ")
 		}
 	} else {
 		log.Debugf("got a foot comment for %v: [%v]", elem.label, commentStr)
-		elem.n.FootComment = joinComments([]string{elem.n.FootComment, commentStr}, " ")
+		elem.n.FootComment.add(commentStr)
 	}
 }
 

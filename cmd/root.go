@@ -88,6 +88,9 @@ yq -P -oy sample.json
 			if maxDepth := yqlib.ConfiguredJSONPreferences.MaxDepth; maxDepth < -1 || (maxDepth == 0 && cmd.Flags().Changed("json-max-depth")) {
 				return fmt.Errorf("--json-max-depth must be positive, or -1 to disable the limit")
 			}
+			if maxDepth := yqlib.ConfiguredXMLPreferences.MaxDepth; maxDepth < -1 || (maxDepth == 0 && cmd.Flags().Changed("xml-max-depth")) {
+				return fmt.Errorf("--xml-max-depth must be positive, or -1 to disable the limit")
+			}
 			cmd.SetOut(cmd.OutOrStdout())
 
 			// when NO_COLOR environment variable presents and not an empty string the coloured output should be disabled;
@@ -160,6 +163,10 @@ yq -P -oy sample.json
 	}
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredXMLPreferences.SkipProcInst, "xml-skip-proc-inst", yqlib.ConfiguredXMLPreferences.SkipProcInst, "skip over process instructions (e.g. <?xml version=\"1\"?>)")
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredXMLPreferences.SkipDirectives, "xml-skip-directives", yqlib.ConfiguredXMLPreferences.SkipDirectives, "skip over directives (e.g. <!DOCTYPE thing cat>)")
+	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredXMLPreferences.MaxDepth, "xml-max-depth", yqlib.ConfiguredXMLPreferences.MaxDepth, "maximum nesting depth of elements when decoding XML; -1 disables the limit (unsafe for untrusted input)")
+	if err = rootCmd.RegisterFlagCompletionFunc("xml-max-depth", cobra.NoFileCompletions); err != nil {
+		panic(err)
+	}
 
 	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredJSONPreferences.MaxDepth, "json-max-depth", yqlib.ConfiguredJSONPreferences.MaxDepth, "maximum nesting depth of maps and arrays when decoding or encoding JSON; -1 disables the limit (unsafe for untrusted input)")
 	if err = rootCmd.RegisterFlagCompletionFunc("json-max-depth", cobra.NoFileCompletions); err != nil {
