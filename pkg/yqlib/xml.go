@@ -1,5 +1,7 @@
 package yqlib
 
+const DefaultMaxXMLDepth = 10000
+
 type XmlPreferences struct {
 	Indent          int
 	AttributePrefix string
@@ -11,6 +13,9 @@ type XmlPreferences struct {
 	DirectiveName   string
 	SkipProcInst    bool
 	SkipDirectives  bool
+	// MaxDepth limits how deeply decoded elements can be nested: 0 uses
+	// DefaultMaxXMLDepth, -1 disables the limit.
+	MaxDepth int
 }
 
 func NewDefaultXmlPreferences() XmlPreferences {
@@ -25,6 +30,7 @@ func NewDefaultXmlPreferences() XmlPreferences {
 		DirectiveName:   "+directive",
 		SkipProcInst:    false,
 		SkipDirectives:  false,
+		MaxDepth:        DefaultMaxXMLDepth,
 	}
 }
 
@@ -40,6 +46,7 @@ func (p *XmlPreferences) Copy() XmlPreferences {
 		DirectiveName:   p.DirectiveName,
 		SkipProcInst:    p.SkipProcInst,
 		SkipDirectives:  p.SkipDirectives,
+		MaxDepth:        p.MaxDepth,
 	}
 }
 

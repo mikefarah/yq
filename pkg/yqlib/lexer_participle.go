@@ -91,7 +91,7 @@ var participleYqRules = []*participleYqRule{
 	{"Uri", `@uri`, encodeWithIndent(UriFormat, 0), 0},
 	{"SH", `@sh`, encodeWithIndent(ShFormat, 0), 0},
 
-	{"LoadXML", `load_?xml|xml_?load`, loadOp(NewXMLDecoder(ConfiguredXMLPreferences)), 0},
+	{"LoadXML", `load_?xml|xml_?load`, loadXMLOp(ConfiguredXMLPreferences), 0},
 
 	{"LoadBase64", `load_?base64`, loadOp(NewBase64Decoder()), 0},
 
@@ -570,6 +570,16 @@ func decodeOp(format *Format) yqAction {
 func loadOp(decoder Decoder) yqAction {
 	prefs := loadPrefs{decoder}
 	return opTokenWithPrefs(loadOpType, nil, prefs)
+}
+
+// the lexer rules are created before flags are parsed, so the depth limit is
+// read when the expression is.
+func loadXMLOp(prefs XmlPreferences) yqAction {
+	return func(rawToken lexer.Token) (*token, error) {
+		prefs := prefs.Copy()
+		prefs.MaxDepth = ConfiguredXMLPreferences.MaxDepth
+		return loadOp(NewXMLDecoder(prefs))(rawToken)
+	}
 }
 
 func opToken(op *operationType) yqAction {
