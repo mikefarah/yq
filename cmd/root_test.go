@@ -382,3 +382,69 @@ func TestArrayPaddingLimitFlag(t *testing.T) {
 		})
 	}
 }
+
+func TestJSONDepthLimitFlag(t *testing.T) {
+	previousJSON := yqlib.ConfiguredJSONPreferences
+	previousInputFormat, previousOutputFormat, previousIndent := inputFormat, outputFormat, indent
+	defer func() {
+		yqlib.ConfiguredJSONPreferences = previousJSON
+		inputFormat, outputFormat, indent = previousInputFormat, previousOutputFormat, previousIndent
+	}()
+	const limitError = "JSON nesting exceeds the limit of 2 levels; use --json-max-depth=-1 to disable the limit (unsafe for untrusted input)"
+	const invalidError = "--json-max-depth must be positive, or -1 to disable the limit"
+	defaultError := strings.Replace(limitError, "2 levels", "10000 levels", 1)
+	nested := func(depth int) string { return strings.Repeat("[", depth) + strings.Repeat("]", depth) }
+
+	for _, scenario := range []struct {
+		name     string
+		args     []string
+		input    string
+		expected string
+		err      string
+	}{
+		{"decode default limit", []string{"-p=json", "-o=yaml", "length"}, nested(10000), "1\n", ""},
+		{"decode over default limit", []string{"-p=json", "-o=yaml", "length"}, nested(10001), "", defaultError},
+		{"decode raised limit", []string{"-p=json", "-o=yaml", "--json-max-depth=10001", "length"}, nested(10001), "1\n", ""},
+		{"decode over raised limit", []string{"-p=json", "-o=yaml", "--json-max-depth=10001", "length"}, nested(10002), "", strings.Replace(limitError, "2 levels", "10001 levels", 1)},
+		{"decode disabled", []string{"-p=json", "-o=yaml", "--json-max-depth=-1", "length"}, nested(12000), "1\n", ""},
+		{"decode exact limit", []string{"-p=json", "-o=yaml", "--json-max-depth=2", "length"}, nested(2), "1\n", ""},
+		{"decode over limit", []string{"-p=json", "-o=yaml", "--json-max-depth=2", "length"}, nested(3), "", limitError},
+		{"encode default limit", []string{"-p=yaml", "-o=json", "-I0", "."}, nested(10000), nested(10000) + "\n", ""},
+		{"encode over default limit", []string{"-p=yaml", "-o=json", "-I0", "[.]"}, nested(10000), "", defaultError},
+		{"encode raised limit", []string{"-p=yaml", "-o=json", "-I0", "--json-max-depth=10001", "[.]"}, nested(10000), nested(10001) + "\n", ""},
+		{"round trip disabled", []string{"-p=json", "-o=json", "-I0", "--json-max-depth=-1", "."}, nested(12000), nested(12000) + "\n", ""},
+		{"encode exact limit", []string{"-p=yaml", "-o=json", "-I0", "--json-max-depth=2", "."}, nested(2), nested(2) + "\n", ""},
+		{"encode over limit", []string{"-p=yaml", "-o=json", "-I0", "--json-max-depth=2", "."}, nested(3), "", limitError},
+		{"to_json over limit", []string{"-p=yaml", "-o=yaml", "--json-max-depth=2", "to_json"}, nested(3), "", limitError},
+		{"to_json(0) over limit", []string{"-p=yaml", "-o=yaml", "--json-max-depth=2", "to_json(0)"}, nested(3), "", limitError},
+		{"@json over limit", []string{"-p=yaml", "-o=yaml", "--json-max-depth=2", "@json"}, nested(3), "", limitError},
+		{"@json raised limit", []string{"-p=yaml", "-o=yaml", "--json-max-depth=10001", "[.] | @json | length"}, nested(10000), "20002\n", ""},
+		{"other formats", []string{"-p=yaml", "-o=yaml", "--json-max-depth=2", "."}, nested(3), nested(3) + "\n", ""},
+		{"zero", []string{"--json-max-depth=0", "."}, "", "", invalidError},
+		{"below -1", []string{"--json-max-depth=-2", "."}, "", "", invalidError},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "input")
+			if err := os.WriteFile(file, []byte(scenario.input), 0600); err != nil {
+				t.Fatal(err)
+			}
+			yqlib.ConfiguredJSONPreferences = previousJSON
+			command := New()
+			command.SilenceErrors = true
+			command.SilenceUsage = true
+			var output bytes.Buffer
+			command.SetOut(&output)
+			command.SetArgs(append(append([]string{"eval"}, scenario.args...), file))
+			err := command.Execute()
+			if scenario.err == "" && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if scenario.err != "" && (err == nil || !strings.HasSuffix(err.Error(), scenario.err)) {
+				t.Fatalf("expected error %q, got %v", scenario.err, err)
+			}
+			if output.String() != scenario.expected {
+				t.Fatal("unexpected output")
+			}
+		})
+	}
+}

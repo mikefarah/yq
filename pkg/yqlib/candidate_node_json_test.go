@@ -109,6 +109,8 @@ func TestJSONEncoderUnusualNodes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// how the library writes the replacement for invalid UTF-8 depends on the Go version
+	actual = strings.ReplaceAll(actual, "\ufffd", `\ufffd`)
 	test.AssertResult(t, "[null,null,null,\"a\\ufffdb\"]\n", actual)
 }
 
@@ -132,27 +134,218 @@ func TestJSONEncoderErrors(t *testing.T) {
 	test.AssertResult(t, strings.Repeat(wrapper, 2)+"json: unsupported value: NaN", err.Error())
 }
 
-func TestJSONEncoderDepthLimit(t *testing.T) {
-	nested := func(depth int) *CandidateNode {
-		node := jsonTestScalar("!!int", "1")
-		for i := 0; i < depth; i++ {
-			node = jsonTestSequence(node)
-		}
-		return node
+func nestedJSONTestSequence(depth int) *CandidateNode {
+	node := jsonTestScalar("!!int", "1")
+	for i := 0; i < depth; i++ {
+		node = jsonTestSequence(node)
 	}
-	actual, err := encodeJSONForTest(nested(maxJSONDepth), 0)
+	return node
+}
+
+func jsonDepthErrorForTest(limit int) string {
+	return fmt.Sprintf("JSON nesting exceeds the limit of %d levels; use --json-max-depth=-1 to disable the limit (unsafe for untrusted input)", limit)
+}
+
+func assertJSONTestError(t *testing.T, expected string, err error) {
+	t.Helper()
+	actual := ""
+	if err != nil {
+		actual = err.Error()
+	}
+	test.AssertResult(t, expected, actual)
+}
+
+func setMaxJSONDepthForTest(t *testing.T, maxDepth int) {
+	previous := ConfiguredJSONPreferences.MaxDepth
+	t.Cleanup(func() { ConfiguredJSONPreferences.MaxDepth = previous })
+	ConfiguredJSONPreferences.MaxDepth = maxDepth
+}
+
+const invalidJSONDepthErrorForTest = "maximum JSON depth must be positive, or -1 to disable the limit"
+
+var jsonDepthTests = []struct {
+	maxDepth int
+	depth    int
+	err      string
+}{
+	{0, DefaultMaxJSONDepth, ""},
+	{0, DefaultMaxJSONDepth + 1, jsonDepthErrorForTest(DefaultMaxJSONDepth)},
+	{DefaultMaxJSONDepth, DefaultMaxJSONDepth, ""},
+	{DefaultMaxJSONDepth, DefaultMaxJSONDepth + 2, jsonDepthErrorForTest(DefaultMaxJSONDepth)},
+	{1, 1, ""},
+	{1, 2, jsonDepthErrorForTest(1)},
+	{3, 3, ""},
+	{3, 4, jsonDepthErrorForTest(3)},
+	{DefaultMaxJSONDepth + 5, DefaultMaxJSONDepth + 5, ""},
+	{DefaultMaxJSONDepth + 5, DefaultMaxJSONDepth + 6, jsonDepthErrorForTest(DefaultMaxJSONDepth + 5)},
+	{-1, 2 * DefaultMaxJSONDepth, ""},
+	{-2, 0, invalidJSONDepthErrorForTest},
+}
+
+func TestJSONEncoderDepthLimit(t *testing.T) {
+	for _, s := range jsonDepthTests {
+		var output bytes.Buffer
+		err := NewJSONEncoder(JsonPreferences{MaxDepth: s.maxDepth}).Encode(&output, nestedJSONTestSequence(s.depth))
+		assertJSONTestError(t, s.err, err)
+		expected := ""
+		if s.err == "" {
+			expected = strings.Repeat("[", s.depth) + "1" + strings.Repeat("]", s.depth) + "\n"
+		}
+		if output.String() != expected {
+			t.Errorf("unexpected output for depth %d with limit %d", s.depth, s.maxDepth)
+		}
+	}
+
+	for _, indent := range []int{0, 2} {
+		prefs := JsonPreferences{MaxDepth: 2, Indent: indent}
+		empty := jsonTestMap(jsonTestScalar("!!str", "a"), &CandidateNode{Kind: AliasNode, Alias: jsonTestMap()})
+		if err := NewJSONEncoder(prefs).Encode(io.Discard, empty); err != nil {
+			t.Error(err)
+		}
+		err := NewJSONEncoder(prefs).Encode(io.Discard, jsonTestSequence(empty))
+		assertJSONTestError(t, jsonDepthErrorForTest(2), err)
+	}
+}
+
+func TestCandidateNodeMarshalJSONDepthLimit(t *testing.T) {
+	setMaxJSONDepthForTest(t, 2)
+	nestedMap := func(node *CandidateNode) *CandidateNode {
+		return jsonTestMap(jsonTestScalar("!!str", "a"), node)
+	}
+	for _, node := range []*CandidateNode{jsonTestSequence(jsonTestSequence()), nestedMap(jsonTestMap())} {
+		if _, err := node.MarshalJSON(); err != nil {
+			t.Error(err)
+		}
+		_, err := nestedMap(node).MarshalJSON()
+		assertJSONTestError(t, jsonDepthErrorForTest(2), err)
+		_, err = jsonTestSequence(node).MarshalJSON()
+		assertJSONTestError(t, jsonDepthErrorForTest(2), err)
+	}
+	ConfiguredJSONPreferences.MaxDepth = -2
+	_, err := jsonTestSequence().MarshalJSON()
+	assertJSONTestError(t, invalidJSONDepthErrorForTest, err)
+}
+
+func TestJsonPreferencesCopyKeepsMaxDepth(t *testing.T) {
+	prefs := JsonPreferences{MaxDepth: 7}
+	test.AssertResult(t, 7, prefs.Copy().MaxDepth)
+	defaults := NewDefaultJsonPreferences()
+	test.AssertResult(t, DefaultMaxJSONDepth, defaults.MaxDepth)
+}
+
+// decodeAllJSONForTest returns a description of every decoded node, followed by the error that ended decoding.
+func decodeAllJSONForTest(t *testing.T, input string, maxDepth int) (string, string) {
+	t.Helper()
+	setMaxJSONDepthForTest(t, maxDepth)
+	var result strings.Builder
+	var describe func(node *CandidateNode, parent *CandidateNode)
+	describe = func(node *CandidateNode, parent *CandidateNode) {
+		key := "-"
+		if node.Key != nil {
+			key = fmt.Sprintf("%v %v %q %v", node.Key.Kind, node.Key.Tag, node.Key.Value, node.Key.Parent == parent)
+		}
+		fmt.Fprintf(&result, "(%v %v %q %v %v %v [%v]", node.Kind, node.Tag, node.Value, node.Style, node.IsMapKey, node.Parent == parent, key)
+		for _, child := range node.Content {
+			describe(child, node)
+		}
+		result.WriteString(")")
+	}
+	decoder := NewJSONDecoder()
+	if err := decoder.Init(strings.NewReader(input)); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		node, err := decoder.Decode()
+		if err != nil {
+			return result.String(), err.Error()
+		}
+		describe(node, nil)
+		result.WriteString("\n")
+	}
+}
+
+func TestJSONDecoderDepthLimit(t *testing.T) {
+	for _, s := range jsonDepthTests {
+		setMaxJSONDepthForTest(t, s.maxDepth)
+		for _, brackets := range [][2]string{{"[", "]"}, {`{"a":`, "}"}} {
+			decoder := NewJSONDecoder()
+			if err := decoder.Init(strings.NewReader(strings.Repeat(brackets[0], s.depth) + "1" + strings.Repeat(brackets[1], s.depth))); err != nil {
+				t.Fatal(err)
+			}
+			node, err := decoder.Decode()
+			assertJSONTestError(t, s.err, err)
+			if err != nil {
+				continue
+			}
+			depth := 0
+			for ; len(node.Content) > 0; depth++ {
+				node = node.Content[len(node.Content)-1]
+			}
+			test.AssertResult(t, s.depth, depth)
+			test.AssertResult(t, "1", node.Value)
+		}
+	}
+}
+
+func TestJSONDecoderLoweredDepthLimitOnlyCountsNesting(t *testing.T) {
+	const input = `{"[[[{{{": "]]\"[[[[{{{{\\", "a": [[], {}]} [[[]]] [1]`
+	expected, expectedError := decodeAllJSONForTest(t, input, DefaultMaxJSONDepth)
+	actual, actualError := decodeAllJSONForTest(t, input, 3)
+	test.AssertResult(t, expected, actual)
+	test.AssertResult(t, expectedError, actualError)
+
+	// documents before the one that is too deep are still returned
+	actual, actualError = decodeAllJSONForTest(t, `[[1]] {"a": [[1]]}`, 2)
+	expected, _ = decodeAllJSONForTest(t, `[[1]]`, 2)
+	test.AssertResult(t, expected, actual)
+	test.AssertResult(t, jsonDepthErrorForTest(2), actualError)
+}
+
+func TestJSONTokenDecoderStopsAfterDepthError(t *testing.T) {
+	const limit = DefaultMaxJSONDepth + 1
+	setMaxJSONDepthForTest(t, limit)
+	decoder := NewJSONDecoder()
+	tooDeep := strings.Repeat("[", limit+2) + "1,2" + strings.Repeat("]", limit+2)
+	if err := decoder.Init(strings.NewReader(tooDeep + ` "next"`)); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		_, err := decoder.Decode()
+		assertJSONTestError(t, jsonDepthErrorForTest(limit), err)
+	}
+
+	if err := decoder.Init(strings.NewReader("1")); err != nil {
+		t.Fatal(err)
+	}
+	node, err := decoder.Decode()
 	if err != nil {
 		t.Fatal(err)
 	}
-	test.AssertResult(t, strings.Repeat("[", maxJSONDepth)+"1"+strings.Repeat("]", maxJSONDepth)+"\n", actual)
+	test.AssertResult(t, "1", node.Value)
+}
 
-	const wrapper = "json: error calling MarshalJSON for type *yqlib.CandidateNode: "
-	for excess := 1; excess <= 2; excess++ {
-		_, err = encodeJSONForTest(nested(maxJSONDepth+excess), 0)
-		if err == nil {
-			t.Fatal("expected an error")
+// The token decoder is only used for limits above that of the JSON library, but must behave like the default one.
+func TestJSONTokenDecoderMatchesDefaultDecoder(t *testing.T) {
+	for _, input := range []string{
+		"", " \n", "null", "[null]", `{"a":null}`, "true", `"a"`, "{}", "[]", "[[],{},[{}]]",
+		`{"b":1,"a":2,"b":{"c":3,"c":4}}`,
+		`[0,-0,1,-1,1.0,1.5,-0.0,1e3,1E-7,9007199254740993,9223372036854775807,9223372036854775808,123456789012345678901234567890,1e300,5e-324]`,
+		`["\u00e9\ud83d\ude00\n\t\"\\\/","\u2028","\u0000","\ud800","<&>",""]`,
+		"[\"\xff\xfe\", \"é\"]", "{\"\xff\": 1}", `{"":{"":[]}}`,
+		"{\"a\":1}\n{\"b\":[2]}\n3 \"x\"\nnull", "[1][2]{}{}", "[1] trailing", "[1]]", `{"a":1}}`, "1 ,2",
+		"[1", `{"a"`, `{"a":`, `{"a":1`, `{`, `[`, `"abc`, "nul", "[nul]", "[1 2]", "[1,]", "[,1]", `{"a" 1}`, `{"a":1,}`, `{"a":}`, "{1:2}", `{,}`, "{]",
+		"[1}", `{"a":1]`, "[1e999]", "[1.]", `["\x"]`, "]", "}", ":", ",",
+	} {
+		expected, expectedError := decodeAllJSONForTest(t, input, DefaultMaxJSONDepth)
+		for _, maxDepth := range []int{DefaultMaxJSONDepth - 1, DefaultMaxJSONDepth + 1, -1} {
+			actual, actualError := decodeAllJSONForTest(t, input, maxDepth)
+			test.AssertResultWithContext(t, expected, actual, input)
+			if maxDepth < DefaultMaxJSONDepth && maxDepth > 0 {
+				test.AssertResultWithContext(t, expectedError, actualError, input)
+			}
+			// the library words some syntax errors differently when reading tokens, but EOF means valid input
+			test.AssertResultWithContext(t, expectedError == "EOF", actualError == "EOF", input)
 		}
-		test.AssertResult(t, strings.Repeat(wrapper, excess)+"exceeded max depth", err.Error())
 	}
 }
 

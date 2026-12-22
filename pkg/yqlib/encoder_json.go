@@ -49,14 +49,18 @@ func (je *jsonEncoder) encodeAfterAliasExpansionCheck(writer io.Writer, node *Ca
 		return writeString(writer, node.Value+"\n")
 	}
 
+	maxDepth, err := je.prefs.effectiveMaxDepth()
+	if err != nil {
+		return err
+	}
 	output := new(bytes.Buffer)
-	if err := appendNodeAsJSON(output, node, "", je.indentString); err != nil {
+	if err := newJSONNodeWriter(output, je.indentString, maxDepth).writeChild(node, 0); err != nil {
 		return err
 	}
 	output.WriteByte('\n')
 	if je.prefs.ColorsEnabled {
 		return colorizeAndPrint(output.Bytes(), writer)
 	}
-	_, err := writer.Write(output.Bytes())
+	_, err = writer.Write(output.Bytes())
 	return err
 }
