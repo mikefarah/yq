@@ -324,6 +324,7 @@ func TestNew_FlagCompletions(t *testing.T) {
 		"security-allow-load-any-path",
 		"security-allow-write-any-path",
 		"security-allow-unsafe-lua-scalars",
+		"security-allow-unquoted-hcl-expressions",
 	}
 
 	for _, flagName := range flags {
@@ -331,5 +332,53 @@ func TestNew_FlagCompletions(t *testing.T) {
 		if flag == nil {
 			t.Errorf("Expected flag %q to exist", flagName)
 		}
+	}
+}
+
+func TestArrayPaddingLimitFlag(t *testing.T) {
+	previousSecurity := yqlib.ConfiguredSecurityPreferences
+	previousOutputFormat, previousIndent := outputFormat, indent
+	defer func() {
+		yqlib.ConfiguredSecurityPreferences = previousSecurity
+		outputFormat, indent = previousOutputFormat, previousIndent
+	}()
+	limitError := func(limit string, index string) string {
+		return "cannot create array index " + index + ": it requires " + index + " padding elements, exceeding the limit of " + limit + "; use --security-max-array-padding-nodes=-1 to disable the limit (unsafe for untrusted input)"
+	}
+	for _, scenario := range []struct {
+		name     string
+		args     []string
+		expected string
+		err      string
+	}{
+		{"default", []string{".[100001]"}, "", limitError("100000", "100001")},
+		{"lower limit", []string{"--security-max-array-padding-nodes=2", ".[3]"}, "", limitError("2", "3")},
+		{"exact limit", []string{"--security-max-array-padding-nodes=3", ".[3]"}, "null\n", ""},
+		{"zero", []string{"--security-max-array-padding-nodes=0", ".[1]"}, "", limitError("0", "1")},
+		{"disabled", []string{"--security-max-array-padding-nodes=-1", ".[100001]"}, "null\n", ""},
+		{"invalid limit", []string{"--security-max-array-padding-nodes=-2", "."}, "", "--security-max-array-padding-nodes must be -1 or greater"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "input.yml")
+			if err := os.WriteFile(file, []byte("[]\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			command := New()
+			command.SilenceErrors = true
+			command.SilenceUsage = true
+			var output bytes.Buffer
+			command.SetOut(&output)
+			command.SetArgs(append(append([]string{"eval"}, scenario.args...), file))
+			err := command.Execute()
+			if scenario.err == "" && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if scenario.err != "" && (err == nil || !strings.HasSuffix(err.Error(), scenario.err)) {
+				t.Fatalf("expected error %q, got %v", scenario.err, err)
+			}
+			if output.String() != scenario.expected {
+				t.Fatalf("expected output %q, got %q", scenario.expected, output.String())
+			}
+		})
 	}
 }

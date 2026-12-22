@@ -405,4 +405,29 @@ EOL
   done
 }
 
+testHclUnquotedExpressions() {
+  cat >test.yml <<'EOL'
+shouty: upper(var.name)
+greeting: "Hello, ${var.name}!"
+EOL
+
+  for command in e ea; do
+    result=$(./yq "$command" -o=hcl '.' test.yml)
+    assertEquals 0 "$?"
+    assertEquals 'shouty = "upper(var.name)"
+greeting = "Hello, $${var.name}!"' "$result"
+
+    result=$(./yq "$command" -o=hcl --security-allow-unquoted-hcl-expressions '.' test.yml)
+    assertEquals 0 "$?"
+    assertEquals 'shouty = upper(var.name)
+greeting = "Hello, ${var.name}!"' "$result"
+  done
+}
+
+testHclRejectsInvalidIdentifiers() {
+  result=$(echo '{"a = 1\nb": 1}' | ./yq -p=json -o=hcl '.' 2>&1)
+  assertEquals 1 "$?"
+  assertContains "$result" "is not a valid HCL identifier"
+}
+
 source ./scripts/shunit2

@@ -73,11 +73,17 @@ yq -P -oy sample.json
 			if cmd.Flags().Changed("security-max-alias-expansion-bytes") {
 				yqlib.ConfiguredSecurityPreferences.MaxAliasExpansionBytesSet = true
 			}
+			if cmd.Flags().Changed("security-max-array-padding-nodes") {
+				yqlib.ConfiguredSecurityPreferences.MaxArrayPaddingNodesSet = true
+			}
 			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxAliasExpansionNodes() < -1 {
 				return fmt.Errorf("--security-max-alias-expansion-nodes must be -1 or greater")
 			}
 			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxAliasExpansionBytes() < -1 {
 				return fmt.Errorf("--security-max-alias-expansion-bytes must be -1 or greater")
+			}
+			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxArrayPaddingNodes() < -1 {
+				return fmt.Errorf("--security-max-array-padding-nodes must be -1 or greater")
 			}
 			cmd.SetOut(cmd.OutOrStdout())
 
@@ -168,6 +174,7 @@ yq -P -oy sample.json
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredLuaPreferences.UnquotedKeys, "lua-unquoted", yqlib.ConfiguredLuaPreferences.UnquotedKeys, "output unquoted string keys (e.g. {foo=\"bar\"})")
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredLuaPreferences.Globals, "lua-globals", yqlib.ConfiguredLuaPreferences.Globals, "output keys as top-level global variables")
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredLuaPreferences.SecurityAllowUnsafeScalars, "security-allow-unsafe-lua-scalars", yqlib.ConfiguredLuaPreferences.SecurityAllowUnsafeScalars, "UNSAFE: allow raw Lua boolean and numeric scalars, which may execute code when loaded")
+	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredHclPreferences.SecurityAllowUnquotedExpressions, "security-allow-unquoted-hcl-expressions", yqlib.ConfiguredHclPreferences.SecurityAllowUnquotedExpressions, "UNSAFE: in HCL output, write plain strings that are valid HCL expressions unquoted, and double-quoted strings containing ${...} as templates, which tools such as Terraform will evaluate")
 
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredINIPreferences.PreserveSurroundedQuote, "ini-preserve-quotes", yqlib.ConfiguredINIPreferences.PreserveSurroundedQuote, "preserve surrounding quotes on INI values during round-trip")
 	rootCmd.PersistentFlags().StringVar(&yqlib.ConfiguredINIPreferences.KeyValueDelimiters, "ini-key-value-delimiters", yqlib.ConfiguredINIPreferences.KeyValueDelimiters, "sequence of delimiters used to separate keys and values when parsing INI")
@@ -235,6 +242,7 @@ yq -P -oy sample.json
 	rootCmd.PersistentFlags().BoolVarP(&yqlib.ConfiguredSecurityPreferences.AllowWriteAnyPath, "security-allow-write-any-path", "", false, "Allow split-exp to write to paths outside the current directory.")
 	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxAliasExpansionNodes, "security-max-alias-expansion-nodes", yqlib.DefaultMaxAliasExpansionNodes, "Maximum estimated alias expansion nodes; -1 disables the limit (unsafe for untrusted input). Cycles are always rejected.")
 	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxAliasExpansionBytes, "security-max-alias-expansion-bytes", yqlib.DefaultMaxAliasExpansionBytes, "Maximum estimated alias-expanded scalar data in bytes; -1 disables the byte limit (unsafe for untrusted input).")
+	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxArrayPaddingNodes, "security-max-array-padding-nodes", yqlib.DefaultMaxArrayPaddingNodes, "Maximum null elements added to pad an array up to a requested index (also the total per file when decoding properties and TOML; expressions can add 10 times this in total); -1 disables the limit (unsafe for untrusted input).")
 
 	rootCmd.AddCommand(
 		createEvaluateSequenceCommand(),

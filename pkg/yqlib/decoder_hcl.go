@@ -227,6 +227,8 @@ func addBlockToMapping(parent *CandidateNode, block *hclsyntax.Block, src []byte
 		// This tells the encoder to emit them as separate blocks rather than consolidating them
 		if isMultipleBlocksOfType {
 			typeNode.EncodeHint = EncodeHintSeparateBlock
+		} else {
+			typeNode.EncodeHint = EncodeHintBlock
 		}
 	}
 	current = typeNode
@@ -241,7 +243,7 @@ func addBlockToMapping(parent *CandidateNode, block *hclsyntax.Block, src []byte
 			}
 		}
 		if next == nil {
-			_, next = current.AddKeyValueChild(createStringScalarNode(label), &CandidateNode{Kind: MappingNode})
+			_, next = current.AddKeyValueChild(createStringScalarNode(label), &CandidateNode{Kind: MappingNode, EncodeHint: EncodeHintBlock})
 		}
 		current = next
 	}
@@ -360,7 +362,12 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode 
 				end := r.End.Byte
 				if start >= 0 && end >= start && end <= len(src) {
 					exprText := string(src[start:end])
-					parts = append(parts, "${"+exprText+"}")
+					if strings.HasPrefix(exprText, "%{") {
+						// template directives (e.g. %{ if }) cover their own source
+						parts = append(parts, exprText)
+					} else {
+						parts = append(parts, "${"+exprText+"}")
+					}
 				} else {
 					parts = append(parts, fmt.Sprintf("${%v}", p))
 				}
@@ -371,7 +378,24 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode 
 		// Set DoubleQuotedStyle for all templates (which includes all quoted strings in HCL)
 		// This ensures HCL roundtrips preserve quotes, and YAML properly quotes strings with ${}
 		node.Style = DoubleQuotedStyle
+		// Keep the source of every quoted string so escapes such as $${ are written back as they were
+		r := e.Range()
+		if r.Start.Byte >= 0 && r.End.Byte >= r.Start.Byte && r.End.Byte <= len(src) {
+			node.RawExpression = &RawExpression{Value: combined, Style: node.Style, Source: string(src[r.Start.Byte:r.End.Byte])}
+		}
 		return node
+	case *hclsyntax.TemplateWrapExpr:
+		// A quoted string holding only an interpolation, e.g. "${var.x}"
+		r := e.Range()
+		inner := e.Wrapped.Range()
+		if r.Start.Byte >= 0 && r.End.Byte <= len(src) && inner.Start.Byte >= r.Start.Byte && inner.End.Byte <= r.End.Byte {
+			value := "${" + string(src[inner.Start.Byte:inner.End.Byte]) + "}"
+			node := createScalarNode(value, value)
+			node.Style = DoubleQuotedStyle
+			node.RawExpression = &RawExpression{Value: value, Style: node.Style, Source: string(src[r.Start.Byte:r.End.Byte])}
+			return node
+		}
+		return createHclExpressionNode(fmt.Sprintf("%v", e))
 	case *hclsyntax.ScopeTraversalExpr:
 		// Simple identifier/traversal (e.g. unquoted string literal in HCL)
 		r := e.Range()
@@ -379,7 +403,7 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode 
 		end := r.End.Byte
 		if start >= 0 && end >= start && end <= len(src) {
 			text := strings.TrimSpace(string(src[start:end]))
-			return createStringScalarNode(text)
+			return createHclExpressionNode(text)
 		}
 		// Fallback to root name if source unavailable
 		if len(e.Traversal) > 0 {
@@ -395,13 +419,9 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode 
 		end := r.End.Byte
 		if start >= 0 && end >= start && end <= len(src) {
 			text := strings.TrimSpace(string(src[start:end]))
-			node := createStringScalarNode(text)
-			node.Style = 0
-			return node
+			return createHclExpressionNode(text)
 		}
-		node := createStringScalarNode(e.Name)
-		node.Style = 0
-		return node
+		return createHclExpressionNode(e.Name)
 	default:
 		// try to evaluate the expression (handles unary, binary ops, etc.)
 		val, diags := expr.Value(nil)
@@ -415,13 +435,18 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode 
 		end := r.End.Byte
 		if start >= 0 && end >= start && end <= len(src) {
 			text := string(src[start:end])
-			// Mark as unquoted expression so encoder emits without quoting
-			node := createStringScalarNode(text)
-			node.Style = 0
-			return node
+			return createHclExpressionNode(text)
 		}
 		return createStringScalarNode(fmt.Sprintf("%v", expr))
 	}
+}
+
+// createHclExpressionNode creates a plain string node for HCL expression source,
+// marked so the HCL encoder writes it back unquoted.
+func createHclExpressionNode(text string) *CandidateNode {
+	node := createStringScalarNode(text)
+	node.RawExpression = &RawExpression{Value: text, Style: node.Style, Source: text}
+	return node
 }
 
 func convertCtyValueToNode(v cty.Value) *CandidateNode {
