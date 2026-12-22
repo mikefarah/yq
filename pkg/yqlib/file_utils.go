@@ -138,6 +138,10 @@ func evalSymlinksAllowingMissing(path string) (string, error) {
 		if !errors.Is(err, fs.ErrNotExist) || parent == path {
 			return "", err
 		}
+		// A dangling symlink also reports not-exist; only treat elements that are truly absent as missing.
+		if _, lstatErr := os.Lstat(path); !errors.Is(lstatErr, fs.ErrNotExist) {
+			return "", err
+		}
 		missing = append([]string{filepath.Base(path)}, missing...)
 		path = parent
 	}
