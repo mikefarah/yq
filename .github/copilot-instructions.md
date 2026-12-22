@@ -21,7 +21,7 @@ Treat these as potential breaking changes:
 
 ## Intentional behaviour changes
 
-If the PR states the change is the purpose, do not object to the change itself. Check that the old behaviour is pinned by a test, changed expectations match only the stated intent, the change is opt-in or its user impact and migration path are explained, and a verdict is still given (usually Medium or High).
+If the PR states the change is the purpose, do not object to the change itself. Check that the old behaviour is pinned by a test, changed expectations match only the stated intent, the change is opt-in or has an opt-out flag/preference restoring the old behaviour (named in the new error or warning on stderr), its user impact and migration path are explained, and a verdict is still given (usually Medium or High).
 
 ## Required verdict
 
