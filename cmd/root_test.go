@@ -323,6 +323,7 @@ func TestNew_FlagCompletions(t *testing.T) {
 		"split-exp",
 		"security-allow-write-any-path",
 		"security-allow-unsafe-lua-scalars",
+		"security-allow-unquoted-expressions",
 	}
 
 	for _, flagName := range flags {
