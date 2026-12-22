@@ -34,7 +34,7 @@ func (s *streamEvaluator) EvaluateNew(expression string, printer Printer) error 
 	inputList := list.New()
 	inputList.PushBack(candidateNode)
 
-	result, errorParsing := s.treeNavigator.GetMatchingNodes(Context{MatchingNodes: inputList}, node)
+	result, errorParsing := s.treeNavigator.GetMatchingNodes(Context{MatchingNodes: inputList, arrayPadding: newEvaluationArrayPaddingBudget()}, node)
 	if errorParsing != nil {
 		return errorParsing
 	}
@@ -94,7 +94,7 @@ func (s *streamEvaluator) Evaluate(filename string, reader io.Reader, node *Expr
 		inputList := list.New()
 		inputList.PushBack(candidateNode)
 
-		result, errorParsing := s.treeNavigator.GetMatchingNodes(Context{MatchingNodes: inputList}, node)
+		result, errorParsing := s.treeNavigator.GetMatchingNodes(Context{MatchingNodes: inputList, arrayPadding: newEvaluationArrayPaddingBudget()}, node)
 		if errorParsing != nil {
 			return currentIndex, errorParsing
 		}

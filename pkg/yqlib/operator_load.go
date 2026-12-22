@@ -122,6 +122,7 @@ func loadOperator(d *dataTreeNavigator, context Context, expressionNode *Express
 
 		filename := nameCandidateNode.Value
 
+		shareArrayPaddingWithDecoder(context, loadPrefs.decoder)
 		contentsCandidate, err := loadWithDecoder(filename, loadPrefs.decoder)
 		if err != nil {
 			return Context{}, fmt.Errorf("failed to load %v: %w", filename, err)
