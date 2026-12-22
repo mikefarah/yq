@@ -60,7 +60,7 @@ func (sp *multiPrintWriter) GetWriter(node *CandidateNode) (*bufio.Writer, error
 
 	indexVariableNode := CandidateNode{Kind: ScalarNode, Tag: "!!int", Value: fmt.Sprintf("%v", sp.index)}
 
-	context := Context{MatchingNodes: node.AsList()}
+	context := Context{MatchingNodes: node.AsList(), arrayPadding: newEvaluationArrayPaddingBudget()}
 	context.SetVariable("index", indexVariableNode.AsList())
 	result, err := sp.treeNavigator.GetMatchingNodes(context, sp.nameExpression)
 	if err != nil {

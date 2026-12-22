@@ -105,6 +105,7 @@ func decodeOperator(_ *dataTreeNavigator, context Context, expressionNode *Expre
 	if decoder == nil {
 		return Context{}, errors.New("no support for input format")
 	}
+	shareArrayPaddingWithDecoder(context, decoder)
 
 	var results = list.New()
 	for el := context.MatchingNodes.Front(); el != nil; el = el.Next() {
