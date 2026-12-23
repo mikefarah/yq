@@ -91,6 +91,9 @@ yq -P -oy sample.json
 			if maxDepth := yqlib.ConfiguredXMLPreferences.MaxDepth; maxDepth < -1 || (maxDepth == 0 && cmd.Flags().Changed("xml-max-depth")) {
 				return fmt.Errorf("--xml-max-depth must be positive, or -1 to disable the limit")
 			}
+			if maxDepth := yqlib.ConfiguredHclPreferences.MaxDepth; maxDepth < -1 || (maxDepth == 0 && cmd.Flags().Changed("hcl-max-depth")) {
+				return fmt.Errorf("--hcl-max-depth must be positive, or -1 to disable the limit")
+			}
 			cmd.SetOut(cmd.OutOrStdout())
 
 			// when NO_COLOR environment variable presents and not an empty string the coloured output should be disabled;
@@ -190,6 +193,10 @@ yq -P -oy sample.json
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredLuaPreferences.Globals, "lua-globals", yqlib.ConfiguredLuaPreferences.Globals, "output keys as top-level global variables")
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredLuaPreferences.SecurityAllowUnsafeScalars, "security-allow-unsafe-lua-scalars", yqlib.ConfiguredLuaPreferences.SecurityAllowUnsafeScalars, "UNSAFE: allow raw Lua boolean and numeric scalars, which may execute code when loaded")
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredHclPreferences.SecurityAllowUnquotedExpressions, "security-allow-unquoted-hcl-expressions", yqlib.ConfiguredHclPreferences.SecurityAllowUnquotedExpressions, "UNSAFE: in HCL output, write plain strings that are valid HCL expressions unquoted, and double-quoted strings containing ${...} as templates, which tools such as Terraform will evaluate")
+	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredHclPreferences.MaxDepth, "hcl-max-depth", yqlib.ConfiguredHclPreferences.MaxDepth, "maximum nesting depth of blocks and expressions when parsing HCL; -1 disables the limit (unsafe for untrusted input)")
+	if err = rootCmd.RegisterFlagCompletionFunc("hcl-max-depth", cobra.NoFileCompletions); err != nil {
+		panic(err)
+	}
 
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredINIPreferences.PreserveSurroundedQuote, "ini-preserve-quotes", yqlib.ConfiguredINIPreferences.PreserveSurroundedQuote, "preserve surrounding quotes on INI values during round-trip")
 	rootCmd.PersistentFlags().StringVar(&yqlib.ConfiguredINIPreferences.KeyValueDelimiters, "ini-key-value-delimiters", yqlib.ConfiguredINIPreferences.KeyValueDelimiters, "sequence of delimiters used to separate keys and values when parsing INI")

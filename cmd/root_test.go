@@ -508,3 +508,53 @@ func TestJSONDepthLimitFlag(t *testing.T) {
 		})
 	}
 }
+
+func TestHclDepthLimitFlag(t *testing.T) {
+	previousHcl := yqlib.ConfiguredHclPreferences
+	previousInputFormat, previousOutputFormat := inputFormat, outputFormat
+	defer func() {
+		yqlib.ConfiguredHclPreferences = previousHcl
+		inputFormat, outputFormat = previousInputFormat, previousOutputFormat
+	}()
+	const limitError = "HCL nesting exceeds the limit of 2 levels; use --hcl-max-depth=-1 to disable the limit (unsafe for untrusted input)"
+	const flagError = "--hcl-max-depth must be positive, or -1 to disable the limit"
+	deepHcl := "a = " + strings.Repeat("[", 10001) + strings.Repeat("]", 10001) + "\n"
+
+	for _, scenario := range []struct{ name, flag, input, expected, err string }{
+		{"default", "", deepHcl, "", strings.Replace(limitError, "2 levels", "10000 levels", 1)},
+		{"disabled", "--hcl-max-depth=-1", deepHcl, "1\n", ""},
+		{"exact limit", "--hcl-max-depth=2", "a = [[1]]\n", "1\n", ""},
+		{"over limit", "--hcl-max-depth=2", "a = [[[1]]]\n", "", limitError},
+		{"negative", "--hcl-max-depth=-2", "a = 1\n", "", flagError},
+		{"zero", "--hcl-max-depth=0", "a = 1\n", "", flagError},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "input.hcl")
+			if err := os.WriteFile(file, []byte(scenario.input), 0600); err != nil {
+				t.Fatal(err)
+			}
+			// flags write to the preferences, so each scenario needs to start from the defaults
+			yqlib.ConfiguredHclPreferences = previousHcl
+			command := New()
+			command.SilenceErrors = true
+			command.SilenceUsage = true
+			var output bytes.Buffer
+			command.SetOut(&output)
+			args := []string{"eval", "-p=hcl", "-o=yaml", "length", file}
+			if scenario.flag != "" {
+				args = append(args, scenario.flag)
+			}
+			command.SetArgs(args)
+			err := command.Execute()
+			if scenario.err == "" && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if scenario.err != "" && (err == nil || !strings.HasSuffix(err.Error(), scenario.err)) {
+				t.Fatalf("expected error %q, got %v", scenario.err, err)
+			}
+			if output.String() != scenario.expected {
+				t.Fatalf("expected output %q, got %q", scenario.expected, output.String())
+			}
+		})
+	}
+}

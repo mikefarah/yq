@@ -113,6 +113,9 @@ func (dec *hclDecoder) Init(reader io.Reader) error {
 	if err != nil {
 		return err
 	}
+	if err := checkHclDepth(data, false); err != nil {
+		return err
+	}
 	file, diags := hclsyntax.ParseConfig(data, "input.hcl", hcl.Pos{Line: 1, Column: 1})
 	if diags != nil && diags.HasErrors() {
 		return fmt.Errorf("hcl parse error: %w", diags)
@@ -157,7 +160,7 @@ func (dec *hclDecoder) Decode() (*CandidateNode, error) {
 			valNode.LineComment = lineComment
 		}
 
-		root.AddKeyValueChild(keyNode, valNode)
+		attachKeyValue(root, keyNode, valNode)
 	}
 
 	// process blocks
@@ -191,7 +194,7 @@ func hclBodyToNode(body *hclsyntax.Body, src []byte) *CandidateNode {
 			val.LineComment = lineComment
 		}
 
-		node.AddKeyValueChild(key, val)
+		attachKeyValue(node, key, val)
 	}
 
 	// Process nested blocks, counting blocks by type at THIS level
@@ -222,7 +225,8 @@ func addBlockToMapping(parent *CandidateNode, block *hclsyntax.Block, src []byte
 		}
 	}
 	if typeNode == nil {
-		_, typeNode = current.AddKeyValueChild(createStringScalarNode(block.Type), &CandidateNode{Kind: MappingNode})
+		typeNode = &CandidateNode{Kind: MappingNode}
+		attachKeyValue(current, createStringScalarNode(block.Type), typeNode)
 		// Mark the type node if there are multiple blocks of this type at this level
 		// This tells the encoder to emit them as separate blocks rather than consolidating them
 		if isMultipleBlocksOfType {
@@ -243,14 +247,15 @@ func addBlockToMapping(parent *CandidateNode, block *hclsyntax.Block, src []byte
 			}
 		}
 		if next == nil {
-			_, next = current.AddKeyValueChild(createStringScalarNode(label), &CandidateNode{Kind: MappingNode, EncodeHint: EncodeHintBlock})
+			next = &CandidateNode{Kind: MappingNode, EncodeHint: EncodeHintBlock}
+			attachKeyValue(current, createStringScalarNode(label), next)
 		}
 		current = next
 	}
 
 	// merge body attributes/blocks into the final mapping
 	for i := 0; i < len(bodyNode.Content); i += 2 {
-		current.AddKeyValueChild(bodyNode.Content[i], bodyNode.Content[i+1])
+		attachKeyValue(current, bodyNode.Content[i], bodyNode.Content[i+1])
 	}
 }
 
@@ -294,7 +299,7 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode 
 				_, val := it.Element()
 				// convert cty.Value to a node by wrapping in literal expr via string representation
 				child := convertCtyValueToNode(val)
-				seq.AddChild(child)
+				attachSequenceItem(seq, child)
 			}
 			return seq
 		case v.Type().IsMapType() || v.Type().IsObjectType():
@@ -304,7 +309,7 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode 
 				key, val := it.Element()
 				keyNode := convertCtyValueToNode(key)
 				valNode := convertCtyValueToNode(val)
-				m.AddKeyValueChild(keyNode, valNode)
+				attachKeyValue(m, keyNode, valNode)
 			}
 			return m
 		default:
@@ -317,7 +322,7 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode 
 		seq := &CandidateNode{Kind: SequenceNode}
 		for _, exprVal := range e.Exprs {
 			child := convertHclExprToNode(exprVal, src)
-			seq.AddChild(child)
+			attachSequenceItem(seq, child)
 		}
 		return seq
 	case *hclsyntax.ObjectConsExpr:
@@ -335,13 +340,13 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode 
 				if start >= 0 && end >= start && end <= len(src) {
 					keyNode := createStringScalarNode(strings.TrimSpace(string(src[start:end])))
 					valNode := convertHclExprToNode(item.ValueExpr, src)
-					m.AddKeyValueChild(keyNode, valNode)
+					attachKeyValue(m, keyNode, valNode)
 				}
 				continue
 			}
 			keyNode := convertCtyValueToNode(keyVal)
 			valNode := convertHclExprToNode(item.ValueExpr, src)
-			m.AddKeyValueChild(keyNode, valNode)
+			attachKeyValue(m, keyNode, valNode)
 		}
 		return m
 	case *hclsyntax.TemplateExpr:
@@ -475,7 +480,7 @@ func convertCtyValueToNode(v cty.Value) *CandidateNode {
 		it := v.ElementIterator()
 		for it.Next() {
 			_, val := it.Element()
-			seq.AddChild(convertCtyValueToNode(val))
+			attachSequenceItem(seq, convertCtyValueToNode(val))
 		}
 		return seq
 	case v.Type().IsMapType() || v.Type().IsObjectType():
@@ -485,7 +490,7 @@ func convertCtyValueToNode(v cty.Value) *CandidateNode {
 			key, val := it.Element()
 			keyNode := convertCtyValueToNode(key)
 			valNode := convertCtyValueToNode(val)
-			m.AddKeyValueChild(keyNode, valNode)
+			attachKeyValue(m, keyNode, valNode)
 		}
 		return m
 	default:
