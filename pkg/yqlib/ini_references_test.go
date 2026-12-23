@@ -356,10 +356,15 @@ func TestINIDecoderReferenceLookupCost(t *testing.T) {
 	for i := 0; i < 500; i++ {
 		manySections += fmt.Sprintf("[%v%d]\nk = %%(x)s\n", strings.Repeat("a.", 1000), i)
 	}
+	manyShortSections := ""
+	for i := 0; i < 20; i++ {
+		manyShortSections += fmt.Sprintf("[s%d]\nz = 1\n", i)
+	}
 	for _, scenario := range []struct{ name, input string }{
 		{"long name", "[a" + strings.Repeat(".a", 100_000) + "]\nk = %(x)s\n"},
 		{"many references", cycle + "[a" + strings.Repeat(".a", 5000) + "]\n" + manyKeys},
 		{"many sections", manySections},
+		{"many references and sections", cycle + manyShortSections + "[" + strings.Repeat("a", 4_000_000) + "]\n" + manyKeys},
 		{"many existing parents", existingParents + manyKeys},
 	} {
 		for _, limit := range []int{previousSecurity.MaxExpansionBytes, -1} {

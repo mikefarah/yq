@@ -184,9 +184,9 @@ func (r *iniReferences) expand(section *ini.Section, key *ini.Key) (string, erro
 		if r.keys == nil {
 			r.keys = newINIVisibleKeys(r.file)
 		}
-		target := r.keys.find(section.Name(), name)
+		target := r.keys.find(section, name)
 		if target == nil || target == key {
-			target = r.keys.find("", name)
+			target = r.keys.find(r.keys.defaultSection, name)
 			if target == nil {
 				break
 			}
@@ -211,10 +211,12 @@ func (r *iniReferences) expand(section *ini.Section, key *ini.Key) (string, erro
 // Sorting the sections puts each one straight before all of its children, so a key is visible from its own section up
 // to the end of the last child, except where a child has a key of the same name.
 type iniVisibleKeys struct {
-	// positions has the place of each section in the sorted order
-	positions map[string]int
+	// positions has the place of each section in the sorted order. The keys aren't names, as those can be very long.
+	positions map[*ini.Section]int
 	// changes has, for each key name, the positions from which it refers to another key
 	changes map[string][]iniVisibleKeyChange
+	// defaultSection has the keys at the top level
+	defaultSection *ini.Section
 }
 
 type iniVisibleKeyChange struct {
@@ -224,7 +226,7 @@ type iniVisibleKeyChange struct {
 
 func newINIVisibleKeys(file *ini.File) *iniVisibleKeys {
 	type scope struct {
-		name string
+		section *ini.Section
 		// path ends with a dot, so it is a prefix of the paths of all children, and of nothing else
 		path  string
 		keys  []*ini.Key
@@ -233,15 +235,15 @@ func newINIVisibleKeys(file *ini.File) *iniVisibleKeys {
 	sections := file.Sections()
 	scopes := make([]scope, 0, len(sections)+1)
 	for _, section := range sections {
-		scopes = append(scopes, scope{name: section.Name(), path: section.Name() + ".", keys: section.Keys()})
+		scopes = append(scopes, scope{section: section, path: section.Name() + ".", keys: section.Keys()})
 		if section.Name() == ini.DefaultSection {
 			// an empty name also means the default section, which makes it the parent of sections such as [.a]
-			scopes = append(scopes, scope{name: "", path: ".", keys: section.Keys()})
+			scopes = append(scopes, scope{section: section, path: ".", keys: section.Keys()})
 		}
 	}
 	sort.Slice(scopes, func(i, j int) bool { return scopes[i].path < scopes[j].path })
 
-	visible := &iniVisibleKeys{positions: make(map[string]int, len(scopes)), changes: make(map[string][]iniVisibleKeyChange)}
+	visible := &iniVisibleKeys{positions: make(map[*ini.Section]int, len(sections)), changes: make(map[string][]iniVisibleKeyChange), defaultSection: file.Section("")}
 	var open []*scope
 	for position := range scopes {
 		current := &scopes[position]
@@ -252,7 +254,7 @@ func newINIVisibleKeys(file *ini.File) *iniVisibleKeys {
 				visible.change(key.Name(), position, closed.outer[i])
 			}
 		}
-		visible.positions[current.name] = position
+		visible.positions[current.section] = position
 		current.outer = make([]*ini.Key, len(current.keys))
 		for i, key := range current.keys {
 			current.outer[i] = visible.latest(key.Name())
@@ -276,9 +278,9 @@ func (v *iniVisibleKeys) latest(name string) *ini.Key {
 }
 
 // find returns nil when neither the section nor its parents have the key.
-func (v *iniVisibleKeys) find(sectionName string, name string) *ini.Key {
+func (v *iniVisibleKeys) find(section *ini.Section, name string) *ini.Key {
 	changes := v.changes[name]
-	position := v.positions[sectionName]
+	position := v.positions[section]
 	next := sort.Search(len(changes), func(i int) bool { return changes[i].position > position })
 	if next == 0 {
 		return nil
