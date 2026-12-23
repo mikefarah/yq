@@ -6,6 +6,9 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
+	"strings"
 
 	"github.com/go-ini/ini"
 )
@@ -63,12 +66,14 @@ func (ie *iniEncoder) Encode(writer io.Writer, node *CandidateNode) error {
 			switch valueNode.Kind {
 			case ScalarNode:
 				// Add key-value pair to the default section.
-				_, err := defaultSection.NewKey(key, valueNode.Value)
-				if err != nil {
+				if err := addINIKey(defaultSection, key, valueNode.Value); err != nil {
 					return err
 				}
 			case MappingNode:
 				// Create a new section for nested MappingNode.
+				if strings.ContainsAny(key, "\r\n") {
+					return fmt.Errorf("cannot use %q as an INI section name", key)
+				}
 				section, err := cfg.NewSection(key)
 				if err != nil {
 					return err
@@ -78,8 +83,7 @@ func (ie *iniEncoder) Encode(writer io.Writer, node *CandidateNode) error {
 					nestedKeyNode := valueNode.Content[j]
 					nestedValueNode := valueNode.Content[j+1]
 					if nestedValueNode.Kind == ScalarNode {
-						_, err := section.NewKey(nestedKeyNode.Value, nestedValueNode.Value)
-						if err != nil {
+						if err := addINIKey(section, nestedKeyNode.Value, nestedValueNode.Value); err != nil {
 							return err
 						}
 					} else {
@@ -101,9 +105,90 @@ func (ie *iniEncoder) Encode(writer io.Writer, node *CandidateNode) error {
 		return err
 	}
 
+	if err := verifyINI(cfg, buffer.Bytes()); err != nil {
+		return err
+	}
+
 	// Write the buffer content to the provided writer.
 	_, err = writer.Write(buffer.Bytes())
 	return err
+}
+
+func addINIKey(section *ini.Section, name string, value string) error {
+	if strings.ContainsAny(name, "\r\n") {
+		return fmt.Errorf("cannot use %q as an INI key", name)
+	}
+	_, err := section.NewKey(name, value)
+	return err
+}
+
+// verifyINI reads back what the INI library wrote. The library does not escape everything it writes, so some keys and
+// values would otherwise add, change or hide other keys and sections.
+func verifyINI(expected *ini.File, content []byte) error {
+	// a trailing backslash only continues onto the next line in some parsers, and is common in Windows paths
+	actual, err := ini.LoadSources(ini.LoadOptions{IgnoreContinuation: true}, content)
+	if err != nil {
+		return fmt.Errorf("cannot encode as INI, as the result would not be valid: %w", err)
+	}
+
+	actualSections := make(map[string]map[string]string)
+	for _, section := range actual.Sections() {
+		actualSections[section.Name()] = actualINIKeys(section)
+	}
+	for _, section := range expected.Sections() {
+		actualKeys, exists := actualSections[section.Name()]
+		if !exists {
+			return fmt.Errorf("cannot encode section %q as INI, as it would not be read back correctly", section.Name())
+		}
+		expectedKeys := expectedINIKeys(section)
+		for _, name := range slices.Sorted(maps.Keys(expectedKeys)) {
+			actualValue, exists := actualKeys[name]
+			if !exists || actualValue != expectedKeys[name] {
+				return fmt.Errorf("cannot encode key %q in section %q as INI, as it would not be read back correctly", name, section.Name())
+			}
+		}
+		if len(actualKeys) != len(expectedKeys) {
+			return fmt.Errorf("cannot encode section %q as INI, as other keys would be added to it", section.Name())
+		}
+		delete(actualSections, section.Name())
+	}
+	if len(actualSections) > 0 {
+		added := slices.Sorted(maps.Keys(actualSections))
+		return fmt.Errorf("cannot encode as INI, as section %q would be added", added[0])
+	}
+	return nil
+}
+
+// expectedINIKeys returns the keys and values that a section should have when it is read back: keys starting with # or ;
+// become comments unless the library quotes them, and "-" keys are numbered.
+func expectedINIKeys(section *ini.Section) map[string]string {
+	keys := make(map[string]string)
+	numbered := 0
+	for _, key := range section.Keys() {
+		name := strings.TrimSpace(key.Name())
+		isQuoted := strings.ContainsAny(name, "\"=:`")
+		if name == "-" {
+			numbered++
+			name = fmt.Sprintf("#%d", numbered)
+		} else if !isQuoted && (strings.HasPrefix(name, "#") || strings.HasPrefix(name, ";")) {
+			continue
+		}
+		keys[name] = trimINIValue(key.Value())
+	}
+	return keys
+}
+
+func actualINIKeys(section *ini.Section) map[string]string {
+	keys := make(map[string]string)
+	for _, key := range section.Keys() {
+		keys[strings.TrimSpace(key.Name())] = trimINIValue(key.Value())
+	}
+	return keys
+}
+
+// trimINIValue removes surrounding whitespace and quotes, which are not always kept when a value is read back.
+func trimINIValue(value string) string {
+	return strings.Trim(value, " \t\r\n\"'`")
 }
 
 // writeStringINI is a helper function to write a string to the provided writer for INI encoder.

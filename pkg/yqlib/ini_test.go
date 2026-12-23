@@ -315,3 +315,62 @@ func TestINIPreserveQuotesScenarios(t *testing.T) {
 		testINIPreserveQuotesScenario(t, tt)
 	}
 }
+
+func TestINIEncoderRejectsUnsafeInput(t *testing.T) {
+	for _, s := range []struct{ input, expectedError string }{
+		{`"]\n[evil": {k: v}`, `cannot use "]\n[evil" as an INI section name`},
+		{`"a\rb": {k: v}`, `cannot use "a\rb" as an INI section name`},
+		{`s: {"a\nb": v}`, `cannot use "a\nb" as an INI key`},
+		{`"a\nb": v`, `cannot use "a\nb" as an INI key`},
+		{`s: {"[evil]": v}`, `cannot encode key "[evil]" in section "s"`},
+		{`s: {" [evil]": v}`, `cannot encode key "[evil]" in section "s"`},
+		{`"\uFEFF[evil]": v`, `cannot encode key "\ufeff[evil]" in section "DEFAULT"`},
+		{`s: {"[evil": v}`, `cannot encode as INI, as the result would not be valid: unclosed section`},
+		{"s: {'a`=b': v}", "cannot encode key \"a`=b\" in section \"s\""},
+		{`s: {k: "x\"\"\"\n[evil]\nk=1"}`, `cannot encode key "k" in section "s"`},
+		{`{s: {k: "x\"\"\"\n[t]\nz=1"}, t: {z: v}}`, `cannot encode key "k" in section "s"`},
+		{`s: {"#k": "x\nz=1\n#"}`, `cannot encode section "s" as INI, as other keys would be added to it`},
+		{`s: {k: '"""x'}`, `cannot encode as INI, as the result would not be valid: missing closing key quote`},
+		{`s: {a: '""x ', b: 1, c: 'z"""'}`, `cannot encode key "a" in section "s"`},
+		{`s: {"#k": "x\n- = evil\n#"}`, `cannot encode section "s" as INI, as other keys would be added to it`},
+		{"s: {'#k': \"x\\n`#z=q` = evil\\n#\"}", `cannot encode section "s" as INI, as other keys would be added to it`},
+		{`s: {"-": "a\"\"\"\n- = evil\n#"}`, `cannot encode key "#1" in section "s"`},
+		{`s: {"#k": "x\n[evil]\na=1\n#"}`, `cannot encode as INI, as section "evil" would be added`},
+	} {
+		result, err := processFormatScenario(formatScenario{input: s.input}, NewYamlDecoder(ConfiguredYamlPreferences), NewINIEncoder())
+		if err == nil {
+			t.Errorf("%v: expected error %q, got %q", s.input, s.expectedError, result)
+		} else if !strings.Contains(err.Error(), s.expectedError) {
+			t.Errorf("%v: expected error %q, got %q", s.input, s.expectedError, err)
+		}
+	}
+}
+
+func TestINIEncoderKeepsOtherSpecialCharacters(t *testing.T) {
+	for _, s := range []struct{ input, expected string }{
+		{`"a]b": {"k]": v}`, "[a]b]\nk] = v\n"},
+		{`s: {"[k=x": v}`, "[s]\n`[k=x` = v\n"},
+		{"s: {'[a`b': v}", "[s]\n\"\"\"[a`b\"\"\" = v\n"},
+		{`s: {"#k": v}`, "[s]\n#k = v\n"},
+		{`s: {"#1": v, ";k": v}`, "[s]\n#1 = v\n;k = v\n"},
+		{`s: {"#k=1": v}`, "[s]\n`#k=1` = v\n"},
+		{`s: {"-": v, "#1": w}`, "[s]\n-  = v\n#1 = w\n"},
+		{`s: {" k ": v}`, "[s]\n k  = v\n"},
+		{`s: {k: "x\n[y]"}`, "[s]\nk = \"\"\"x\n[y]\"\"\"\n"},
+		{`{s: {k: 'C:\dir\'}, t: {z: 1}}`, "[s]\nk = C:\\dir\\\n\n[t]\nz = 1\n"},
+		{`s: {k: 'x"""y'}`, "[s]\nk = x\"\"\"y\n"},
+		{`s: {k: '"""x"""'}`, "[s]\nk = \"\"\"x\"\"\"\n"},
+		{`s: {k: '"""x # y'}`, "[s]\nk = `\"\"\"x # y`\n"},
+		{`s: {k: "a\nb\"\"\"c"}`, "[s]\nk = \"\"\"a\nb\"\"\"c\"\"\"\n"},
+		{`s: {k: '"x"', q: "'x'", e: '""', b: ''}`, "[s]\nk = \"x\"\nq = 'x'\ne = \"\"\nb = \n"},
+		{`s: {k: '%(z)s', z: 1}`, "[s]\nk = %(z)s\nz = 1\n"},
+		{`{a: 1, s: {}}`, "a = 1\n\n[s]\n"},
+	} {
+		result, err := processFormatScenario(formatScenario{input: s.input}, NewYamlDecoder(ConfiguredYamlPreferences), NewINIEncoder())
+		if err != nil {
+			t.Errorf("%v: %v", s.input, err)
+			continue
+		}
+		test.AssertResultWithContext(t, s.expected, result, s.input)
+	}
+}
