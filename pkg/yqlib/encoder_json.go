@@ -55,7 +55,7 @@ func (je *jsonEncoder) encodeAfterAliasExpansionCheck(writer io.Writer, node *Ca
 	}
 	output := new(bytes.Buffer)
 	if err := newJSONNodeWriter(output, je.indentString, maxDepth).writeChild(node, 0); err != nil {
-		return err
+		return wrapJSONError(node, err)
 	}
 	output.WriteByte('\n')
 	if je.prefs.ColorsEnabled {

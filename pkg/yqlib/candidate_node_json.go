@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"reflect"
 	"strconv"
@@ -45,76 +44,12 @@ func (o *CandidateNode) setScalarFromJson(value interface{}) error {
 	return nil
 }
 
+// UnmarshalJSON reads maps and arrays token by token, in a single pass over data. Unmarshalling each child
+// separately would copy it once per level of nesting.
 func (o *CandidateNode) UnmarshalJSON(data []byte) error {
 	log.Debug("UnmarshalJSON")
-	switch data[0] {
-	case '{':
-		log.Debug("UnmarshalJSON -  its a map!")
-		// its a map
-		o.Kind = MappingNode
-		o.Tag = "!!map"
-
-		dec := json.NewDecoder(bytes.NewReader(data))
-		_, err := dec.Token() // open object
-		if err != nil {
-			return err
-		}
-
-		// cycle through k/v
-		var tok json.Token
-		for tok, err = dec.Token(); err == nil; tok, err = dec.Token() {
-			// we can expect two types: string or Delim. Delim automatically means
-			// that it is the closing bracket of the object, whereas string means
-			// that there is another key.
-			if _, ok := tok.(json.Delim); ok {
-				break
-			}
-
-			childKey := o.CreateChild()
-			childKey.IsMapKey = true
-			childKey.Value = tok.(string)
-			childKey.Kind = ScalarNode
-			childKey.Tag = "!!str"
-
-			childValue := o.CreateChild()
-			childValue.Key = childKey
-
-			if err := dec.Decode(childValue); err != nil {
-				return err
-			}
-			o.Content = append(o.Content, childKey, childValue)
-		}
-		// unexpected error
-		if err != nil && !errors.Is(err, io.EOF) {
-			return err
-		}
-		return nil
-	case '[':
-		o.Kind = SequenceNode
-		o.Tag = "!!seq"
-		log.Debug("UnmarshalJSON -  its an array!")
-		var children []*CandidateNode
-		if err := json.Unmarshal(data, &children); err != nil {
-			return err
-		}
-		// now we put the children into the content, and set a key value for them
-		for i, child := range children {
-
-			if child == nil {
-				// need to represent it as a null scalar
-				child = createScalarNode(nil, "null")
-			}
-			childKey := o.CreateChild()
-			childKey.Kind = ScalarNode
-			childKey.Tag = "!!int"
-			childKey.Value = fmt.Sprintf("%v", i)
-			childKey.IsMapKey = true
-
-			child.Parent = o
-			child.Key = childKey
-			o.Content = append(o.Content, child)
-		}
-		return nil
+	if data[0] == '{' || data[0] == '[' {
+		return o.unmarshalJSONCollection(data)
 	}
 	log.Debug("UnmarshalJSON -  its a scalar!")
 	// otherwise, must be a scalar
@@ -130,7 +65,7 @@ func (o *CandidateNode) UnmarshalJSON(data []byte) error {
 
 }
 
-// jsonDepthError is never wrapped, unlike other errors, so that it stays readable at any depth.
+// jsonDepthError is never wrapped, unlike other errors, as it names the flag to use.
 type jsonDepthError struct {
 	maxDepth int
 }
@@ -161,7 +96,7 @@ func (o *CandidateNode) MarshalJSON() ([]byte, error) {
 			}
 			buf.WriteByte(':')
 			if err := writer.writeChild(o.Content[i+1], 0); err != nil {
-				return nil, err
+				return nil, wrapJSONError(o.Content[i+1], err)
 			}
 			buf.WriteByte('\n')
 			if i != len(o.Content)-2 {
@@ -172,7 +107,7 @@ func (o *CandidateNode) MarshalJSON() ([]byte, error) {
 		return buf.Bytes(), nil
 	case SequenceNode, AliasNode:
 		if err := writer.writeNode(o, 0); err != nil {
-			return nil, err
+			return nil, wrapJSONError(o, err)
 		}
 		if o.Kind == AliasNode || len(o.Content) > 0 {
 			buf.WriteByte('\n')
@@ -201,22 +136,23 @@ func newJSONNodeWriter(buf *bytes.Buffer, indent string, maxDepth int) *jsonNode
 	return &jsonNodeWriter{buf: buf, scalars: scalars, indent: indent, maxDepth: maxDepth}
 }
 
-// writeChild writes a node nested in depth collections. Errors are wrapped once per level, as the JSON library
-// does when it calls MarshalJSON on each nested node.
-func (w *jsonNodeWriter) writeChild(node *CandidateNode, depth int) error {
-	if node == nil {
-		w.buf.WriteString("null")
-		return nil
-	}
-	err := w.writeNode(node, depth)
-	if err == nil {
-		return nil
-	}
+// wrapJSONError adds the context the JSON library gives errors from MarshalJSON. It is added once, not once
+// per level of nesting, so that messages stay readable.
+func wrapJSONError(node *CandidateNode, err error) error {
 	var depthError *jsonDepthError
 	if errors.As(err, &depthError) {
 		return depthError
 	}
 	return &json.MarshalerError{Type: reflect.TypeOf(node), Err: err}
+}
+
+// writeChild writes a node nested in depth collections.
+func (w *jsonNodeWriter) writeChild(node *CandidateNode, depth int) error {
+	if node == nil {
+		w.buf.WriteString("null")
+		return nil
+	}
+	return w.writeNode(node, depth)
 }
 
 func (w *jsonNodeWriter) writeNode(node *CandidateNode, depth int) error {
