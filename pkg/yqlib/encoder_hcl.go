@@ -357,6 +357,9 @@ func hclExpressionTokens(src string, allowComments bool) (hclwrite.Tokens, error
 	src = strings.TrimSpace(src)
 	// a trailing newline is needed to close heredocs
 	terminated := []byte(src + "\n")
+	if err := checkHclDepth(terminated, true); err != nil {
+		return nil, err
+	}
 	if _, diags := hclsyntax.ParseExpression(terminated, "", hcl.InitialPos); diags.HasErrors() {
 		return nil, fmt.Errorf("cannot encode %q as an HCL expression: %w", src, diags)
 	}
