@@ -5,6 +5,8 @@ package yqlib
 import (
 	"fmt"
 	"io"
+	"regexp"
+	"strings"
 
 	"github.com/go-ini/ini"
 )
@@ -51,6 +53,8 @@ func (dec *iniDecoder) Decode() (*CandidateNode, error) {
 		return nil, fmt.Errorf("failed to parse INI content: %w", err)
 	}
 
+	references := newINIReferences(cfg, dec.prefs.MaxExpansionSize)
+
 	// Create a root CandidateNode as a MappingNode (since INI is key-value based)
 	root := &CandidateNode{
 		Kind:  MappingNode,
@@ -66,7 +70,10 @@ func (dec *iniDecoder) Decode() (*CandidateNode, error) {
 			// For the default section, add key-value pairs directly to the root node
 			for _, key := range section.Keys() {
 				keyName := key.Name()
-				keyValue := key.String()
+				keyValue, err := references.expand(section, key)
+				if err != nil {
+					return nil, err
+				}
 
 				// Create a key node (scalar for the key name)
 				keyNode := createStringScalarNode(keyName)
@@ -87,7 +94,10 @@ func (dec *iniDecoder) Decode() (*CandidateNode, error) {
 			// Add key-value pairs to the section node
 			for _, key := range section.Keys() {
 				keyName := key.Name()
-				keyValue := key.String()
+				keyValue, err := references.expand(section, key)
+				if err != nil {
+					return nil, err
+				}
 
 				// Create a key node (scalar for the key name)
 				keyNode := createStringScalarNode(keyName)
@@ -110,4 +120,64 @@ func (dec *iniDecoder) Decode() (*CandidateNode, error) {
 
 	// Return the root node
 	return root, nil
+}
+
+// iniReferencePattern and maxINIReferenceSteps match those of the INI library.
+var iniReferencePattern = regexp.MustCompile(`%\(([^)]+)\)s`)
+
+const maxINIReferenceSteps = 99
+
+// iniReferences replaces references to other keys, such as %(name)s. It gives the same results as String() of the INI
+// library, but limits their size: each reference can multiply the length of a value, so without a limit a few lines
+// could use all of the available memory.
+type iniReferences struct {
+	file        *ini.File
+	isUnlimited bool
+	limit       int
+	// remaining is how many more bytes the values in the file can grow by
+	remaining int
+}
+
+func newINIReferences(file *ini.File, maxExpansionSize int) *iniReferences {
+	if maxExpansionSize == 0 {
+		maxExpansionSize = DefaultMaxINIExpansionSize
+	}
+	return &iniReferences{file: file, isUnlimited: maxExpansionSize < 0, limit: maxExpansionSize, remaining: maxExpansionSize}
+}
+
+func (r *iniReferences) expand(section *ini.Section, key *ini.Key) (string, error) {
+	if r.isUnlimited {
+		return key.String(), nil
+	}
+	value := key.Value()
+	if !strings.Contains(value, "%") {
+		return value, nil
+	}
+	growth := 0
+	for i := 0; i < maxINIReferenceSteps; i++ {
+		reference := iniReferencePattern.FindString(value)
+		if reference == "" {
+			break
+		}
+		name := reference[2 : len(reference)-2]
+		target, err := section.GetKey(name)
+		if err != nil || target == key {
+			target, err = r.file.Section("").GetKey(name)
+			if err != nil {
+				break
+			}
+		}
+		// each occurrence takes up space in the value, so this can't overflow
+		newLength := int64(len(value)) + int64(strings.Count(value, reference))*int64(len(target.Value())-len(reference))
+		if newGrowth := newLength - int64(len(key.Value())); newGrowth > int64(growth) {
+			if newGrowth > int64(r.remaining) {
+				return "", fmt.Errorf("INI references such as %%(name)s add more than %d bytes, reached at key %q in section %q; use --ini-max-expansion-size=-1 to disable the limit (unsafe for untrusted input)", r.limit, key.Name(), section.Name())
+			}
+			growth = int(newGrowth)
+		}
+		value = strings.ReplaceAll(value, reference, target.Value())
+	}
+	// this uses the largest size, as values can shrink again
+	r.remaining -= growth
+	return value, nil
 }

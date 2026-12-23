@@ -508,3 +508,55 @@ func TestJSONDepthLimitFlag(t *testing.T) {
 		})
 	}
 }
+
+func TestINIExpansionLimitFlag(t *testing.T) {
+	previousINI := yqlib.ConfiguredINIPreferences
+	previousInputFormat, previousOutputFormat := inputFormat, outputFormat
+	defer func() {
+		yqlib.ConfiguredINIPreferences = previousINI
+		inputFormat, outputFormat = previousInputFormat, previousOutputFormat
+	}()
+	const limitError = `INI references such as %(name)s add more than 5 bytes, reached at key "b" in section "s"; use --ini-max-expansion-size=-1 to disable the limit (unsafe for untrusted input)`
+	const flagError = "--ini-max-expansion-size must be positive, or -1 to disable the limit"
+	// "%(a)s" is 5 bytes, and "0123456789" is 10
+	const input = "[s]\na = 0123456789\nb = %(a)s\n"
+	const longInput = "[s]\na = 0123456789\nb = %(a)s!%(a)s\n"
+
+	for _, scenario := range []struct{ name, flag, input, expected, err string }{
+		{"default", "", longInput, "0123456789!0123456789\n", ""},
+		{"exact limit", "--ini-max-expansion-size=5", input, "0123456789\n", ""},
+		{"over limit", "--ini-max-expansion-size=5", longInput, "", limitError},
+		{"disabled", "--ini-max-expansion-size=-1", longInput, "0123456789!0123456789\n", ""},
+		{"negative", "--ini-max-expansion-size=-2", input, "", flagError},
+		{"zero", "--ini-max-expansion-size=0", input, "", flagError},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "input.ini")
+			if err := os.WriteFile(file, []byte(scenario.input), 0600); err != nil {
+				t.Fatal(err)
+			}
+			// flags write to the preferences, so each scenario needs to start from the defaults
+			yqlib.ConfiguredINIPreferences = previousINI
+			command := New()
+			command.SilenceErrors = true
+			command.SilenceUsage = true
+			var output bytes.Buffer
+			command.SetOut(&output)
+			args := []string{"eval", "-p=ini", "-o=yaml", ".s.b", file}
+			if scenario.flag != "" {
+				args = append(args, scenario.flag)
+			}
+			command.SetArgs(args)
+			err := command.Execute()
+			if scenario.err == "" && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if scenario.err != "" && (err == nil || !strings.HasSuffix(err.Error(), scenario.err)) {
+				t.Fatalf("expected error %q, got %v", scenario.err, err)
+			}
+			if output.String() != scenario.expected {
+				t.Fatalf("expected output %q, got %q", scenario.expected, output.String())
+			}
+		})
+	}
+}

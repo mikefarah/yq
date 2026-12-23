@@ -91,6 +91,9 @@ yq -P -oy sample.json
 			if maxDepth := yqlib.ConfiguredXMLPreferences.MaxDepth; maxDepth < -1 || (maxDepth == 0 && cmd.Flags().Changed("xml-max-depth")) {
 				return fmt.Errorf("--xml-max-depth must be positive, or -1 to disable the limit")
 			}
+			if maxSize := yqlib.ConfiguredINIPreferences.MaxExpansionSize; maxSize < -1 || (maxSize == 0 && cmd.Flags().Changed("ini-max-expansion-size")) {
+				return fmt.Errorf("--ini-max-expansion-size must be positive, or -1 to disable the limit")
+			}
 			cmd.SetOut(cmd.OutOrStdout())
 
 			// when NO_COLOR environment variable presents and not an empty string the coloured output should be disabled;
@@ -193,6 +196,10 @@ yq -P -oy sample.json
 
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredINIPreferences.PreserveSurroundedQuote, "ini-preserve-quotes", yqlib.ConfiguredINIPreferences.PreserveSurroundedQuote, "preserve surrounding quotes on INI values during round-trip")
 	rootCmd.PersistentFlags().StringVar(&yqlib.ConfiguredINIPreferences.KeyValueDelimiters, "ini-key-value-delimiters", yqlib.ConfiguredINIPreferences.KeyValueDelimiters, "sequence of delimiters used to separate keys and values when parsing INI")
+	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredINIPreferences.MaxExpansionSize, "ini-max-expansion-size", yqlib.ConfiguredINIPreferences.MaxExpansionSize, "maximum number of bytes that references such as %(name)s can add when parsing INI; -1 disables the limit (unsafe for untrusted input)")
+	if err = rootCmd.RegisterFlagCompletionFunc("ini-max-expansion-size", cobra.NoFileCompletions); err != nil {
+		panic(err)
+	}
 
 	rootCmd.PersistentFlags().StringVar(&yqlib.ConfiguredPropertiesPreferences.KeyValueSeparator, "properties-separator", yqlib.ConfiguredPropertiesPreferences.KeyValueSeparator, "separator to use between keys and values")
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredPropertiesPreferences.UseArrayBrackets, "properties-array-brackets", yqlib.ConfiguredPropertiesPreferences.UseArrayBrackets, "use [x] in array paths (e.g. for SpringBoot)")
