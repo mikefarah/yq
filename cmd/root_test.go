@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -517,14 +518,17 @@ func TestHclEvaluationLimitFlag(t *testing.T) {
 		inputFormat, outputFormat = previousInputFormat, previousOutputFormat
 	}()
 	const flagError = "--hcl-max-evaluation-size must be positive, or -1 to disable the limit"
-	// 2^18 values
-	nested := "a = " + strings.Repeat("[for x in [1, 2] : ", 18) + "1" + strings.Repeat("]", 18) + "\n"
+	const limitError = "evaluating the HCL expression on line 1 exceeds the limit of %d; use --hcl-max-evaluation-size=-1 to disable the limit (unsafe for untrusted input)"
+	// 2^12 values
+	nested := "a = " + strings.Repeat("[for x in [1, 2] : ", 12) + "1" + strings.Repeat("]", 12) + "\n"
+	huge := "a = " + strings.Repeat("[for x in [1, 2] : ", 60) + "1" + strings.Repeat("]", 60) + "\n"
 
 	for _, scenario := range []struct{ name, flag, input, expected, err string }{
-		{"default", "", nested, "scalar\n", ""},
+		{"default", "", nested, "seq\n", ""},
+		{"default huge", "", huge, "", fmt.Sprintf(limitError, yqlib.DefaultMaxHclEvaluationSize)},
 		{"disabled", "--hcl-max-evaluation-size=-1", nested, "seq\n", ""},
 		{"higher", "--hcl-max-evaluation-size=50000000", nested, "seq\n", ""},
-		{"lower", "--hcl-max-evaluation-size=1", "a = [for x in [1, 2, 3, 4] : [for y in [1, 2, 3, 4] : [for z in [1, 2, 3, 4] : 1]]]\n", "scalar\n", ""},
+		{"lower", "--hcl-max-evaluation-size=1000", nested, "", fmt.Sprintf(limitError, 1000)},
 		{"negative", "--hcl-max-evaluation-size=-2", "a = 1\n", "", flagError},
 		{"zero", "--hcl-max-evaluation-size=0", "a = 1\n", "", flagError},
 	} {

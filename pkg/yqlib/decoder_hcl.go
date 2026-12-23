@@ -142,7 +142,10 @@ func (dec *hclDecoder) Decode() (*CandidateNode, error) {
 	firstAttr := true
 	for _, attrWithName := range sortedAttributes(body.Attributes) {
 		keyNode := createStringScalarNode(attrWithName.Name)
-		valNode := convertHclExprToNode(attrWithName.Attr.Expr, dec.fileBytes, evaluator)
+		valNode, err := convertHclExprToNode(attrWithName.Attr.Expr, dec.fileBytes, evaluator)
+		if err != nil {
+			return nil, err
+		}
 
 		// Attach comments if any
 		attrRange := attrWithName.Attr.Range()
@@ -169,7 +172,9 @@ func (dec *hclDecoder) Decode() (*CandidateNode, error) {
 	}
 
 	for _, block := range body.Blocks {
-		addBlockToMapping(root, block, dec.fileBytes, evaluator, blocksByType[block.Type] > 1)
+		if err := addBlockToMapping(root, block, dec.fileBytes, evaluator, blocksByType[block.Type] > 1); err != nil {
+			return nil, err
+		}
 	}
 
 	dec.documentIndex++
@@ -177,11 +182,14 @@ func (dec *hclDecoder) Decode() (*CandidateNode, error) {
 	return root, nil
 }
 
-func hclBodyToNode(body *hclsyntax.Body, src []byte, evaluator *hclEvaluator) *CandidateNode {
+func hclBodyToNode(body *hclsyntax.Body, src []byte, evaluator *hclEvaluator) (*CandidateNode, error) {
 	node := &CandidateNode{Kind: MappingNode}
 	for _, attrWithName := range sortedAttributes(body.Attributes) {
 		key := createStringScalarNode(attrWithName.Name)
-		val := convertHclExprToNode(attrWithName.Attr.Expr, src, evaluator)
+		val, err := convertHclExprToNode(attrWithName.Attr.Expr, src, evaluator)
+		if err != nil {
+			return nil, err
+		}
 
 		// Attach comments if any
 		attrRange := attrWithName.Attr.Range()
@@ -203,15 +211,20 @@ func hclBodyToNode(body *hclsyntax.Body, src []byte, evaluator *hclEvaluator) *C
 	}
 
 	for _, block := range body.Blocks {
-		addBlockToMapping(node, block, src, evaluator, blocksByType[block.Type] > 1)
+		if err := addBlockToMapping(node, block, src, evaluator, blocksByType[block.Type] > 1); err != nil {
+			return nil, err
+		}
 	}
-	return node
+	return node, nil
 }
 
 // addBlockToMapping nests block type and labels into the parent mapping, merging children.
 // isMultipleBlocksOfType indicates if there are multiple blocks of this type at THIS level
-func addBlockToMapping(parent *CandidateNode, block *hclsyntax.Block, src []byte, evaluator *hclEvaluator, isMultipleBlocksOfType bool) {
-	bodyNode := hclBodyToNode(block.Body, src, evaluator)
+func addBlockToMapping(parent *CandidateNode, block *hclsyntax.Block, src []byte, evaluator *hclEvaluator, isMultipleBlocksOfType bool) error {
+	bodyNode, err := hclBodyToNode(block.Body, src, evaluator)
+	if err != nil {
+		return err
+	}
 	current := parent
 
 	// ensure block type mapping exists
@@ -253,18 +266,19 @@ func addBlockToMapping(parent *CandidateNode, block *hclsyntax.Block, src []byte
 	for i := 0; i < len(bodyNode.Content); i += 2 {
 		current.AddKeyValueChild(bodyNode.Content[i], bodyNode.Content[i+1])
 	}
+	return nil
 }
 
-func convertHclExprToNode(expr hclsyntax.Expression, src []byte, evaluator *hclEvaluator) *CandidateNode {
-	if source, isHuge := evaluator.hugeNumberSource(expr, src); isHuge {
-		return createScalarNode(0.0, source)
+func convertHclExprToNode(expr hclsyntax.Expression, src []byte, evaluator *hclEvaluator) (*CandidateNode, error) {
+	if node := evaluator.hugeNumberNode(expr, src); node != nil {
+		return node, nil
 	}
 	// handle literal values directly
 	switch e := expr.(type) {
 	case *hclsyntax.LiteralValueExpr:
 		v := e.Val
 		if v.IsNull() {
-			return createScalarNode(nil, "")
+			return createScalarNode(nil, ""), nil
 		}
 		switch {
 		case v.Type().Equals(cty.String):
@@ -273,24 +287,24 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte, evaluator *hclE
 			s := v.AsString()
 			node := createScalarNode(s, s)
 			// Don't set style for regular quoted strings - let YAML handle naturally
-			return node
+			return node, nil
 		case v.Type().Equals(cty.Bool):
 			b := v.True()
-			return createScalarNode(b, strconv.FormatBool(b))
+			return createScalarNode(b, strconv.FormatBool(b)), nil
 		case v.Type() == cty.Number:
 			// prefer integers when the numeric value is integral
 			bf := v.AsBigFloat()
 			if bf == nil {
 				// fallback to string
-				return createStringScalarNode(v.GoString())
+				return createStringScalarNode(v.GoString()), nil
 			}
 			// check if bf represents an exact integer
 			if intVal, acc := bf.Int(nil); acc == big.Exact {
 				s := intVal.String()
-				return createScalarNode(intVal.Int64(), s)
+				return createScalarNode(intVal.Int64(), s), nil
 			}
 			s := bf.Text('g', -1)
-			return createScalarNode(0.0, s)
+			return createScalarNode(0.0, s), nil
 		case v.Type().IsTupleType() || v.Type().IsListType() || v.Type().IsSetType():
 			seq := &CandidateNode{Kind: SequenceNode}
 			it := v.ElementIterator()
@@ -300,7 +314,7 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte, evaluator *hclE
 				child := convertCtyValueToNode(val)
 				seq.AddChild(child)
 			}
-			return seq
+			return seq, nil
 		case v.Type().IsMapType() || v.Type().IsObjectType():
 			m := &CandidateNode{Kind: MappingNode}
 			it := v.ElementIterator()
@@ -310,27 +324,37 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte, evaluator *hclE
 				valNode := convertCtyValueToNode(val)
 				m.AddKeyValueChild(keyNode, valNode)
 			}
-			return m
+			return m, nil
 		default:
 			// fallback to string
 			s := v.GoString()
-			return createStringScalarNode(s)
+			return createStringScalarNode(s), nil
 		}
 	case *hclsyntax.TupleConsExpr:
 		// parse tuple/list into YAML sequence
 		seq := &CandidateNode{Kind: SequenceNode}
 		for _, exprVal := range e.Exprs {
-			child := convertHclExprToNode(exprVal, src, evaluator)
+			child, err := convertHclExprToNode(exprVal, src, evaluator)
+			if err != nil {
+				return nil, err
+			}
 			seq.AddChild(child)
 		}
-		return seq
+		return seq, nil
 	case *hclsyntax.ObjectConsExpr:
 		// parse object into YAML mapping
 		m := &CandidateNode{Kind: MappingNode}
 		m.Style = FlowStyle // Mark as inline object (flow style) for encoder
 		for _, item := range e.Items {
 			// evaluate key expression to get the key string
-			keyVal, isConstant := evaluator.evaluate(item.KeyExpr)
+			keyVal, isConstant, err := evaluator.evaluate(item.KeyExpr)
+			if err != nil {
+				return nil, err
+			}
+			valNode, err := convertHclExprToNode(item.ValueExpr, src, evaluator)
+			if err != nil {
+				return nil, err
+			}
 			if !isConstant {
 				// fallback: try to extract key from source
 				r := item.KeyExpr.Range()
@@ -338,16 +362,14 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte, evaluator *hclE
 				end := r.End.Byte
 				if start >= 0 && end >= start && end <= len(src) {
 					keyNode := createStringScalarNode(strings.TrimSpace(string(src[start:end])))
-					valNode := convertHclExprToNode(item.ValueExpr, src, evaluator)
 					m.AddKeyValueChild(keyNode, valNode)
 				}
 				continue
 			}
 			keyNode := convertCtyValueToNode(keyVal)
-			valNode := convertHclExprToNode(item.ValueExpr, src, evaluator)
 			m.AddKeyValueChild(keyNode, valNode)
 		}
-		return m
+		return m, nil
 	case *hclsyntax.TemplateExpr:
 		// Reconstruct template string, preserving ${} syntax for interpolations
 		var parts []string
@@ -387,7 +409,7 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte, evaluator *hclE
 		if r.Start.Byte >= 0 && r.End.Byte >= r.Start.Byte && r.End.Byte <= len(src) {
 			node.RawExpression = &RawExpression{Value: combined, Style: node.Style, Source: string(src[r.Start.Byte:r.End.Byte])}
 		}
-		return node
+		return node, nil
 	case *hclsyntax.TemplateWrapExpr:
 		// A quoted string holding only an interpolation, e.g. "${var.x}"
 		r := e.Range()
@@ -397,9 +419,9 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte, evaluator *hclE
 			node := createScalarNode(value, value)
 			node.Style = DoubleQuotedStyle
 			node.RawExpression = &RawExpression{Value: value, Style: node.Style, Source: string(src[r.Start.Byte:r.End.Byte])}
-			return node
+			return node, nil
 		}
-		return createHclExpressionNode(fmt.Sprintf("%v", e))
+		return createHclExpressionNode(fmt.Sprintf("%v", e)), nil
 	case *hclsyntax.ScopeTraversalExpr:
 		// Simple identifier/traversal (e.g. unquoted string literal in HCL)
 		r := e.Range()
@@ -407,15 +429,15 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte, evaluator *hclE
 		end := r.End.Byte
 		if start >= 0 && end >= start && end <= len(src) {
 			text := strings.TrimSpace(string(src[start:end]))
-			return createHclExpressionNode(text)
+			return createHclExpressionNode(text), nil
 		}
 		// Fallback to root name if source unavailable
 		if len(e.Traversal) > 0 {
 			if root, ok := e.Traversal[0].(hcl.TraverseRoot); ok {
-				return createStringScalarNode(root.Name)
+				return createStringScalarNode(root.Name), nil
 			}
 		}
-		return createStringScalarNode("")
+		return createStringScalarNode(""), nil
 	case *hclsyntax.FunctionCallExpr:
 		// Preserve function calls as raw expressions for roundtrip
 		r := e.Range()
@@ -423,14 +445,18 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte, evaluator *hclE
 		end := r.End.Byte
 		if start >= 0 && end >= start && end <= len(src) {
 			text := strings.TrimSpace(string(src[start:end]))
-			return createHclExpressionNode(text)
+			return createHclExpressionNode(text), nil
 		}
-		return createHclExpressionNode(e.Name)
+		return createHclExpressionNode(e.Name), nil
 	default:
 		// try to evaluate the expression (handles unary, binary ops, etc.)
-		if val, isConstant := evaluator.evaluate(expr); isConstant {
+		val, isConstant, err := evaluator.evaluate(expr)
+		if err != nil {
+			return nil, err
+		}
+		if isConstant {
 			// successfully evaluated, convert cty.Value to node
-			return convertCtyValueToNode(val)
+			return convertCtyValueToNode(val), nil
 		}
 		// fallback: extract source text for the expression
 		r := expr.Range()
@@ -438,9 +464,9 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte, evaluator *hclE
 		end := r.End.Byte
 		if start >= 0 && end >= start && end <= len(src) {
 			text := string(src[start:end])
-			return createHclExpressionNode(text)
+			return createHclExpressionNode(text), nil
 		}
-		return createStringScalarNode(fmt.Sprintf("%v", expr))
+		return createStringScalarNode(fmt.Sprintf("%v", expr)), nil
 	}
 }
 

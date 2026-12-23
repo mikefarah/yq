@@ -21,9 +21,9 @@ another format and back, but other formats cannot record HCL escapes: an escaped
 as a live `${...}` interpolation.
 
 Operators, conditionals and `for` expressions that only use constants are evaluated, e.g. `1 + 2` is read as `3`.
-Expressions that would create a very large number of values are kept as text instead, with a warning, and numbers with
-more than about 1,000 digits are kept as they were written, e.g. `1e5000`. `--hcl-max-evaluation-size` changes the limit for
-expressions, and `--hcl-max-evaluation-size=-1` disables both limits, which is unsafe for untrusted input.
+Decoding fails if this would create a very large number of values. `--hcl-max-evaluation-size` changes the limit, which
+is shared by all expressions in a file. Numbers with more than about 1,000 digits are kept as they were written, e.g.
+`1e5000`. `--hcl-max-evaluation-size=-1` disables both limits, which is unsafe for untrusted input.
 
 Flow (inline) mappings and mappings inside sequences are written as HCL objects, keeping their key order; a repeated key
 keeps its first position and last value. Other mappings are written as blocks, where a chain of single-key mappings

@@ -193,7 +193,7 @@ yq -P -oy sample.json
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredLuaPreferences.Globals, "lua-globals", yqlib.ConfiguredLuaPreferences.Globals, "output keys as top-level global variables")
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredLuaPreferences.SecurityAllowUnsafeScalars, "security-allow-unsafe-lua-scalars", yqlib.ConfiguredLuaPreferences.SecurityAllowUnsafeScalars, "UNSAFE: allow raw Lua boolean and numeric scalars, which may execute code when loaded")
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredHclPreferences.SecurityAllowUnquotedExpressions, "security-allow-unquoted-hcl-expressions", yqlib.ConfiguredHclPreferences.SecurityAllowUnquotedExpressions, "UNSAFE: in HCL output, write plain strings that are valid HCL expressions unquoted, and double-quoted strings containing ${...} as templates, which tools such as Terraform will evaluate")
-	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredHclPreferences.MaxEvaluationSize, "hcl-max-evaluation-size", yqlib.ConfiguredHclPreferences.MaxEvaluationSize, "maximum work to evaluate constant HCL expressions, in roughly the number of values created; larger expressions are kept as text; -1 disables the limit (unsafe for untrusted input)")
+	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredHclPreferences.MaxEvaluationSize, "hcl-max-evaluation-size", yqlib.ConfiguredHclPreferences.MaxEvaluationSize, "maximum work to evaluate constant HCL expressions, in roughly the number of values created; going over it is an error; -1 disables the limit (unsafe for untrusted input)")
 	if err = rootCmd.RegisterFlagCompletionFunc("hcl-max-evaluation-size", cobra.NoFileCompletions); err != nil {
 		panic(err)
 	}

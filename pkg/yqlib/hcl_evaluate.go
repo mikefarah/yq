@@ -3,109 +3,154 @@
 package yqlib
 
 import (
+	"fmt"
 	"math"
 	"math/big"
+	"regexp"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
 )
 
-// maxHclNumberExponent is the largest binary exponent of a number that is converted to text, about 1,000 digits.
-const maxHclNumberExponent = 3_322
+const (
+	// maxHclNumberExponent is the largest binary exponent of a literal number that is written out, about 1,000 digits.
+	maxHclNumberExponent = 3_322
+	// hclFreeWorkPerByte is allowed for each byte of an expression, so that long flat expressions are always evaluated.
+	hclFreeWorkPerByte = 10
+	// hclOutputWork is the work for each value of a result, as nodes use much more memory than values.
+	hclOutputWork = 5
+	hclErrorWork  = 10
+)
+
+var hclIntegerRegex = regexp.MustCompile(`^-?[0-9]+$`)
 
 // hclEvaluator evaluates constant expressions. Nested for expressions multiply the size of their collections, so without
 // a limit a few hundred bytes could use all of the available memory.
 type hclEvaluator struct {
-	isUnlimited bool
+	limit int
 	// remaining is shared by all expressions in a file, for work beyond what the length of each expression allows
-	remaining int
-	// remainingReferencing is for expressions with variables or functions, which nearly always turn out not to be
-	// constant, so that they don't affect the others
-	remainingReferencing int
-	hasWarned            bool
+	remaining int64
 }
 
 func newHclEvaluator(maxEvaluationSize int) *hclEvaluator {
 	if maxEvaluationSize == 0 {
 		maxEvaluationSize = DefaultMaxHclEvaluationSize
 	}
-	return &hclEvaluator{
-		isUnlimited:          maxEvaluationSize < 0,
-		remaining:            maxEvaluationSize,
-		remainingReferencing: maxEvaluationSize,
-	}
+	return &hclEvaluator{limit: maxEvaluationSize, remaining: int64(maxEvaluationSize)}
 }
 
-// hugeNumberSource returns the source of literal numbers that are too long to write out, with an optional minus sign.
-func (e *hclEvaluator) hugeNumberSource(expr hclsyntax.Expression, src []byte) (string, bool) {
+// hugeNumberNode keeps the source of literal numbers that are too long to write out, with an optional minus sign.
+func (e *hclEvaluator) hugeNumberNode(expr hclsyntax.Expression, src []byte) *CandidateNode {
 	sign := ""
 	if negation, ok := expr.(*hclsyntax.UnaryOpExpr); ok && negation.Op == hclsyntax.OpNegate {
 		sign = "-"
 		expr = negation.Val
 	}
 	literal, ok := expr.(*hclsyntax.LiteralValueExpr)
-	if !ok || e.isUnlimited || literal.Val.Type() != cty.Number || literal.Val.IsNull() || !isHugeHclNumber(literal.Val.AsBigFloat()) {
-		return "", false
+	if !ok || e.limit < 0 || literal.Val.Type() != cty.Number || literal.Val.IsNull() {
+		return nil
 	}
 	r := literal.Range()
-	return sign + string(r.SliceBytes(src)), r.CanSliceBytes(src)
+	if exponent := hclNumberExponent(literal.Val.AsBigFloat()); !r.CanSliceBytes(src) || max(exponent, -exponent) <= maxHclNumberExponent {
+		return nil
+	}
+	source := sign + string(r.SliceBytes(src))
+	if hclIntegerRegex.MatchString(source) {
+		return createScalarNode(0, source)
+	}
+	return createScalarNode(0.0, source)
 }
 
-// isHugeHclNumber is true for numbers that would take too long to convert to text: 1e100000000 would take minutes.
-func isHugeHclNumber(number *big.Float) bool {
-	exponent := number.MantExp(nil)
-	return exponent > maxHclNumberExponent || exponent < -maxHclNumberExponent
+func hclNumberExponent(number *big.Float) int64 {
+	return int64(number.MantExp(nil))
 }
 
-// evaluate returns false when the expression has no constant value, or when it takes too much work to find out. It
-// changes the expression, but not its range.
-func (e *hclEvaluator) evaluate(expr hclsyntax.Expression) (cty.Value, bool) {
-	if e.isUnlimited {
+// evaluate returns false when the expression has no constant value, and an error when it takes too much work to find
+// out. It changes the expression, but not its range.
+func (e *hclEvaluator) evaluate(expr hclsyntax.Expression) (cty.Value, bool, error) {
+	if e.limit < 0 {
 		value, diags := expr.Value(nil)
-		return value, !diags.HasErrors()
+		return value, !diags.HasErrors(), nil
 	}
 
 	r := expr.Range()
-	free := 4 * (r.End.Byte - r.Start.Byte)
-	evaluation := &hclEvaluation{hasReferences: len(hclsyntax.Variables(expr)) > 0}
-	counted := evaluation.count(expr, hclRead)
-	remaining := &e.remaining
-	if evaluation.hasReferences {
-		remaining = &e.remainingReferencing
+	free := hclFreeWorkPerByte * int64(r.End.Byte-r.Start.Byte)
+	evaluation := &hclEvaluation{bindings: map[string][]int64{}, unbound: map[hclsyntax.Expression]bool{}, remaining: free}
+	counted := evaluation.count(expr, hclOutput)
+	if evaluation.alwaysFails(counted) {
+		return cty.NilVal, false, nil
 	}
-	// one expression can't use up the limit for the others
-	allowed := *remaining/2 + *remaining%2
-	evaluation.remaining = free + min(allowed, math.MaxInt-free)
-	value, diags := counted.Value(nil)
-	*remaining -= allowed - min(allowed, max(0, evaluation.remaining))
 
-	// changing the limit would not help expressions that have errors, such as those using variables
-	if evaluation.isRefused && !evaluation.hasErrors && !e.hasWarned {
-		log.Warningf("HCL input: keeping the expression on line %d as text, as evaluating it could use too much memory or time (further warnings are suppressed); use --hcl-max-evaluation-size=-1 to disable the limit (unsafe for untrusted input)", r.Start.Line)
-		e.hasWarned = true
+	evaluation.remaining = free + min(e.remaining, math.MaxInt64-free)
+	value, stop := evaluation.run(counted)
+	e.remaining = min(e.remaining, evaluation.remaining)
+	if stop == hclTooMuchWork {
+		return cty.NilVal, false, fmt.Errorf("evaluating the HCL expression on line %d exceeds the limit of %d; use --hcl-max-evaluation-size=-1 to disable the limit (unsafe for untrusted input)", r.Start.Line, e.limit)
 	}
-	return value, !evaluation.isRefused && !diags.HasErrors()
+	return value, stop == hclCompleted, nil
 }
+
+// hclStop is why an evaluation ended. Evaluations are stopped early using a panic, which run recovers from.
+type hclStop int
+
+const (
+	hclCompleted hclStop = iota
+	hclFailed
+	hclTooMuchWork
+)
 
 // hclEvaluation measures the work done to evaluate one expression, in roughly the number of values created.
 type hclEvaluation struct {
-	remaining     int
-	isRefused     bool
-	hasReferences bool
-	hasErrors     bool
-	// expressions is the number found so far in the part being counted
-	expressions int
+	remaining int64
+	// optionalDepth is above zero in parts of an expression where errors can be ignored
+	optionalDepth int
+	// work is found so far in the part being counted
+	work int64
+	// loopDepth and bindings are the for expressions around the part being counted, and the variables they set
+	loopDepth int64
+	bindings  map[string][]int64
+	unbound   map[hclsyntax.Expression]bool
+}
+
+func (e *hclEvaluation) run(expr hclsyntax.Expression) (value cty.Value, stop hclStop) {
+	defer func() {
+		if reason := recover(); reason != nil {
+			var isStop bool
+			if stop, isStop = reason.(hclStop); !isStop {
+				panic(reason)
+			}
+		}
+	}()
+	e.optionalDepth = 0
+	value, _ = expr.Value(nil)
+	return value, hclCompleted
+}
+
+func (e *hclEvaluation) spend(amount int64) {
+	if amount > e.remaining {
+		e.remaining = 0
+		panic(hclTooMuchWork)
+	}
+	e.remaining -= amount
 }
 
 type hclValueUse int
 
 const (
 	hclRead hclValueUse = iota
-	// hclCopied values are processed again at each level of nesting, e.g. to compare their types
-	hclCopied
-	// hclArithmetic converts strings to numbers
-	hclArithmetic
+	// hclOutput is converted to nodes
+	hclOutput
+	// hclText is converted to text, e.g. for object keys
+	hclText
+	// hclUnified values can be converted to another type, and are processed again at each level of nesting
+	hclUnified
+	// hclCompared values are processed again at each level of nesting
+	hclCompared
+	// hclOperand converts strings to numbers
+	hclOperand
+	// hclAligned numbers are also shifted to have the same exponent
+	hclAligned
 )
 
 // countedHclExpression replaces a part of an expression that can be evaluated repeatedly, or that can have a large value.
@@ -113,97 +158,80 @@ type countedHclExpression struct {
 	hclsyntax.Expression
 	evaluation *hclEvaluation
 	use        hclValueUse
-	// expressions is the number in this part, without those in parts of it that are counted separately
-	expressions int
+	// isOptional is set if errors in this part can be ignored, e.g. in the unused branch of a conditional
+	isOptional bool
+	// work is what this part takes each time, without those parts of it that are counted separately
+	work int64
 }
 
 func (c *countedHclExpression) Value(ctx *hcl.EvalContext) (cty.Value, hcl.Diagnostics) {
-	if c.evaluation.isRefused {
-		return c.refuse()
+	e := c.evaluation
+	if c.isOptional {
+		e.optionalDepth++
 	}
+	// parts of the value may be discarded, so its size is not enough
+	e.spend(c.work)
 	value, diags := c.Expression.Value(ctx)
-	if c.evaluation.isRefused {
-		return c.refuse()
-	}
-	// parts of the value may have been discarded, so its size is not enough
-	c.evaluation.spend(c.expressions)
-	if diags.HasErrors() {
-		c.evaluation.hasErrors = true
+	if diags.HasErrors() && e.optionalDepth == 0 {
+		panic(hclFailed)
 	}
 	// errors are slow to create, and are copied at each level
-	c.evaluation.spend(10 * len(diags))
-	if c.use == hclArithmetic && value.Type() == cty.String && value.IsKnown() && !value.IsNull() {
-		if number, err := cty.ParseNumberVal(value.AsString()); err == nil {
-			c.evaluation.measure(number)
-		}
+	e.spend(hclErrorWork * int64(len(diags)))
+
+	before := e.remaining
+	depth := e.measure(value, c.use == hclOutput || c.use == hclText || c.use == hclUnified)
+	size := before - e.remaining
+	switch c.use {
+	case hclOutput:
+		e.spend((hclOutputWork - 1) * size)
+	case hclUnified, hclCompared:
+		e.spend(multiplyHclWork(size, depth/8))
+	case hclOperand, hclAligned:
+		e.measureOperand(value, c.use == hclAligned)
 	}
-	before := c.evaluation.remaining
-	depth := c.evaluation.measure(value)
-	if c.use == hclCopied && depth > 1 {
-		size := before - c.evaluation.remaining
-		if size > c.evaluation.remaining/depth {
-			c.evaluation.isRefused = true
-		} else {
-			c.evaluation.spend(size * (depth - 1))
-		}
-	}
-	if c.evaluation.isRefused {
-		return c.refuse()
+	if c.isOptional {
+		e.optionalDepth--
 	}
 	return value, diags
 }
 
-func (c *countedHclExpression) refuse() (cty.Value, hcl.Diagnostics) {
-	return cty.DynamicVal, hcl.Diagnostics{{Severity: hcl.DiagError, Summary: "Too much work to evaluate"}}
+func multiplyHclWork(a, b int64) int64 {
+	return hclWork(float64(a) * float64(b))
 }
 
-func (e *hclEvaluation) spend(amount int) {
-	e.remaining -= amount
-	if e.remaining < 0 {
-		e.isRefused = true
-	}
+func hclWork(amount float64) int64 {
+	return int64(min(amount, math.MaxInt32))
 }
 
 // measure spends the size of a value, and returns its depth. Values can share their parts, so a value can be far larger
 // than the memory it uses until it is copied.
-func (e *hclEvaluation) measure(value cty.Value) int {
+func (e *hclEvaluation) measure(value cty.Value, isText bool) int64 {
 	e.spend(1)
-	if e.isRefused {
-		return 1
-	}
 	valueType := value.Type()
 	switch {
 	case !value.IsKnown() || value.IsNull():
 		return e.measureType(valueType)
 	case valueType == cty.String:
-		e.spend(len(value.AsString()) / 32)
-	case valueType == cty.Number:
-		number := value.AsBigFloat()
-		if isHugeHclNumber(number) {
-			e.isRefused = true
-			return 1
-		}
-		e.spend(int(math.Abs(float64(number.MantExp(nil)))) / 100)
+		e.spend(int64(len(value.AsString())) / 32)
+	case valueType == cty.Number && isText:
+		e.spend(hclNumberTextWork(value.AsBigFloat()))
 	case value.CanIterateElements():
-		depth := 0
-		for it := value.ElementIterator(); it.Next() && !e.isRefused; {
+		depth := int64(0)
+		for it := value.ElementIterator(); it.Next(); {
 			key, element := it.Element()
 			if key.Type() == cty.String && key.IsKnown() {
-				e.spend(len(key.AsString()) / 32)
+				e.spend(int64(len(key.AsString())) / 32)
 			}
-			depth = max(depth, e.measure(element))
+			depth = max(depth, e.measure(element, isText))
 		}
 		return depth + 1
 	}
 	return 1
 }
 
-func (e *hclEvaluation) measureType(valueType cty.Type) int {
+func (e *hclEvaluation) measureType(valueType cty.Type) int64 {
 	e.spend(1)
-	depth := 0
-	if e.isRefused {
-		return 1
-	}
+	depth := int64(0)
 	switch {
 	case valueType.IsTupleType():
 		for _, elementType := range valueType.TupleElementTypes() {
@@ -211,7 +239,7 @@ func (e *hclEvaluation) measureType(valueType cty.Type) int {
 		}
 	case valueType.IsObjectType():
 		for name, attributeType := range valueType.AttributeTypes() {
-			e.spend(len(name) / 32)
+			e.spend(int64(len(name)) / 32)
 			depth = max(depth, e.measureType(attributeType))
 		}
 	case valueType.IsCollectionType():
@@ -220,34 +248,73 @@ func (e *hclEvaluation) measureType(valueType cty.Type) int {
 	return depth + 1
 }
 
-func (e *hclEvaluation) count(expr hclsyntax.Expression, use hclValueUse) hclsyntax.Expression {
-	if expr == nil {
-		return nil
+// measureOperand spends the work to parse a string as a number, and to shift numbers with very different exponents.
+func (e *hclEvaluation) measureOperand(value cty.Value, isAligned bool) {
+	if !value.IsKnown() || value.IsNull() {
+		return
 	}
-	outer := e.expressions
-	e.expressions = 0
+	if value.Type() == cty.String {
+		length := float64(len(value.AsString()))
+		e.spend(hclWork(length * length / 100_000))
+		if !isAligned {
+			return
+		}
+		number, err := cty.ParseNumberVal(value.AsString())
+		if err != nil {
+			return
+		}
+		value = number
+	}
+	if value.Type() == cty.Number && isAligned {
+		exponent := hclNumberExponent(value.AsBigFloat())
+		e.spend(max(exponent, -exponent) / 512)
+	}
+}
+
+// hclNumberTextWork is the work to write all of the digits of a number, based on measurements.
+func hclNumberTextWork(number *big.Float) int64 {
+	exponent := math.Abs(float64(hclNumberExponent(number)))
+	if exponent <= 64 {
+		return 0
+	}
+	if hclNumberExponent(number) < 0 {
+		return hclWork(exponent/4 + exponent*exponent/2_500)
+	}
+	return hclWork(exponent/4 + exponent*exponent/1_500_000)
+}
+
+func (e *hclEvaluation) count(expr hclsyntax.Expression, use hclValueUse) *countedHclExpression {
+	outer := e.work
+	e.work = 0
 	e.countParts(expr)
-	counted := &countedHclExpression{Expression: expr, evaluation: e, use: use, expressions: e.expressions}
-	e.expressions = outer
+	counted := &countedHclExpression{Expression: expr, evaluation: e, use: use, work: e.work}
+	e.work = outer
+	return counted
+}
+
+func (e *hclEvaluation) countOptional(expr hclsyntax.Expression, use hclValueUse) *countedHclExpression {
+	counted := e.count(expr, use)
+	counted.isOptional = true
 	return counted
 }
 
 // countParts replaces the parts of an expression that need to be measured. The other parts can't be evaluated more often,
 // or be much larger, than the parts around them.
 func (e *hclEvaluation) countParts(expr hclsyntax.Expression) {
-	e.expressions++
+	e.work++
 	switch expr := expr.(type) {
 	case *hclsyntax.ParenthesesExpr:
 		e.countParts(expr.Expression)
 	case *hclsyntax.TemplateWrapExpr:
 		e.countParts(expr.Wrapped)
 	case *hclsyntax.TemplateJoinExpr:
-		e.countParts(expr.Tuple)
+		expr.Tuple = e.count(expr.Tuple, hclText)
 	case *hclsyntax.ScopeTraversalExpr:
-		e.checkIndexes(expr.Traversal)
+		e.countVariable(expr)
+		e.countTraversal(expr.Traversal)
 	case *hclsyntax.RelativeTraversalExpr:
 		e.countParts(expr.Source)
-		e.checkIndexes(expr.Traversal)
+		e.countTraversal(expr.Traversal)
 	case *hclsyntax.TupleConsExpr:
 		for _, element := range expr.Exprs {
 			e.countParts(element)
@@ -260,47 +327,195 @@ func (e *hclEvaluation) countParts(expr hclsyntax.Expression) {
 	case *hclsyntax.ObjectConsKeyExpr:
 		// the library needs to see variables, as they can be literal names
 		if _, isVariable := expr.Wrapped.(*hclsyntax.ScopeTraversalExpr); !isVariable && hcl.ExprAsKeyword(expr) == "" {
-			expr.Wrapped = e.count(expr.Wrapped, hclRead)
+			expr.Wrapped = e.count(expr.Wrapped, hclText)
 		}
 	case *hclsyntax.TemplateExpr:
 		for i, part := range expr.Parts {
-			expr.Parts[i] = e.count(part, hclRead)
+			expr.Parts[i] = e.count(part, hclText)
 		}
 	case *hclsyntax.IndexExpr:
 		e.countParts(expr.Collection)
-		expr.Key = e.count(expr.Key, hclArithmetic)
+		expr.Key = e.count(e.count(expr.Key, hclText), hclOperand)
 	case *hclsyntax.UnaryOpExpr:
-		expr.Val = e.count(expr.Val, hclArithmetic)
+		expr.Val = e.count(expr.Val, hclOperand)
 	case *hclsyntax.BinaryOpExpr:
-		use := hclArithmetic
-		if expr.Op == hclsyntax.OpEqual || expr.Op == hclsyntax.OpNotEqual {
-			use = hclCopied
-		}
-		expr.LHS = e.count(expr.LHS, use)
-		expr.RHS = e.count(expr.RHS, use)
+		e.countBinary(expr)
 	case *hclsyntax.ConditionalExpr:
 		expr.Condition = e.count(expr.Condition, hclRead)
-		expr.TrueResult = e.count(expr.TrueResult, hclCopied)
-		expr.FalseResult = e.count(expr.FalseResult, hclCopied)
+		use := hclUnified
+		if isHclNull(expr.TrueResult) || isHclNull(expr.FalseResult) {
+			// there is no other type to convert to
+			use = hclRead
+		}
+		expr.TrueResult = e.countOptional(expr.TrueResult, use)
+		expr.FalseResult = e.countOptional(expr.FalseResult, use)
 	case *hclsyntax.ForExpr:
-		expr.CollExpr = e.count(expr.CollExpr, hclRead)
-		expr.KeyExpr = e.count(expr.KeyExpr, hclRead)
-		expr.ValExpr = e.count(expr.ValExpr, hclRead)
-		expr.CondExpr = e.count(expr.CondExpr, hclRead)
+		e.countFor(expr)
 	case *hclsyntax.SplatExpr:
 		expr.Source = e.count(expr.Source, hclRead)
 		expr.Each = e.count(expr.Each, hclRead)
-	case *hclsyntax.FunctionCallExpr:
-		// functions are never defined, so these are always errors
-		e.hasReferences = true
 	}
 }
 
-// checkIndexes refuses huge literal indexes, as they are converted to text to look up object attributes.
-func (e *hclEvaluation) checkIndexes(traversal hcl.Traversal) {
+func (e *hclEvaluation) countBinary(expr *hclsyntax.BinaryOpExpr) {
+	if expr.Op.ShortCircuit != nil {
+		expr.LHS = e.countOptional(expr.LHS, hclRead)
+		expr.RHS = e.countOptional(expr.RHS, hclRead)
+		return
+	}
+	use := hclOperand
+	switch expr.Op {
+	case hclsyntax.OpEqual, hclsyntax.OpNotEqual:
+		use = hclCompared
+	case hclsyntax.OpAdd, hclsyntax.OpSubtract, hclsyntax.OpModulo:
+		use = hclAligned
+	}
+	expr.LHS = e.count(expr.LHS, use)
+	expr.RHS = e.count(expr.RHS, use)
+}
+
+func (e *hclEvaluation) countFor(expr *hclsyntax.ForExpr) {
+	expr.CollExpr = e.count(expr.CollExpr, hclRead)
+
+	e.loopDepth++
+	names := []string{expr.KeyVar, expr.ValVar}
+	for _, name := range names {
+		e.bindings[name] = append(e.bindings[name], e.loopDepth)
+	}
+	if expr.KeyExpr != nil {
+		expr.KeyExpr = e.count(expr.KeyExpr, hclText)
+	}
+	expr.ValExpr = e.count(expr.ValExpr, hclRead)
+	if expr.CondExpr != nil {
+		expr.CondExpr = e.count(expr.CondExpr, hclRead)
+	}
+	for _, name := range names {
+		e.bindings[name] = e.bindings[name][:len(e.bindings[name])-1]
+	}
+	e.loopDepth--
+}
+
+// countVariable adds the work to search for a variable in each for expression, starting with the innermost.
+func (e *hclEvaluation) countVariable(expr *hclsyntax.ScopeTraversalExpr) {
+	if depths := e.bindings[expr.Traversal.RootName()]; len(depths) > 0 {
+		e.work += e.loopDepth - depths[len(depths)-1]
+		return
+	}
+	e.unbound[expr] = true
+	// errors suggest names that are similar
+	e.work += hclErrorWork * e.loopDepth
+}
+
+func (e *hclEvaluation) countTraversal(traversal hcl.Traversal) {
 	for _, step := range traversal {
-		if index, ok := step.(hcl.TraverseIndex); ok && index.Key.Type() == cty.Number && isHugeHclNumber(index.Key.AsBigFloat()) {
-			e.isRefused = true
+		e.work++
+		if index, ok := step.(hcl.TraverseIndex); ok && index.Key.Type() == cty.Number {
+			// numbers are converted to text to look up object attributes
+			e.work += hclNumberTextWork(index.Key.AsBigFloat())
 		}
 	}
+}
+
+func isHclNull(expr hclsyntax.Expression) bool {
+	literal, ok := expr.(*hclsyntax.LiteralValueExpr)
+	return ok && literal.Val.IsNull()
+}
+
+// alwaysFails is true for counted expressions that certainly need the value of a variable or a function, so that they
+// are not evaluated only to find that out, and don't reach the limit first.
+func (e *hclEvaluation) alwaysFails(expr hclsyntax.Expression) bool {
+	switch expr := expr.(type) {
+	case *countedHclExpression:
+		return e.alwaysFails(expr.Expression)
+	case *hclsyntax.ParenthesesExpr:
+		return e.alwaysFails(expr.Expression)
+	case *hclsyntax.TemplateWrapExpr:
+		return e.alwaysFails(expr.Wrapped)
+	case *hclsyntax.TemplateJoinExpr:
+		return e.alwaysFails(expr.Tuple)
+	case *hclsyntax.FunctionCallExpr:
+		return true
+	case *hclsyntax.ScopeTraversalExpr:
+		return e.unbound[expr]
+	case *hclsyntax.RelativeTraversalExpr:
+		return e.alwaysFails(expr.Source)
+	case *hclsyntax.TupleConsExpr:
+		return e.anyAlwaysFails(expr.Exprs...)
+	case *hclsyntax.ObjectConsExpr:
+		for _, item := range expr.Items {
+			if e.anyAlwaysFails(item.KeyExpr, item.ValueExpr) {
+				return true
+			}
+		}
+	case *hclsyntax.ObjectConsKeyExpr:
+		// variables can be literal names, and are not counted
+		return e.alwaysFails(expr.Wrapped)
+	case *hclsyntax.TemplateExpr:
+		return e.anyAlwaysFails(expr.Parts...)
+	case *hclsyntax.IndexExpr:
+		return e.anyAlwaysFails(expr.Collection, expr.Key)
+	case *hclsyntax.UnaryOpExpr:
+		return e.alwaysFails(expr.Val)
+	case *hclsyntax.BinaryOpExpr:
+		if expr.Op.ShortCircuit != nil {
+			return e.alwaysFails(expr.LHS) && e.alwaysFails(expr.RHS)
+		}
+		return e.anyAlwaysFails(expr.LHS, expr.RHS)
+	case *hclsyntax.ConditionalExpr:
+		return e.conditionalAlwaysFails(expr)
+	case *hclsyntax.ForExpr:
+		if e.alwaysFails(expr.CollExpr) {
+			return true
+		}
+		if !hasHclElements(expr.CollExpr) {
+			return false
+		}
+		if expr.CondExpr != nil {
+			return e.alwaysFails(expr.CondExpr)
+		}
+		return expr.KeyExpr != nil && e.alwaysFails(expr.KeyExpr) || e.alwaysFails(expr.ValExpr)
+	case *hclsyntax.SplatExpr:
+		return e.alwaysFails(expr.Source)
+	}
+	return false
+}
+
+func (e *hclEvaluation) anyAlwaysFails(expressions ...hclsyntax.Expression) bool {
+	for _, expr := range expressions {
+		if e.alwaysFails(expr) {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *hclEvaluation) conditionalAlwaysFails(expr *hclsyntax.ConditionalExpr) bool {
+	if e.alwaysFails(expr.Condition) {
+		return true
+	}
+	trueFails, falseFails := e.alwaysFails(expr.TrueResult), e.alwaysFails(expr.FalseResult)
+	if trueFails == falseFails {
+		return trueFails
+	}
+	// conditions using the variables of a for expression can't be evaluated here
+	condition, stop := e.run(expr.Condition)
+	if stop != hclCompleted || !condition.IsKnown() || condition.IsNull() || condition.Type() != cty.Bool {
+		return false
+	}
+	return condition.True() == trueFails
+}
+
+// hasHclElements is true for lists and objects that are written out and not empty.
+func hasHclElements(expr hclsyntax.Expression) bool {
+	switch expr := expr.(type) {
+	case *countedHclExpression:
+		return hasHclElements(expr.Expression)
+	case *hclsyntax.ParenthesesExpr:
+		return hasHclElements(expr.Expression)
+	case *hclsyntax.TupleConsExpr:
+		return len(expr.Exprs) > 0
+	case *hclsyntax.ObjectConsExpr:
+		return len(expr.Items) > 0
+	}
+	return false
 }
