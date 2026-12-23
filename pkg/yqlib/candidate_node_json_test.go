@@ -179,7 +179,7 @@ func nestedJSONTestSequence(depth int) *CandidateNode {
 }
 
 func jsonDepthErrorForTest(limit int) string {
-	return fmt.Sprintf("JSON nesting exceeds the limit of %d levels; use --json-max-depth=-1 to disable the limit (unsafe for untrusted input)", limit)
+	return fmt.Sprintf("JSON nesting exceeds the limit of %d levels; use --max-nesting-depth=-1 to disable the limit (unsafe for untrusted input)", limit)
 }
 
 func assertJSONTestError(t *testing.T, expected string, err error) {
@@ -191,37 +191,38 @@ func assertJSONTestError(t *testing.T, expected string, err error) {
 	test.AssertResult(t, expected, actual)
 }
 
-func setMaxJSONDepthForTest(t *testing.T, maxDepth int) {
-	previous := ConfiguredJSONPreferences.MaxDepth
-	t.Cleanup(func() { ConfiguredJSONPreferences.MaxDepth = previous })
-	ConfiguredJSONPreferences.MaxDepth = maxDepth
+func setMaxNestingDepthForTest(t *testing.T, maxDepth int) {
+	previous := ConfiguredSecurityPreferences.MaxNestingDepth
+	t.Cleanup(func() { ConfiguredSecurityPreferences.MaxNestingDepth = previous })
+	ConfiguredSecurityPreferences.MaxNestingDepth = maxDepth
 }
 
-const invalidJSONDepthErrorForTest = "maximum JSON depth must be positive, or -1 to disable the limit"
+const invalidNestingDepthErrorForTest = "maximum nesting depth must be positive, or -1 to disable the limit"
 
 var jsonDepthTests = []struct {
 	maxDepth int
 	depth    int
 	err      string
 }{
-	{0, DefaultMaxJSONDepth, ""},
-	{0, DefaultMaxJSONDepth + 1, jsonDepthErrorForTest(DefaultMaxJSONDepth)},
-	{DefaultMaxJSONDepth, DefaultMaxJSONDepth, ""},
-	{DefaultMaxJSONDepth, DefaultMaxJSONDepth + 2, jsonDepthErrorForTest(DefaultMaxJSONDepth)},
+	{0, DefaultMaxNestingDepth, ""},
+	{0, DefaultMaxNestingDepth + 1, jsonDepthErrorForTest(DefaultMaxNestingDepth)},
+	{DefaultMaxNestingDepth, DefaultMaxNestingDepth, ""},
+	{DefaultMaxNestingDepth, DefaultMaxNestingDepth + 2, jsonDepthErrorForTest(DefaultMaxNestingDepth)},
 	{1, 1, ""},
 	{1, 2, jsonDepthErrorForTest(1)},
 	{3, 3, ""},
 	{3, 4, jsonDepthErrorForTest(3)},
-	{DefaultMaxJSONDepth + 5, DefaultMaxJSONDepth + 5, ""},
-	{DefaultMaxJSONDepth + 5, DefaultMaxJSONDepth + 6, jsonDepthErrorForTest(DefaultMaxJSONDepth + 5)},
-	{-1, 2 * DefaultMaxJSONDepth, ""},
-	{-2, 0, invalidJSONDepthErrorForTest},
+	{DefaultMaxNestingDepth + 5, DefaultMaxNestingDepth + 5, ""},
+	{DefaultMaxNestingDepth + 5, DefaultMaxNestingDepth + 6, jsonDepthErrorForTest(DefaultMaxNestingDepth + 5)},
+	{-1, 2 * DefaultMaxNestingDepth, ""},
+	{-2, 0, invalidNestingDepthErrorForTest},
 }
 
 func TestJSONEncoderDepthLimit(t *testing.T) {
 	for _, s := range jsonDepthTests {
+		setMaxNestingDepthForTest(t, s.maxDepth)
 		var output bytes.Buffer
-		err := NewJSONEncoder(JsonPreferences{MaxDepth: s.maxDepth}).Encode(&output, nestedJSONTestSequence(s.depth))
+		err := NewJSONEncoder(JsonPreferences{}).Encode(&output, nestedJSONTestSequence(s.depth))
 		assertJSONTestError(t, s.err, err)
 		expected := ""
 		if s.err == "" {
@@ -232,8 +233,9 @@ func TestJSONEncoderDepthLimit(t *testing.T) {
 		}
 	}
 
+	setMaxNestingDepthForTest(t, 2)
 	for _, indent := range []int{0, 2} {
-		prefs := JsonPreferences{MaxDepth: 2, Indent: indent}
+		prefs := JsonPreferences{Indent: indent}
 		empty := jsonTestMap(jsonTestScalar("!!str", "a"), &CandidateNode{Kind: AliasNode, Alias: jsonTestMap()})
 		if err := NewJSONEncoder(prefs).Encode(io.Discard, empty); err != nil {
 			t.Error(err)
@@ -244,7 +246,7 @@ func TestJSONEncoderDepthLimit(t *testing.T) {
 }
 
 func TestCandidateNodeMarshalJSONDepthLimit(t *testing.T) {
-	setMaxJSONDepthForTest(t, 2)
+	setMaxNestingDepthForTest(t, 2)
 	nestedMap := func(node *CandidateNode) *CandidateNode {
 		return jsonTestMap(jsonTestScalar("!!str", "a"), node)
 	}
@@ -257,22 +259,15 @@ func TestCandidateNodeMarshalJSONDepthLimit(t *testing.T) {
 		_, err = jsonTestSequence(node).MarshalJSON()
 		assertJSONTestError(t, jsonDepthErrorForTest(2), err)
 	}
-	ConfiguredJSONPreferences.MaxDepth = -2
+	ConfiguredSecurityPreferences.MaxNestingDepth = -2
 	_, err := jsonTestSequence().MarshalJSON()
-	assertJSONTestError(t, invalidJSONDepthErrorForTest, err)
-}
-
-func TestJsonPreferencesCopyKeepsMaxDepth(t *testing.T) {
-	prefs := JsonPreferences{MaxDepth: 7}
-	test.AssertResult(t, 7, prefs.Copy().MaxDepth)
-	defaults := NewDefaultJsonPreferences()
-	test.AssertResult(t, DefaultMaxJSONDepth, defaults.MaxDepth)
+	assertJSONTestError(t, invalidNestingDepthErrorForTest, err)
 }
 
 // decodeAllJSONForTest returns a description of every decoded node, followed by the error that ended decoding.
 func decodeAllJSONForTest(t *testing.T, input string, maxDepth int) (string, string) {
 	t.Helper()
-	setMaxJSONDepthForTest(t, maxDepth)
+	setMaxNestingDepthForTest(t, maxDepth)
 	var result strings.Builder
 	var describe func(node *CandidateNode, parent *CandidateNode)
 	describe = func(node *CandidateNode, parent *CandidateNode) {
@@ -302,7 +297,7 @@ func decodeAllJSONForTest(t *testing.T, input string, maxDepth int) (string, str
 
 func TestJSONDecoderDepthLimit(t *testing.T) {
 	for _, s := range jsonDepthTests {
-		setMaxJSONDepthForTest(t, s.maxDepth)
+		setMaxNestingDepthForTest(t, s.maxDepth)
 		for _, brackets := range [][2]string{{"[", "]"}, {`{"a":`, "}"}} {
 			decoder := NewJSONDecoder()
 			if err := decoder.Init(strings.NewReader(strings.Repeat(brackets[0], s.depth) + "1" + strings.Repeat(brackets[1], s.depth))); err != nil {
@@ -325,7 +320,7 @@ func TestJSONDecoderDepthLimit(t *testing.T) {
 
 func TestJSONDecoderLoweredDepthLimitOnlyCountsNesting(t *testing.T) {
 	const input = `{"[[[{{{": "]]\"[[[[{{{{\\", "a": [[], {}]} [[[]]] [1]`
-	expected, expectedError := decodeAllJSONForTest(t, input, DefaultMaxJSONDepth)
+	expected, expectedError := decodeAllJSONForTest(t, input, DefaultMaxNestingDepth)
 	actual, actualError := decodeAllJSONForTest(t, input, 3)
 	test.AssertResult(t, expected, actual)
 	test.AssertResult(t, expectedError, actualError)
@@ -338,8 +333,8 @@ func TestJSONDecoderLoweredDepthLimitOnlyCountsNesting(t *testing.T) {
 }
 
 func TestJSONTokenDecoderStopsAfterDepthError(t *testing.T) {
-	const limit = DefaultMaxJSONDepth + 1
-	setMaxJSONDepthForTest(t, limit)
+	const limit = DefaultMaxNestingDepth + 1
+	setMaxNestingDepthForTest(t, limit)
 	decoder := NewJSONDecoder()
 	tooDeep := strings.Repeat("[", limit+2) + "1,2" + strings.Repeat("]", limit+2)
 	if err := decoder.Init(strings.NewReader(tooDeep + ` "next"`)); err != nil {
@@ -372,11 +367,11 @@ func TestJSONTokenDecoderMatchesDefaultDecoder(t *testing.T) {
 		"[1", `{"a"`, `{"a":`, `{"a":1`, `{`, `[`, `"abc`, "nul", "[nul]", "[1 2]", "[1,]", "[,1]", `{"a" 1}`, `{"a":1,}`, `{"a":}`, "{1:2}", `{,}`, "{]",
 		"[1}", `{"a":1]`, "[1e999]", "[1.]", `["\x"]`, "]", "}", ":", ",",
 	} {
-		expected, expectedError := decodeAllJSONForTest(t, input, DefaultMaxJSONDepth)
-		for _, maxDepth := range []int{DefaultMaxJSONDepth - 1, DefaultMaxJSONDepth + 1, -1} {
+		expected, expectedError := decodeAllJSONForTest(t, input, DefaultMaxNestingDepth)
+		for _, maxDepth := range []int{DefaultMaxNestingDepth - 1, DefaultMaxNestingDepth + 1, -1} {
 			actual, actualError := decodeAllJSONForTest(t, input, maxDepth)
 			test.AssertResultWithContext(t, expected, actual, input)
-			if maxDepth < DefaultMaxJSONDepth && maxDepth > 0 {
+			if maxDepth < DefaultMaxNestingDepth && maxDepth > 0 {
 				test.AssertResultWithContext(t, expectedError, actualError, input)
 			}
 			// the library words some syntax errors differently when reading tokens, but EOF means valid input
