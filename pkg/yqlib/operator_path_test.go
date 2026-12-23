@@ -167,6 +167,113 @@ var pathOperatorScenarios = []expressionScenario{
 		},
 	},
 	{
+		description: "Delete paths, same path listed twice",
+		skipDoc:     true,
+		document:    `[a, b, c, d]`,
+		expression:  `delpaths([[1], [1], [2]])`,
+		expected: []string{
+			"D0, P[], (!!seq)::[a, d]\n",
+		},
+	},
+	{
+		description: "Delete paths, negative and positive index of the same element",
+		skipDoc:     true,
+		document:    `[a, b, c, d]`,
+		expression:  `delpaths([[-2], [2]])`,
+		expected: []string{
+			"D0, P[], (!!seq)::[a, b, d]\n",
+		},
+	},
+	{
+		description: "Delete paths, parent before child",
+		skipDoc:     true,
+		document:    `[[a, b], c, d]`,
+		expression:  `delpaths([[0], [0, 1]])`,
+		expected: []string{
+			"D0, P[], (!!seq)::[c, d]\n",
+		},
+	},
+	{
+		description: "Delete paths, child before parent",
+		skipDoc:     true,
+		document:    `[[a, b], c, d]`,
+		expression:  `delpaths([[0, 1], [0]])`,
+		expected: []string{
+			"D0, P[], (!!seq)::[c, d]\n",
+		},
+	},
+	{
+		description: "Delete paths, duplicates in nested arrays and maps",
+		skipDoc:     true,
+		document:    `{x: [[a, b, c], d, e], y: f, z: g}`,
+		expression:  `delpaths([["y"], ["x", 0, 0], ["x", 1], ["y"], ["x", 0, 0], ["x", 1]])`,
+		expected: []string{
+			"D0, P[], (!!map)::{x: [[b, c], e], z: g}\n",
+		},
+	},
+	{
+		description: "Delete paths, same element through an alias",
+		skipDoc:     true,
+		document:    `{x: &x [a, b, c], y: *x}`,
+		expression:  `delpaths([["x", 0], ["y", 0]])`,
+		expected: []string{
+			"D0, P[], (!!map)::{x: &x [b, c], y: *x}\n",
+		},
+	},
+	{
+		description: "Delete paths, same element through a merge anchor",
+		skipDoc:     true,
+		document:    `{x: &x {l: [a, b, c]}, y: {!!merge <<: *x}}`,
+		expression:  `delpaths([["x", "l", 0], ["y", "l", 0]])`,
+		expected: []string{
+			"D0, P[], (!!map)::{x: &x {l: [b, c]}, y: {!!merge <<: *x}}\n",
+		},
+	},
+	{
+		description: "Delete paths, missing paths",
+		skipDoc:     true,
+		document:    `{a: [b, c]}`,
+		expression:  `delpaths([["x"], ["a", 0], ["x", 1], ["a", 0]])`,
+		expected: []string{
+			"D0, P[], (!!map)::{a: [c]}\n",
+		},
+	},
+	{
+		description: "Delete paths, empty path deletes the document",
+		skipDoc:     true,
+		document:    `[a, b, c, d]`,
+		expression:  `delpaths([[0], [], [0]])`,
+		expected:    []string{},
+	},
+	{
+		description: "Delete paths, no paths",
+		skipDoc:     true,
+		document:    `[a, b, c, d]`,
+		expression:  `delpaths([])`,
+		expected: []string{
+			"D0, P[], (!!seq)::[a, b, c, d]\n",
+		},
+	},
+	{
+		description: "Delete paths, several documents",
+		skipDoc:     true,
+		document:    `[a, b, c, d]`,
+		document2:   `[e, f, g, h]`,
+		expression:  `delpaths([[1], [2]])`,
+		expected: []string{
+			"D0, P[], (!!seq)::[a, d]\n",
+			"D0, P[], (!!seq)::[e, h]\n",
+		},
+	},
+	{
+		description: "Delete paths, empty path with several documents",
+		skipDoc:     true,
+		document:    `[a, b, c, d]`,
+		document2:   `[e, f]`,
+		expression:  `delpaths([[]])`,
+		expected:    []string{},
+	},
+	{
 		description: "Delete splat",
 		skipDoc:     true,
 		document:    `a: [cat, frog]`,

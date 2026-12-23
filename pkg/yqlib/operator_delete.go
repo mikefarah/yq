@@ -11,13 +11,23 @@ func deleteChildOperator(d *dataTreeNavigator, context Context, expressionNode *
 	if err != nil {
 		return Context{}, err
 	}
+	// the same node can match more than once, but must only be deleted once:
+	// after that its index belongs to another element
+	deleted := make(map[*CandidateNode]bool)
+
 	//need to iterate backwards to ensure correct indices when deleting multiple
 	for el := nodesToDelete.MatchingNodes.Back(); el != nil; el = el.Prev() {
 		candidate := el.Value.(*CandidateNode)
 
+		if deleted[candidate] {
+			continue
+		}
+		deleted[candidate] = true
+
 		if candidate.Parent == nil {
 			// must be a top level thing, delete it
-			return removeFromContext(context, candidate)
+			context = removeFromContext(context, candidate)
+			continue
 		}
 		log.Debugf("processing deletion of candidate %v", NodeToString(candidate))
 
@@ -38,7 +48,7 @@ func deleteChildOperator(d *dataTreeNavigator, context Context, expressionNode *
 	return context, nil
 }
 
-func removeFromContext(context Context, candidate *CandidateNode) (Context, error) {
+func removeFromContext(context Context, candidate *CandidateNode) Context {
 	newResults := list.New()
 	for item := context.MatchingNodes.Front(); item != nil; item = item.Next() {
 		nodeInContext := item.Value.(*CandidateNode)
@@ -48,7 +58,7 @@ func removeFromContext(context Context, candidate *CandidateNode) (Context, erro
 			log.Infof("Need to delete this %v", NodeToString(nodeInContext))
 		}
 	}
-	return context.ChildContext(newResults), nil
+	return context.ChildContext(newResults)
 }
 
 func deleteFromMap(node *CandidateNode, childPath interface{}) {
