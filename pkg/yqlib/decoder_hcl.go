@@ -135,13 +135,14 @@ func (dec *hclDecoder) Decode() (*CandidateNode, error) {
 	}
 
 	root := &CandidateNode{Kind: MappingNode}
+	evaluator := newHclEvaluator(ConfiguredHclPreferences.MaxEvaluationSize)
 
 	// process attributes in declaration order
 	body := dec.file.Body.(*hclsyntax.Body)
 	firstAttr := true
 	for _, attrWithName := range sortedAttributes(body.Attributes) {
 		keyNode := createStringScalarNode(attrWithName.Name)
-		valNode := convertHclExprToNode(attrWithName.Attr.Expr, dec.fileBytes)
+		valNode := convertHclExprToNode(attrWithName.Attr.Expr, dec.fileBytes, evaluator)
 
 		// Attach comments if any
 		attrRange := attrWithName.Attr.Range()
@@ -168,7 +169,7 @@ func (dec *hclDecoder) Decode() (*CandidateNode, error) {
 	}
 
 	for _, block := range body.Blocks {
-		addBlockToMapping(root, block, dec.fileBytes, blocksByType[block.Type] > 1)
+		addBlockToMapping(root, block, dec.fileBytes, evaluator, blocksByType[block.Type] > 1)
 	}
 
 	dec.documentIndex++
@@ -176,11 +177,11 @@ func (dec *hclDecoder) Decode() (*CandidateNode, error) {
 	return root, nil
 }
 
-func hclBodyToNode(body *hclsyntax.Body, src []byte) *CandidateNode {
+func hclBodyToNode(body *hclsyntax.Body, src []byte, evaluator *hclEvaluator) *CandidateNode {
 	node := &CandidateNode{Kind: MappingNode}
 	for _, attrWithName := range sortedAttributes(body.Attributes) {
 		key := createStringScalarNode(attrWithName.Name)
-		val := convertHclExprToNode(attrWithName.Attr.Expr, src)
+		val := convertHclExprToNode(attrWithName.Attr.Expr, src, evaluator)
 
 		// Attach comments if any
 		attrRange := attrWithName.Attr.Range()
@@ -202,15 +203,15 @@ func hclBodyToNode(body *hclsyntax.Body, src []byte) *CandidateNode {
 	}
 
 	for _, block := range body.Blocks {
-		addBlockToMapping(node, block, src, blocksByType[block.Type] > 1)
+		addBlockToMapping(node, block, src, evaluator, blocksByType[block.Type] > 1)
 	}
 	return node
 }
 
 // addBlockToMapping nests block type and labels into the parent mapping, merging children.
 // isMultipleBlocksOfType indicates if there are multiple blocks of this type at THIS level
-func addBlockToMapping(parent *CandidateNode, block *hclsyntax.Block, src []byte, isMultipleBlocksOfType bool) {
-	bodyNode := hclBodyToNode(block.Body, src)
+func addBlockToMapping(parent *CandidateNode, block *hclsyntax.Block, src []byte, evaluator *hclEvaluator, isMultipleBlocksOfType bool) {
+	bodyNode := hclBodyToNode(block.Body, src, evaluator)
 	current := parent
 
 	// ensure block type mapping exists
@@ -254,7 +255,10 @@ func addBlockToMapping(parent *CandidateNode, block *hclsyntax.Block, src []byte
 	}
 }
 
-func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode {
+func convertHclExprToNode(expr hclsyntax.Expression, src []byte, evaluator *hclEvaluator) *CandidateNode {
+	if source, isHuge := evaluator.hugeNumberSource(expr, src); isHuge {
+		return createScalarNode(0.0, source)
+	}
 	// handle literal values directly
 	switch e := expr.(type) {
 	case *hclsyntax.LiteralValueExpr:
@@ -316,7 +320,7 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode 
 		// parse tuple/list into YAML sequence
 		seq := &CandidateNode{Kind: SequenceNode}
 		for _, exprVal := range e.Exprs {
-			child := convertHclExprToNode(exprVal, src)
+			child := convertHclExprToNode(exprVal, src, evaluator)
 			seq.AddChild(child)
 		}
 		return seq
@@ -326,21 +330,21 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode 
 		m.Style = FlowStyle // Mark as inline object (flow style) for encoder
 		for _, item := range e.Items {
 			// evaluate key expression to get the key string
-			keyVal, keyDiags := item.KeyExpr.Value(nil)
-			if keyDiags != nil && keyDiags.HasErrors() {
+			keyVal, isConstant := evaluator.evaluate(item.KeyExpr)
+			if !isConstant {
 				// fallback: try to extract key from source
 				r := item.KeyExpr.Range()
 				start := r.Start.Byte
 				end := r.End.Byte
 				if start >= 0 && end >= start && end <= len(src) {
 					keyNode := createStringScalarNode(strings.TrimSpace(string(src[start:end])))
-					valNode := convertHclExprToNode(item.ValueExpr, src)
+					valNode := convertHclExprToNode(item.ValueExpr, src, evaluator)
 					m.AddKeyValueChild(keyNode, valNode)
 				}
 				continue
 			}
 			keyNode := convertCtyValueToNode(keyVal)
-			valNode := convertHclExprToNode(item.ValueExpr, src)
+			valNode := convertHclExprToNode(item.ValueExpr, src, evaluator)
 			m.AddKeyValueChild(keyNode, valNode)
 		}
 		return m
@@ -424,8 +428,7 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode 
 		return createHclExpressionNode(e.Name)
 	default:
 		// try to evaluate the expression (handles unary, binary ops, etc.)
-		val, diags := expr.Value(nil)
-		if diags == nil || !diags.HasErrors() {
+		if val, isConstant := evaluator.evaluate(expr); isConstant {
 			// successfully evaluated, convert cty.Value to node
 			return convertCtyValueToNode(val)
 		}

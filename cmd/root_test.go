@@ -508,3 +508,53 @@ func TestJSONDepthLimitFlag(t *testing.T) {
 		})
 	}
 }
+
+func TestHclEvaluationLimitFlag(t *testing.T) {
+	previousHcl := yqlib.ConfiguredHclPreferences
+	previousInputFormat, previousOutputFormat := inputFormat, outputFormat
+	defer func() {
+		yqlib.ConfiguredHclPreferences = previousHcl
+		inputFormat, outputFormat = previousInputFormat, previousOutputFormat
+	}()
+	const flagError = "--hcl-max-evaluation-size must be positive, or -1 to disable the limit"
+	// 2^18 values
+	nested := "a = " + strings.Repeat("[for x in [1, 2] : ", 18) + "1" + strings.Repeat("]", 18) + "\n"
+
+	for _, scenario := range []struct{ name, flag, input, expected, err string }{
+		{"default", "", nested, "scalar\n", ""},
+		{"disabled", "--hcl-max-evaluation-size=-1", nested, "seq\n", ""},
+		{"higher", "--hcl-max-evaluation-size=50000000", nested, "seq\n", ""},
+		{"lower", "--hcl-max-evaluation-size=1", "a = [for x in [1, 2, 3, 4] : [for y in [1, 2, 3, 4] : [for z in [1, 2, 3, 4] : 1]]]\n", "scalar\n", ""},
+		{"negative", "--hcl-max-evaluation-size=-2", "a = 1\n", "", flagError},
+		{"zero", "--hcl-max-evaluation-size=0", "a = 1\n", "", flagError},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "input.hcl")
+			if err := os.WriteFile(file, []byte(scenario.input), 0600); err != nil {
+				t.Fatal(err)
+			}
+			// flags write to the preferences, so each scenario needs to start from the defaults
+			yqlib.ConfiguredHclPreferences = previousHcl
+			command := New()
+			command.SilenceErrors = true
+			command.SilenceUsage = true
+			var output bytes.Buffer
+			command.SetOut(&output)
+			args := []string{"eval", "-p=hcl", "-o=yaml", ".a | kind", file}
+			if scenario.flag != "" {
+				args = append(args, scenario.flag)
+			}
+			command.SetArgs(args)
+			err := command.Execute()
+			if scenario.err == "" && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if scenario.err != "" && (err == nil || !strings.HasSuffix(err.Error(), scenario.err)) {
+				t.Fatalf("expected error %q, got %v", scenario.err, err)
+			}
+			if output.String() != scenario.expected {
+				t.Fatalf("expected output %q, got %q", scenario.expected, output.String())
+			}
+		})
+	}
+}
