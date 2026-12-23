@@ -11,13 +11,28 @@ func deleteChildOperator(d *dataTreeNavigator, context Context, expressionNode *
 	if err != nil {
 		return Context{}, err
 	}
+	return deleteNodes(context, nodesToDelete.MatchingNodes)
+}
+
+func deleteNodes(context Context, nodesToDelete *list.List) (Context, error) {
+	// the same node can match more than once, but must only be deleted once:
+	// after that its index belongs to another element
+	deleted := make(map[*CandidateNode]bool)
+	deletedDocuments := false
+
 	//need to iterate backwards to ensure correct indices when deleting multiple
-	for el := nodesToDelete.MatchingNodes.Back(); el != nil; el = el.Prev() {
+	for el := nodesToDelete.Back(); el != nil; el = el.Prev() {
 		candidate := el.Value.(*CandidateNode)
+
+		if deleted[candidate] {
+			continue
+		}
+		deleted[candidate] = true
 
 		if candidate.Parent == nil {
 			// must be a top level thing, delete it
-			return removeFromContext(context, candidate)
+			deletedDocuments = true
+			continue
 		}
 		log.Debugf("processing deletion of candidate %v", NodeToString(candidate))
 
@@ -35,20 +50,25 @@ func deleteChildOperator(d *dataTreeNavigator, context Context, expressionNode *
 			return Context{}, fmt.Errorf("cannot delete nodes from parent of tag %v", parentNode.Tag)
 		}
 	}
+	if deletedDocuments {
+		return context.ChildContext(withoutDocuments(context.MatchingNodes, deleted)), nil
+	}
 	return context, nil
 }
 
-func removeFromContext(context Context, candidate *CandidateNode) (Context, error) {
+// withoutDocuments leaves out the top level nodes that are in deleted. Nested nodes
+// are kept: deleting one removes it from its parent, not from the current context.
+func withoutDocuments(nodes *list.List, deleted map[*CandidateNode]bool) *list.List {
 	newResults := list.New()
-	for item := context.MatchingNodes.Front(); item != nil; item = item.Next() {
+	for item := nodes.Front(); item != nil; item = item.Next() {
 		nodeInContext := item.Value.(*CandidateNode)
-		if nodeInContext != candidate {
+		if nodeInContext.Parent != nil || !deleted[nodeInContext] {
 			newResults.PushBack(nodeInContext)
 		} else {
 			log.Infof("Need to delete this %v", NodeToString(nodeInContext))
 		}
 	}
-	return context.ChildContext(newResults), nil
+	return newResults
 }
 
 func deleteFromMap(node *CandidateNode, childPath interface{}) {

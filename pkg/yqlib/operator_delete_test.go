@@ -266,6 +266,39 @@ var deleteOperatorScenarios = []expressionScenario{
 			"D0, P[], (!!map)::a: [2, 3]\n",
 		},
 	},
+	{
+		description: "Delete the same array element twice",
+		skipDoc:     true,
+		document:    `[a, b, c, d]`,
+		expression:  `del(.[1], .[1])`,
+		expected: []string{
+			"D0, P[], (!!seq)::[a, c, d]\n",
+		},
+	},
+	{
+		description: "Delete a splat and one of its elements",
+		skipDoc:     true,
+		document:    `[a, b, c, d]`,
+		expression:  `del((.[] | select(. == "b" or . == "c")), .[-3])`,
+		expected: []string{
+			"D0, P[], (!!seq)::[a, d]\n",
+		},
+	},
+	{
+		description: "Delete an entry and then the document",
+		skipDoc:     true,
+		document:    `[a, b, c, d]`,
+		expression:  `del(.[0], .)`,
+		expected:    []string{},
+	},
+	{
+		description: "Delete several whole documents",
+		skipDoc:     true,
+		document:    `a: fast`,
+		document2:   `a: slow`,
+		expression:  `del(.)`,
+		expected:    []string{},
+	},
 }
 
 func TestDeleteOperatorScenarios(t *testing.T) {
