@@ -193,7 +193,7 @@ func (r *iniReferences) expand(section *ini.Section, key *ini.Key) (string, erro
 		newLength := int64(len(value)) + int64(strings.Count(value, reference))*int64(len(target.Value())-len(reference))
 		if growth := newLength - int64(len(key.Value())); growth > 0 {
 			if growth > r.remaining {
-				return "", fmt.Errorf("replacing INI references such as %%(name)s exceeds the limit of %d bytes, reached at key %q in section %q; use --security-max-expansion-bytes=-1 to disable the limit (unsafe for untrusted input)", r.limit, key.Name(), section.Name())
+				return "", fmt.Errorf("replacing INI references such as %%(name)s exceeds the limit of %d bytes, reached at key %q in section %q; use --max-expansion-bytes=-1 to disable the limit (unsafe for untrusted input)", r.limit, key.Name(), section.Name())
 			}
 			r.remaining -= growth
 		}

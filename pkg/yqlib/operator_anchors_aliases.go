@@ -42,7 +42,7 @@ func checkAliasExpansion(node *CandidateNode) error {
 		return fmt.Errorf("YAML alias expansion exceeds limit of %d nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)", limit)
 	}
 	if byteLimit >= 0 && size.hasAliases && size.scalarBytes > uint64(byteLimit) {
-		return fmt.Errorf("YAML alias expansion exceeds estimated scalar data limit of %d bytes; use --security-max-expansion-bytes=-1 or --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)", byteLimit)
+		return fmt.Errorf("YAML alias expansion exceeds estimated scalar data limit of %d bytes; use --max-expansion-bytes=-1 or --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)", byteLimit)
 	}
 	return nil
 }
