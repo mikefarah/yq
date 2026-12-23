@@ -84,6 +84,9 @@ func TestHclDecoderEvaluatesConstantExpressions(t *testing.T) {
 		{`"1e500000000" > 5`, `true`},
 		{`{(1e2000 / 1e1999) = 1}`, `{"10":1}`},
 		{`false || [1] == [1]`, `true`},
+		{`(true ? 1e500000000 : 1) > 5`, `true`},
+		{`true ? 1 : "a"`, `"1"`},
+		{`false ? [1, 2] : ["a"]`, `["a"]`},
 		{`false ? var.a : [1]`, `[1]`},
 		{`[for a in [1] : false && a.b.c]`, `[false]`},
 	} {
@@ -126,6 +129,10 @@ func TestHclDecoderRefusesHugeExpressions(t *testing.T) {
 		`[for a in [{a = 1}] : a[1e500000000]]`,
 		`"${1e500000000}x" == "y"`,
 		`true ? 1e500000000 : 1`,
+		`true ? 1e500000000 : "a"`,
+		`true ? ` + hclNumbers(5000) + ` : []`,
+		`true ? ` + repeatHcl("1", "[X]", 1000) + ` : ` + repeatHcl(`"a"`, "[X]", 1000),
+		repeatHcl("1", "[X]", 1000) + ` == ` + repeatHcl(`"a"`, "[X]", 1000),
 		`{(1e500000000) = 1}`,
 		`-(1e500000000)`,
 		`"%{for a in [1e500000000]}${a}%{endfor}" == ""`,
@@ -133,7 +140,7 @@ func TestHclDecoderRefusesHugeExpressions(t *testing.T) {
 		`false ? var.a : ` + nestedHclFor(60),
 		`true || ` + nestedHclFor(60) + ` == var.a`,
 		// variables are searched for in every loop
-		`[for z in [1] : ` + repeatHcl(repeatHcl("z", "[for a in "+hclNumbers(1000)+" : X]", 2), "[for a in [1] : X]", 5000) + `]`,
+		`[for z in [1] : ` + repeatHcl(repeatHcl("z", "[for a in "+hclNumbers(1000)+" : X]", 2), "[for a in [1] : X]", 4000) + `]`,
 	} {
 		_, err := getHclExpressionNode(expression)
 		if err == nil {
@@ -197,6 +204,9 @@ func TestHclDecoderEvaluatesLargeExpressions(t *testing.T) {
 		input += fmt.Sprintf("a%d = [for a in %v : [for b in %v : a + b]]\n", i, list, list)
 	}
 	input += "lookups = [for i in " + hclNumbers(2000) + " : " + hclNumbers(2000) + "[i]]\n"
+	input += "branches = false ? var.a : " + nestedHclFor(14) + "\n"
+	input += "same = true ? " + hclNumbers(20_000) + " : " + hclNumbers(20_000) + "\n"
+	input += "lists = " + repeatHcl("[1]", "[true ? X : []]", 300) + "\n"
 	input += "conditionals = " + repeatHcl("[1]", "[true ? X : null]", 300) + "\n"
 	decoder := NewHclDecoder()
 	if err := decoder.Init(strings.NewReader(input)); err != nil {
@@ -206,7 +216,7 @@ func TestHclDecoderEvaluatesLargeExpressions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	test.AssertResult(t, 204, len(node.Content))
+	test.AssertResult(t, 210, len(node.Content))
 	for i := 1; i < len(node.Content); i += 2 {
 		test.AssertResult(t, SequenceNode, node.Content[i].Kind)
 	}
@@ -265,7 +275,7 @@ func TestHclDecoderEvaluatesLongExpressions(t *testing.T) {
 	}{
 		{"[for item in [" + strings.Repeat("{"+fields+"}, ", 200) + "] : {" + copies + "}]", SequenceNode, "", 200},
 		{"[for a in [" + strings.Repeat("1, ", 100) + "] : [for b in [" + strings.Repeat("1, ", 100) + `] : {name = "h-${a}-${b}", a = a, b = b, c = a + b, d = [a, b], e = "x"}]]`, SequenceNode, "", 100},
-		{"1" + strings.Repeat(" + 1", terms), ScalarNode, "20001", 0},
+		{"1" + strings.Repeat(" + 1", 9000), ScalarNode, "9001", 0},
 		{"true ? [" + strings.Repeat("100, ", terms) + "] : null", SequenceNode, "", terms},
 		{"[for a in [" + strings.Repeat("100, ", terms) + "] : a + 1]", SequenceNode, "", terms},
 		{"[for a in [" + strings.Repeat(`{k = "v", n = [1, 2]}, `, terms) + "] : {k = a.k, n = a.n}]", SequenceNode, "", terms},

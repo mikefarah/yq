@@ -5,6 +5,7 @@ package yqlib
 import (
 	"bufio"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/mikefarah/yq/v4/test"
@@ -627,6 +628,44 @@ var xmlScenarios = []formatScenario{
 		expected:       expectedXmlWithProcInstAndDirectives,
 		scenarioType:   "roundtrip",
 	},
+}
+
+func TestXMLEncoderRejectsUnsafeNames(t *testing.T) {
+	for _, name := range []string{"a><evil/><b", "a b", "a\tb", "a\nb", "a\x00", `a="1" b`, `a"b`, "a'b", "!--", "?xml", "a>"} {
+		quoted := fmt.Sprintf("%q", name)
+		for kind, input := range map[string]string{
+			"element":   quoted + ": x",
+			"attribute": `r: {` + fmt.Sprintf("%q", "+@"+name) + `: x}`,
+		} {
+			testXMLScenario(t, formatScenario{
+				description:   kind + " " + quoted,
+				input:         input,
+				expectedError: fmt.Sprintf("cannot use %v as an XML %v name", quoted, kind),
+				scenarioType:  "encode-error",
+			})
+		}
+	}
+	for _, name := range []string{"a/", "/a", "/"} {
+		for _, input := range []string{`"NAME": x`, `r: {"NAME": x}`, `r: {"NAME": [x]}`, `r: {"NAME": {b: x}}`} {
+			testXMLScenario(t, formatScenario{
+				description:   name + " in " + input,
+				input:         strings.ReplaceAll(input, "NAME", name),
+				expectedError: fmt.Sprintf("cannot use %q as an XML element name", name),
+				scenarioType:  "encode-error",
+			})
+		}
+	}
+}
+
+func TestXMLEncoderKeepsHarmlessInvalidNames(t *testing.T) {
+	for _, name := range []string{"1", "a:b", "http://example.com/ns?v=1:cat", "a=b", "a&b", "a(b)", "a!", "é"} {
+		testXMLScenario(t, formatScenario{
+			description:  name,
+			input:        fmt.Sprintf("%q: {%q: x}", name, "+@"+name),
+			expected:     fmt.Sprintf("<%v %v=\"x\"></%v>\n", name, name, name),
+			scenarioType: "encode",
+		})
+	}
 }
 
 func testXMLScenario(t *testing.T, s formatScenario) {

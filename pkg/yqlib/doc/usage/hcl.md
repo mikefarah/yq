@@ -9,6 +9,10 @@ HCL is commonly used in HashiCorp tools like Terraform for configuration files. 
 - Nested structures (maps and lists)
 - Syntax colorisation when enabled
 
+To prevent excessive resource use, `yq` returns an error when HCL is nested more than 10,000 levels deep. Blocks, block
+labels, brackets and interpolations each count as a level, as do chained operators, indexes and template directives
+within an expression. Set `--hcl-max-depth` to change the limit; `-1` disables it (unsafe for untrusted input).
+
 Expressions and templates read from HCL input are written back unchanged, unless their value is modified. All other
 strings, including those from other formats, values assigned in the yq expression and modified HCL expressions, are
 written as quoted string literals, with `${` and `%{` escaped. yq logs a warning (once per run) when it quotes a string

@@ -94,6 +94,9 @@ yq -P -oy sample.json
 			if maxSize := yqlib.ConfiguredHclPreferences.MaxEvaluationSize; maxSize < -1 || (maxSize == 0 && cmd.Flags().Changed("hcl-max-evaluation-size")) {
 				return fmt.Errorf("--hcl-max-evaluation-size must be positive, or -1 to disable the limit")
 			}
+			if maxDepth := yqlib.ConfiguredHclPreferences.MaxDepth; maxDepth < -1 || (maxDepth == 0 && cmd.Flags().Changed("hcl-max-depth")) {
+				return fmt.Errorf("--hcl-max-depth must be positive, or -1 to disable the limit")
+			}
 			cmd.SetOut(cmd.OutOrStdout())
 
 			// when NO_COLOR environment variable presents and not an empty string the coloured output should be disabled;
@@ -195,6 +198,10 @@ yq -P -oy sample.json
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredHclPreferences.SecurityAllowUnquotedExpressions, "security-allow-unquoted-hcl-expressions", yqlib.ConfiguredHclPreferences.SecurityAllowUnquotedExpressions, "UNSAFE: in HCL output, write plain strings that are valid HCL expressions unquoted, and double-quoted strings containing ${...} as templates, which tools such as Terraform will evaluate")
 	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredHclPreferences.MaxEvaluationSize, "hcl-max-evaluation-size", yqlib.ConfiguredHclPreferences.MaxEvaluationSize, "maximum work to evaluate constant HCL expressions, in roughly the number of values created; going over it is an error; -1 disables the limit (unsafe for untrusted input)")
 	if err = rootCmd.RegisterFlagCompletionFunc("hcl-max-evaluation-size", cobra.NoFileCompletions); err != nil {
+		panic(err)
+	}
+	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredHclPreferences.MaxDepth, "hcl-max-depth", yqlib.ConfiguredHclPreferences.MaxDepth, "maximum nesting depth of blocks and expressions when parsing HCL; -1 disables the limit (unsafe for untrusted input)")
+	if err = rootCmd.RegisterFlagCompletionFunc("hcl-max-depth", cobra.NoFileCompletions); err != nil {
 		panic(err)
 	}
 
