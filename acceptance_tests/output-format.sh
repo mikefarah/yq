@@ -405,6 +405,30 @@ EOL
   done
 }
 
+testIniUnsafeEncoding() {
+  for command in e ea; do
+    echo '{"s":{"[evil]":"v"}}' >test.yml
+    result=$(./yq "$command" -o=ini '.' test.yml 2>&1)
+    assertEquals 1 "$?"
+    assertContains "$result" "use --security-allow-unsafe-ini-encoding"
+
+    result=$(./yq "$command" -o=ini --security-allow-unsafe-ini-encoding '.' test.yml)
+    assertEquals 0 "$?"
+    assertEquals '[s]
+[evil] = v' "$result"
+
+    result=$(./yq "$command" -i -o=ini '.' test.yml 2>&1)
+    assertEquals 1 "$?"
+    assertContains "$result" "use --security-allow-unsafe-ini-encoding"
+    assertEquals '{"s":{"[evil]":"v"}}' "$(cat test.yml)"
+
+    ./yq "$command" -i -o=ini --security-allow-unsafe-ini-encoding '.' test.yml
+    assertEquals 0 "$?"
+    assertEquals '[s]
+[evil] = v' "$(cat test.yml)"
+  done
+}
+
 testHclUnquotedExpressions() {
   cat >test.yml <<'EOL'
 shouty: upper(var.name)

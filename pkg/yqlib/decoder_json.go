@@ -29,11 +29,11 @@ func (dec *jsonDecoder) Init(reader io.Reader) error {
 }
 
 func (dec *jsonDecoder) Decode() (*CandidateNode, error) {
-	maxDepth, err := ConfiguredJSONPreferences.effectiveMaxDepth()
+	maxDepth, err := ConfiguredSecurityPreferences.effectiveMaxNestingDepth()
 	if err != nil {
 		return nil, err
 	}
-	if maxDepth == unlimitedJSONDepth || maxDepth > jsonLibraryMaxDepth {
+	if maxDepth == unlimitedNestingDepth || maxDepth > jsonLibraryMaxDepth {
 		if dec.tokenErr != nil {
 			return nil, dec.tokenErr
 		}
@@ -46,7 +46,7 @@ func (dec *jsonDecoder) Decode() (*CandidateNode, error) {
 	err = dec.decoder.Decode(&dataBucket)
 	var syntaxError *json.SyntaxError
 	if errors.As(err, &syntaxError) && strings.HasSuffix(syntaxError.Error(), "exceeded max depth") {
-		return nil, &jsonDepthError{maxDepth}
+		return nil, &nestingDepthError{"JSON", maxDepth}
 	}
 	if err != nil {
 		return nil, err
@@ -65,7 +65,7 @@ type depthLimitedJSONNode struct {
 
 func (n *depthLimitedJSONNode) UnmarshalJSON(data []byte) error {
 	if n.maxDepth < jsonLibraryMaxDepth && jsonNestingExceeds(data, n.maxDepth) {
-		return &jsonDepthError{n.maxDepth}
+		return &nestingDepthError{"JSON", n.maxDepth}
 	}
 	return n.node.UnmarshalJSON(data)
 }
@@ -100,7 +100,7 @@ func (o *CandidateNode) unmarshalJSONCollection(data []byte) error {
 	if err != nil {
 		return err
 	}
-	err = dec.decodeToken(o, token, unlimitedJSONDepth, 0)
+	err = dec.decodeToken(o, token, unlimitedNestingDepth, 0)
 	if errors.Is(err, io.EOF) {
 		return io.ErrUnexpectedEOF
 	}
@@ -129,8 +129,8 @@ func (dec *jsonDecoder) decodeToken(node *CandidateNode, token json.Token, maxDe
 	if !isDelimiter {
 		return node.setScalarFromJson(token)
 	}
-	if maxDepth != unlimitedJSONDepth && depth >= maxDepth {
-		return &jsonDepthError{maxDepth}
+	if maxDepth != unlimitedNestingDepth && depth >= maxDepth {
+		return &nestingDepthError{"JSON", maxDepth}
 	}
 	if delimiter == '{' {
 		node.Kind = MappingNode

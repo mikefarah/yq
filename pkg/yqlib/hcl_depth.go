@@ -3,8 +3,6 @@
 package yqlib
 
 import (
-	"fmt"
-
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 )
@@ -31,15 +29,12 @@ type hclFrame struct {
 // checkHclDepth returns an error when source is nested too deeply. The HCL parser has no limit of its own, and
 // overflowing the stack is fatal.
 func checkHclDepth(source []byte, isExpression bool) error {
-	maxDepth := ConfiguredHclPreferences.MaxDepth
-	if maxDepth == 0 {
-		maxDepth = DefaultMaxHclDepth
-	}
-	if maxDepth < -1 {
-		return fmt.Errorf("maximum HCL depth must be positive, or -1 to disable the limit")
+	maxDepth, err := ConfiguredSecurityPreferences.effectiveMaxNestingDepth()
+	if err != nil {
+		return err
 	}
 	// every level takes at least one byte
-	if maxDepth == -1 || len(source) <= maxDepth {
+	if maxDepth == unlimitedNestingDepth || len(source) <= maxDepth {
 		return nil
 	}
 
@@ -122,7 +117,7 @@ func checkHclDepth(source []byte, isExpression bool) error {
 			previous = token.Type
 		}
 		if total > maxDepth {
-			return fmt.Errorf("HCL nesting exceeds the limit of %d levels; use --hcl-max-depth=-1 to disable the limit (unsafe for untrusted input)", maxDepth)
+			return &nestingDepthError{"HCL", maxDepth}
 		}
 	}
 	return nil

@@ -4,7 +4,7 @@ Encode and decode to and from XML. Whitespace is not conserved for round trips -
 
 Consecutive xml nodes with the same name are assumed to be arrays.
 
-To prevent excessive resource use, `yq` returns an error when XML elements are nested more than 10,000 levels deep. This also applies to `from_xml` and `load_xml`. Set `--xml-max-depth` to change the limit; `-1` disables it (unsafe for untrusted input).
+To prevent excessive resource use, `yq` returns an error when XML elements are nested more than 10,000 levels deep. This also applies to `from_xml` and `load_xml`. Set `--max-nesting-depth` to change the limit, which also applies to JSON and HCL; `-1` disables it (unsafe for untrusted input).
 
 XML content data, attributes processing instructions and directives are all created as plain fields. 
 
@@ -37,7 +37,7 @@ In addition to the above flags, there are the following xml encoder/decoder opti
 | `--xml-raw-token` | true |  Does not verify that start and end elements match and does not translate name space prefixes to their corresponding URLs. |
 | `--xml-skip-proc-inst` | false | Skips over processing instructions, e.g. `<?xml version="1"?>` |
 | `--xml-skip-directives` | false | Skips over directives, e.g. ```<!DOCTYPE config system "blah">``` |
-| `--xml-max-depth` | 10000 | Maximum nesting depth of elements when decoding. `-1` disables the limit (unsafe for untrusted input). |
+| `--max-nesting-depth` | 10000 | Maximum nesting depth of elements when decoding. Also applies to JSON and HCL. `-1` disables the limit (unsafe for untrusted input). |
 
 
 ## Element and attribute names

@@ -65,19 +65,9 @@ func (o *CandidateNode) UnmarshalJSON(data []byte) error {
 
 }
 
-// jsonDepthError is never wrapped, unlike other errors, as it names the flag to use.
-type jsonDepthError struct {
-	maxDepth int
-}
-
-func (e *jsonDepthError) Error() string {
-	return fmt.Sprintf("JSON nesting exceeds the limit of %d levels; use --json-max-depth=-1 to disable the limit (unsafe for untrusted input)", e.maxDepth)
-}
-
 // MarshalJSON is for callers handing nodes to a JSON library, the yq encoder uses jsonNodeWriter directly.
-// The nesting limit is that of ConfiguredJSONPreferences.
 func (o *CandidateNode) MarshalJSON() ([]byte, error) {
-	maxDepth, err := ConfiguredJSONPreferences.effectiveMaxDepth()
+	maxDepth, err := ConfiguredSecurityPreferences.effectiveMaxNestingDepth()
 	if err != nil {
 		return nil, err
 	}
@@ -137,9 +127,9 @@ func newJSONNodeWriter(buf *bytes.Buffer, indent string, maxDepth int) *jsonNode
 }
 
 // wrapJSONError adds the context the JSON library gives errors from MarshalJSON. It is added once, not once
-// per level of nesting, so that messages stay readable.
+// per level of nesting, so that messages stay readable. Nesting errors already name the format and flag.
 func wrapJSONError(node *CandidateNode, err error) error {
-	var depthError *jsonDepthError
+	var depthError *nestingDepthError
 	if errors.As(err, &depthError) {
 		return depthError
 	}
@@ -196,8 +186,8 @@ func (w *jsonNodeWriter) writeNode(node *CandidateNode, depth int) error {
 }
 
 func (w *jsonNodeWriter) writeCollection(open, closing byte, length, step, depth int, writeEntry func(i int) error) error {
-	if w.maxDepth != unlimitedJSONDepth && w.outerDepth+depth >= w.maxDepth {
-		return &jsonDepthError{w.maxDepth}
+	if w.maxDepth != unlimitedNestingDepth && w.outerDepth+depth >= w.maxDepth {
+		return &nestingDepthError{"JSON", w.maxDepth}
 	}
 	w.buf.WriteByte(open)
 	for i := 0; i < length; i += step {
