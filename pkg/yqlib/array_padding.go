@@ -70,7 +70,7 @@ func (e *arrayPaddingLimitError) Error() string {
 		alreadyUsed = fmt.Sprintf(" on top of the %d already added", e.alreadyUsed)
 		limitName = "total limit"
 	}
-	return fmt.Sprintf("cannot create array index %d: it requires %d padding elements%s, exceeding the %s of %d; use --security-max-array-padding-nodes=-1 to disable the limit (unsafe for untrusted input)", e.index, e.padding, alreadyUsed, limitName, e.limit)
+	return fmt.Sprintf("cannot create array index %d: it requires %d padding elements%s, exceeding the %s of %d; use --max-array-padding-nodes=-1 to disable the limit (unsafe for untrusted input)", e.index, e.padding, alreadyUsed, limitName, e.limit)
 }
 
 // checkArrayPadding must be called before growing an array to reach index. Only the
