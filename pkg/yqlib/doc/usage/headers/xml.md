@@ -40,4 +40,8 @@ In addition to the above flags, there are the following xml encoder/decoder opti
 | `--xml-max-depth` | 10000 | Maximum nesting depth of elements when decoding. `-1` disables the limit (unsafe for untrusted input). |
 
 
+## Element and attribute names
+
+When encoding, yq returns an error for element or attribute names that would change the structure of the document, e.g. names containing whitespace, `<`, `>` or quotes. Rename or remove these keys first.
+
 See below for examples
