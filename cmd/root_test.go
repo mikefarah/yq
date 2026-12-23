@@ -668,8 +668,8 @@ func TestHclEvaluationLimitFlag(t *testing.T) {
 		yqlib.ConfiguredHclPreferences = previousHcl
 		inputFormat, outputFormat = previousInputFormat, previousOutputFormat
 	}()
-	const flagError = "--hcl-max-evaluation-size must be positive, or -1 to disable the limit"
-	const limitError = "evaluating the HCL expression on line 1 exceeds the limit of %d; use --hcl-max-evaluation-size=-1 to disable the limit (unsafe for untrusted input)"
+	const flagError = "--max-hcl-evaluation-size must be positive, or -1 to disable the limit"
+	const limitError = "evaluating the HCL expression on line 1 exceeds the limit of %d; use --max-hcl-evaluation-size=-1 to disable the limit (unsafe for untrusted input)"
 	// 2^12 values
 	nested := "a = " + strings.Repeat("[for x in [1, 2] : ", 12) + "1" + strings.Repeat("]", 12) + "\n"
 	huge := "a = " + strings.Repeat("[for x in [1, 2] : ", 60) + "1" + strings.Repeat("]", 60) + "\n"
@@ -677,11 +677,11 @@ func TestHclEvaluationLimitFlag(t *testing.T) {
 	for _, scenario := range []struct{ name, flag, input, expected, err string }{
 		{"default", "", nested, "seq\n", ""},
 		{"default huge", "", huge, "", fmt.Sprintf(limitError, yqlib.DefaultMaxHclEvaluationSize)},
-		{"disabled", "--hcl-max-evaluation-size=-1", nested, "seq\n", ""},
-		{"higher", "--hcl-max-evaluation-size=50000000", nested, "seq\n", ""},
-		{"lower", "--hcl-max-evaluation-size=1000", nested, "", fmt.Sprintf(limitError, 1000)},
-		{"negative", "--hcl-max-evaluation-size=-2", "a = 1\n", "", flagError},
-		{"zero", "--hcl-max-evaluation-size=0", "a = 1\n", "", flagError},
+		{"disabled", "--max-hcl-evaluation-size=-1", nested, "seq\n", ""},
+		{"higher", "--max-hcl-evaluation-size=50000000", nested, "seq\n", ""},
+		{"lower", "--max-hcl-evaluation-size=1000", nested, "", fmt.Sprintf(limitError, 1000)},
+		{"negative", "--max-hcl-evaluation-size=-2", "a = 1\n", "", flagError},
+		{"zero", "--max-hcl-evaluation-size=0", "a = 1\n", "", flagError},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "input.hcl")

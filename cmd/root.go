@@ -85,8 +85,8 @@ yq -P -oy sample.json
 			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxArrayPaddingNodes() < -1 {
 				return fmt.Errorf("--security-max-array-padding-nodes must be -1 or greater")
 			}
-			if maxSize := yqlib.ConfiguredHclPreferences.MaxEvaluationSize; maxSize < -1 || (maxSize == 0 && cmd.Flags().Changed("hcl-max-evaluation-size")) {
-				return fmt.Errorf("--hcl-max-evaluation-size must be positive, or -1 to disable the limit")
+			if maxSize := yqlib.ConfiguredHclPreferences.MaxEvaluationSize; maxSize < -1 || (maxSize == 0 && cmd.Flags().Changed("max-hcl-evaluation-size")) {
+				return fmt.Errorf("--max-hcl-evaluation-size must be positive, or -1 to disable the limit")
 			}
 			if maxDepth := yqlib.ConfiguredSecurityPreferences.MaxNestingDepth; maxDepth < -1 || (maxDepth == 0 && cmd.Flags().Changed("max-nesting-depth")) {
 				return fmt.Errorf("--max-nesting-depth must be positive, or -1 to disable the limit")
@@ -181,8 +181,8 @@ yq -P -oy sample.json
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredLuaPreferences.Globals, "lua-globals", yqlib.ConfiguredLuaPreferences.Globals, "output keys as top-level global variables")
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredLuaPreferences.SecurityAllowUnsafeScalars, "security-allow-unsafe-lua-scalars", yqlib.ConfiguredLuaPreferences.SecurityAllowUnsafeScalars, "UNSAFE: allow raw Lua boolean and numeric scalars, which may execute code when loaded")
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredHclPreferences.SecurityAllowUnquotedExpressions, "security-allow-unquoted-hcl-expressions", yqlib.ConfiguredHclPreferences.SecurityAllowUnquotedExpressions, "UNSAFE: in HCL output, write plain strings that are valid HCL expressions unquoted, and double-quoted strings containing ${...} as templates, which tools such as Terraform will evaluate")
-	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredHclPreferences.MaxEvaluationSize, "hcl-max-evaluation-size", yqlib.ConfiguredHclPreferences.MaxEvaluationSize, "maximum work to evaluate constant HCL expressions, in roughly the number of values created; going over it is an error; -1 disables the limit (unsafe for untrusted input)")
-	if err = rootCmd.RegisterFlagCompletionFunc("hcl-max-evaluation-size", cobra.NoFileCompletions); err != nil {
+	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredHclPreferences.MaxEvaluationSize, "max-hcl-evaluation-size", yqlib.ConfiguredHclPreferences.MaxEvaluationSize, "maximum work to evaluate the constant expressions in an HCL file, in units of very roughly 0.1µs (creating a number in a list takes about 20); going over it is an error; -1 disables the limit (unsafe for untrusted input)")
+	if err = rootCmd.RegisterFlagCompletionFunc("max-hcl-evaluation-size", cobra.NoFileCompletions); err != nil {
 		panic(err)
 	}
 

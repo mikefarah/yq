@@ -85,6 +85,13 @@ func TestHclDecoderEvaluatesConstantExpressions(t *testing.T) {
 		{`{(1e2000 / 1e1999) = 1}`, `{"10":1}`},
 		{`false || [1] == [1]`, `true`},
 		{`(true ? 1e500000000 : 1) > 5`, `true`},
+		{`{-1.5 = -70.51}`, `{"-1.5":-70.51}`},
+		{`[for a in [-1, 250, 0.5, 9223372036854775808] : "${a}-${-a}"]`, `["-1-1","250--250","0.5--0.5","9223372036854775808--9223372036854775808"]`},
+		{`"${0 * -1}x" == "-0x"`, `true`},
+		{`{for i, a in ["x"] : i => {(i + 1) = a}[1]}`, `{"0":"x"}`},
+		{`[{"1" = "x"}[1], {"1" = "y"}.1, [1, 2]["1"], [[3, 4]][0][1]]`, `["x","y",2,4]`},
+		{`{é = 1, "ü" = 2}["é"]`, `1`},
+		{`[for é in [{ü = 1}] : é.ü]`, `[1]`},
 		{`true ? 1 : "a"`, `"1"`},
 		{`false ? [1, 2] : ["a"]`, `["a"]`},
 		{`false ? var.a : [1]`, `[1]`},
@@ -94,7 +101,7 @@ func TestHclDecoderEvaluatesConstantExpressions(t *testing.T) {
 	}
 }
 
-const hclLimitError = "evaluating the HCL expression on line %d exceeds the limit of %d; use --hcl-max-evaluation-size=-1 to disable the limit (unsafe for untrusted input)"
+const hclLimitError = "evaluating the HCL expression on line %d exceeds the limit of %d; use --max-hcl-evaluation-size=-1 to disable the limit (unsafe for untrusted input)"
 
 func TestHclDecoderRefusesHugeExpressions(t *testing.T) {
 	previous := ConfiguredHclPreferences
@@ -109,6 +116,7 @@ func TestHclDecoderRefusesHugeExpressions(t *testing.T) {
 	for i := 0; i < 1000; i++ {
 		manyAttributes += fmt.Sprintf("a%d = 1, ", i)
 	}
+	longName := strings.Repeat("é", 5_000)
 	for _, expression := range []string{
 		inLoops("{" + manyAttributes + `}["a1"]`),
 		inLoops("{" + manyAttributes + `}.a1`),
@@ -139,6 +147,14 @@ func TestHclDecoderRefusesHugeExpressions(t *testing.T) {
 		`{for a in [1e500000000] : a => 1}`,
 		`false ? var.a : ` + nestedHclFor(60),
 		`true || ` + nestedHclFor(60) + ` == var.a`,
+		inLoops("{" + strings.Repeat("k", 10_000) + ` = 1, a = 1}.a`),
+		`[for o in [{` + longName + ` = 1}] : ` + inLoops("o."+longName) + `]`,
+		`[for o in [{` + longName + ` = 1}] : ` + inLoops(`o["`+longName+`"]`) + `]`,
+		`[for o in [{a = 1}] : ` + inLoops("false && o."+longName) + `]`,
+		inLoops(`{for a in ["` + longName + `"] : a => 1}`),
+		inLoops(`"` + longName + `"`),
+		inLoops(`"` + longName + `" == "a" || false`),
+		inLoops(`[for ` + strings.Repeat("k", 100_000) + ` in [1] : 1]`),
 		// variables are searched for in every loop
 		`[for z in [1] : ` + repeatHcl(repeatHcl("z", "[for a in "+hclNumbers(1000)+" : X]", 2), "[for a in [1] : X]", 4000) + `]`,
 	} {
@@ -198,6 +214,10 @@ func TestHclDecoderKeepsHugeExpressionsWithErrorsAsText(t *testing.T) {
 }
 
 func TestHclDecoderEvaluatesLargeExpressions(t *testing.T) {
+	previous := ConfiguredHclPreferences
+	defer func() { ConfiguredHclPreferences = previous }()
+	ConfiguredHclPreferences.MaxEvaluationSize = 40_000_000
+
 	list := hclNumbers(100)
 	input := ""
 	for i := 0; i < 100; i++ {
@@ -223,10 +243,61 @@ func TestHclDecoderEvaluatesLargeExpressions(t *testing.T) {
 	test.AssertResult(t, 2000, len(node.Content[201].Content))
 }
 
+func TestHclDecoderEvaluatesLargeExpressionsWithinDefaultLimit(t *testing.T) {
+	records := strings.Repeat(`{name = "svc", port = 8000, cidr = "10.0.0.0/24", tags = {env = "prod"}, weight = 0.5}, `, 2000)
+	loops := func(expression string, length int) string {
+		return "[for a in " + hclNumbers(length) + " : [for b in " + hclNumbers(length) + " : " + expression + "]]"
+	}
+	longName := strings.Repeat("k", 300)
+	for _, scenario := range []struct {
+		expression string
+		length     int
+	}{
+		{"[" + strings.Repeat("-70.51, ", 60_000) + "]", 60_000},
+		{"[" + strings.Repeat("{(-70.51) = -1, -2.5 = -3.5}, ", 25_000) + "]", 25_000},
+		{loops(`"10.${a}.${b}.0/24"`, 256), 256},
+		{loops(`"${a}-${b}"`, 400), 400},
+		{"true ? [" + records + "] : []", 2000},
+		// the library would compare the name of an unknown variable with every other variable
+		{"[for " + longName + " in [1] : " + loops("false && "+strings.Repeat("j", 300), 300) + "]", 1},
+		// and search every loop for functions
+		{repeatHcl(loops("false && f()", 300)+"[0][0]", "[for a in [1] : X]", 1000), 1},
+	} {
+		node, err := getHclExpressionNode(scenario.expression)
+		if err != nil {
+			t.Errorf("unexpected error for %.100v: %v", scenario.expression, err)
+			continue
+		}
+		test.AssertResult(t, SequenceNode, node.Kind)
+		test.AssertResult(t, scenario.length, len(node.Content))
+	}
+}
+
+func TestHclDecodersCanRunConcurrently(t *testing.T) {
+	input := "x = " + nestedHclFor(8) + "\ny = [{a = 1}][*].a\nz = {for a in [-1.5, 2] : \"${a}\" => a}\n"
+	errors := make(chan error)
+	const decoders = 8
+	for i := 0; i < decoders; i++ {
+		go func() {
+			decoder := NewHclDecoder()
+			err := decoder.Init(strings.NewReader(input))
+			if err == nil {
+				_, err = decoder.Decode()
+			}
+			errors <- err
+		}()
+	}
+	for i := 0; i < decoders; i++ {
+		if err := <-errors; err != nil {
+			t.Error(err)
+		}
+	}
+}
+
 func TestHclDecoderSharesEvaluationLimitBetweenExpressions(t *testing.T) {
 	previous := ConfiguredHclPreferences
 	defer func() { ConfiguredHclPreferences = previous }()
-	ConfiguredHclPreferences.MaxEvaluationSize = 100_000
+	ConfiguredHclPreferences.MaxEvaluationSize = 150_000
 
 	large := nestedHclFor(11)
 	for _, scenario := range []struct {
@@ -255,7 +326,7 @@ func TestHclDecoderSharesEvaluationLimitBetweenExpressions(t *testing.T) {
 		if err == nil {
 			t.Fatalf("expected an error on line %d", scenario.line)
 		}
-		test.AssertResult(t, fmt.Sprintf(hclLimitError, scenario.line, 100_000), err.Error())
+		test.AssertResult(t, fmt.Sprintf(hclLimitError, scenario.line, 150_000), err.Error())
 	}
 }
 
