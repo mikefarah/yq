@@ -325,6 +325,7 @@ func TestNew_FlagCompletions(t *testing.T) {
 		"security-allow-load-any-path",
 		"security-allow-write-any-path",
 		"security-allow-unsafe-lua-scalars",
+		"security-allow-unsafe-ini-encoding",
 		"security-allow-unquoted-hcl-expressions",
 	}
 
@@ -332,6 +333,52 @@ func TestNew_FlagCompletions(t *testing.T) {
 		flag := rootCmd.PersistentFlags().Lookup(flagName)
 		if flag == nil {
 			t.Errorf("Expected flag %q to exist", flagName)
+		}
+	}
+}
+
+func TestUnsafeINIEncodingFlag(t *testing.T) {
+	previousINI := yqlib.ConfiguredINIPreferences
+	previousInputFormat, previousOutputFormat, previousIndent := inputFormat, outputFormat, indent
+	defer func() {
+		yqlib.ConfiguredINIPreferences = previousINI
+		inputFormat, outputFormat, indent = previousInputFormat, previousOutputFormat, previousIndent
+	}()
+	const flagError = `cannot encode key "[evil]" in section "s" as INI, as it would not be read back correctly; use --security-allow-unsafe-ini-encoding to write it anyway (unsafe for untrusted input)`
+	for _, subcommand := range []string{"eval", "eval-all"} {
+		for _, scenario := range []struct {
+			name     string
+			args     []string
+			expected string
+			err      string
+		}{
+			{"default", nil, "", flagError},
+			{"disallowed", []string{"--security-allow-unsafe-ini-encoding=false"}, "", flagError},
+			{"allowed", []string{"--security-allow-unsafe-ini-encoding"}, "[s]\n[evil] = v\n", ""},
+		} {
+			t.Run(subcommand+" "+scenario.name, func(t *testing.T) {
+				yqlib.ConfiguredINIPreferences = previousINI
+				file := filepath.Join(t.TempDir(), "input.yml")
+				if err := os.WriteFile(file, []byte("s: {'[evil]': v}\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				command := New()
+				command.SilenceErrors = true
+				command.SilenceUsage = true
+				var output bytes.Buffer
+				command.SetOut(&output)
+				command.SetArgs(append(append([]string{subcommand, "-p=yaml", "-o=ini"}, scenario.args...), ".", file))
+				err := command.Execute()
+				if scenario.err == "" && err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if scenario.err != "" && (err == nil || !strings.HasSuffix(err.Error(), scenario.err)) {
+					t.Fatalf("expected error %q, got %v", scenario.err, err)
+				}
+				if output.String() != scenario.expected {
+					t.Fatalf("expected output %q, got %q", scenario.expected, output.String())
+				}
+			})
 		}
 	}
 }
@@ -385,13 +432,13 @@ func TestArrayPaddingLimitFlag(t *testing.T) {
 }
 
 func TestXMLDepthLimitFlag(t *testing.T) {
-	previousSecurity, previousXML := yqlib.ConfiguredSecurityPreferences, yqlib.ConfiguredXMLPreferences
+	previousSecurity := yqlib.ConfiguredSecurityPreferences
 	previousInputFormat, previousOutputFormat, previousIndent := inputFormat, outputFormat, indent
 	defer func() {
-		yqlib.ConfiguredSecurityPreferences, yqlib.ConfiguredXMLPreferences = previousSecurity, previousXML
+		yqlib.ConfiguredSecurityPreferences = previousSecurity
 		inputFormat, outputFormat, indent = previousInputFormat, previousOutputFormat, previousIndent
 	}()
-	const limitError = "XML nesting exceeds the limit of 2 levels; use --xml-max-depth=-1 to disable the limit (unsafe for untrusted input)"
+	const limitError = "XML nesting exceeds the limit of 2 levels; use --max-nesting-depth=-1 to disable the limit (unsafe for untrusted input)"
 	deepXML := strings.Repeat("<a>", 10001) + strings.Repeat("</a>", 10001)
 
 	for _, scenario := range []struct {
@@ -403,14 +450,14 @@ func TestXMLDepthLimitFlag(t *testing.T) {
 		err        string
 	}{
 		{"default", nil, "length", deepXML, "", strings.Replace(limitError, "2 levels", "10000 levels", 1)},
-		{"disabled", []string{"--xml-max-depth=-1"}, "length", deepXML, "1\n", ""},
-		{"exact limit", []string{"--xml-max-depth=2"}, ".a.b", "<a><b>x</b></a>", "x\n", ""},
-		{"over limit", []string{"--xml-max-depth=2"}, ".", "<a><b><c/></b></a>", "", limitError},
-		{"from_xml", []string{"--xml-max-depth=2"}, `"<a><b><c/></b></a>" | from_xml`, "<a/>", "", limitError},
-		{"load_xml", []string{"--xml-max-depth=2", "--security-allow-load-any-path"}, `load_xml("NESTED")`, "<a/>", "", limitError},
-		{"invalid limit", []string{"--xml-max-depth=-2"}, ".", "<a/>", "", "--xml-max-depth must be positive, or -1 to disable the limit"},
-		{"zero", []string{"--xml-max-depth=0"}, ".", "<a/>", "", "--xml-max-depth must be positive, or -1 to disable the limit"},
-		{"load_xml disabled", []string{"--xml-max-depth=-1", "--security-allow-load-any-path"}, `load_xml("NESTED") | .a.b | has("c")`, "<a/>", "true\n", ""},
+		{"disabled", []string{"--max-nesting-depth=-1"}, "length", deepXML, "1\n", ""},
+		{"exact limit", []string{"--max-nesting-depth=2"}, ".a.b", "<a><b>x</b></a>", "x\n", ""},
+		{"over limit", []string{"--max-nesting-depth=2"}, ".", "<a><b><c/></b></a>", "", limitError},
+		{"from_xml", []string{"--max-nesting-depth=2"}, `"<a><b><c/></b></a>" | from_xml`, "<a/>", "", limitError},
+		{"load_xml", []string{"--max-nesting-depth=2", "--security-allow-load-any-path"}, `load_xml("NESTED")`, "<a/>", "", limitError},
+		{"invalid limit", []string{"--max-nesting-depth=-2"}, ".", "<a/>", "", "--max-nesting-depth must be positive, or -1 to disable the limit"},
+		{"zero", []string{"--max-nesting-depth=0"}, ".", "<a/>", "", "--max-nesting-depth must be positive, or -1 to disable the limit"},
+		{"load_xml disabled", []string{"--max-nesting-depth=-1", "--security-allow-load-any-path"}, `load_xml("NESTED") | .a.b | has("c")`, "<a/>", "true\n", ""},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			directory := t.TempDir()
@@ -422,7 +469,7 @@ func TestXMLDepthLimitFlag(t *testing.T) {
 				}
 			}
 			// flags write to the preferences, so each scenario needs to start from the defaults
-			yqlib.ConfiguredXMLPreferences = previousXML
+			yqlib.ConfiguredSecurityPreferences = previousSecurity
 			command := New()
 			command.SilenceErrors = true
 			command.SilenceUsage = true
@@ -445,14 +492,14 @@ func TestXMLDepthLimitFlag(t *testing.T) {
 }
 
 func TestJSONDepthLimitFlag(t *testing.T) {
-	previousJSON := yqlib.ConfiguredJSONPreferences
+	previousSecurity := yqlib.ConfiguredSecurityPreferences
 	previousInputFormat, previousOutputFormat, previousIndent := inputFormat, outputFormat, indent
 	defer func() {
-		yqlib.ConfiguredJSONPreferences = previousJSON
+		yqlib.ConfiguredSecurityPreferences = previousSecurity
 		inputFormat, outputFormat, indent = previousInputFormat, previousOutputFormat, previousIndent
 	}()
-	const limitError = "JSON nesting exceeds the limit of 2 levels; use --json-max-depth=-1 to disable the limit (unsafe for untrusted input)"
-	const invalidError = "--json-max-depth must be positive, or -1 to disable the limit"
+	const limitError = "JSON nesting exceeds the limit of 2 levels; use --max-nesting-depth=-1 to disable the limit (unsafe for untrusted input)"
+	const invalidError = "--max-nesting-depth must be positive, or -1 to disable the limit"
 	defaultError := strings.Replace(limitError, "2 levels", "10000 levels", 1)
 	nested := func(depth int) string { return strings.Repeat("[", depth) + strings.Repeat("]", depth) }
 
@@ -465,31 +512,31 @@ func TestJSONDepthLimitFlag(t *testing.T) {
 	}{
 		{"decode default limit", []string{"-p=json", "-o=yaml", "length"}, nested(10000), "1\n", ""},
 		{"decode over default limit", []string{"-p=json", "-o=yaml", "length"}, nested(10001), "", defaultError},
-		{"decode raised limit", []string{"-p=json", "-o=yaml", "--json-max-depth=10001", "length"}, nested(10001), "1\n", ""},
-		{"decode over raised limit", []string{"-p=json", "-o=yaml", "--json-max-depth=10001", "length"}, nested(10002), "", strings.Replace(limitError, "2 levels", "10001 levels", 1)},
-		{"decode disabled", []string{"-p=json", "-o=yaml", "--json-max-depth=-1", "length"}, nested(12000), "1\n", ""},
-		{"decode exact limit", []string{"-p=json", "-o=yaml", "--json-max-depth=2", "length"}, nested(2), "1\n", ""},
-		{"decode over limit", []string{"-p=json", "-o=yaml", "--json-max-depth=2", "length"}, nested(3), "", limitError},
+		{"decode raised limit", []string{"-p=json", "-o=yaml", "--max-nesting-depth=10001", "length"}, nested(10001), "1\n", ""},
+		{"decode over raised limit", []string{"-p=json", "-o=yaml", "--max-nesting-depth=10001", "length"}, nested(10002), "", strings.Replace(limitError, "2 levels", "10001 levels", 1)},
+		{"decode disabled", []string{"-p=json", "-o=yaml", "--max-nesting-depth=-1", "length"}, nested(12000), "1\n", ""},
+		{"decode exact limit", []string{"-p=json", "-o=yaml", "--max-nesting-depth=2", "length"}, nested(2), "1\n", ""},
+		{"decode over limit", []string{"-p=json", "-o=yaml", "--max-nesting-depth=2", "length"}, nested(3), "", limitError},
 		{"encode default limit", []string{"-p=yaml", "-o=json", "-I0", "."}, nested(10000), nested(10000) + "\n", ""},
 		{"encode over default limit", []string{"-p=yaml", "-o=json", "-I0", "[.]"}, nested(10000), "", defaultError},
-		{"encode raised limit", []string{"-p=yaml", "-o=json", "-I0", "--json-max-depth=10001", "[.]"}, nested(10000), nested(10001) + "\n", ""},
-		{"round trip disabled", []string{"-p=json", "-o=json", "-I0", "--json-max-depth=-1", "."}, nested(12000), nested(12000) + "\n", ""},
-		{"encode exact limit", []string{"-p=yaml", "-o=json", "-I0", "--json-max-depth=2", "."}, nested(2), nested(2) + "\n", ""},
-		{"encode over limit", []string{"-p=yaml", "-o=json", "-I0", "--json-max-depth=2", "."}, nested(3), "", limitError},
-		{"to_json over limit", []string{"-p=yaml", "-o=yaml", "--json-max-depth=2", "to_json"}, nested(3), "", limitError},
-		{"to_json(0) over limit", []string{"-p=yaml", "-o=yaml", "--json-max-depth=2", "to_json(0)"}, nested(3), "", limitError},
-		{"@json over limit", []string{"-p=yaml", "-o=yaml", "--json-max-depth=2", "@json"}, nested(3), "", limitError},
-		{"@json raised limit", []string{"-p=yaml", "-o=yaml", "--json-max-depth=10001", "[.] | @json | length"}, nested(10000), "20002\n", ""},
-		{"other formats", []string{"-p=yaml", "-o=yaml", "--json-max-depth=2", "."}, nested(3), nested(3) + "\n", ""},
-		{"zero", []string{"--json-max-depth=0", "."}, "", "", invalidError},
-		{"below -1", []string{"--json-max-depth=-2", "."}, "", "", invalidError},
+		{"encode raised limit", []string{"-p=yaml", "-o=json", "-I0", "--max-nesting-depth=10001", "[.]"}, nested(10000), nested(10001) + "\n", ""},
+		{"round trip disabled", []string{"-p=json", "-o=json", "-I0", "--max-nesting-depth=-1", "."}, nested(12000), nested(12000) + "\n", ""},
+		{"encode exact limit", []string{"-p=yaml", "-o=json", "-I0", "--max-nesting-depth=2", "."}, nested(2), nested(2) + "\n", ""},
+		{"encode over limit", []string{"-p=yaml", "-o=json", "-I0", "--max-nesting-depth=2", "."}, nested(3), "", limitError},
+		{"to_json over limit", []string{"-p=yaml", "-o=yaml", "--max-nesting-depth=2", "to_json"}, nested(3), "", limitError},
+		{"to_json(0) over limit", []string{"-p=yaml", "-o=yaml", "--max-nesting-depth=2", "to_json(0)"}, nested(3), "", limitError},
+		{"@json over limit", []string{"-p=yaml", "-o=yaml", "--max-nesting-depth=2", "@json"}, nested(3), "", limitError},
+		{"@json raised limit", []string{"-p=yaml", "-o=yaml", "--max-nesting-depth=10001", "[.] | @json | length"}, nested(10000), "20002\n", ""},
+		{"other formats", []string{"-p=yaml", "-o=yaml", "--max-nesting-depth=2", "."}, nested(3), nested(3) + "\n", ""},
+		{"zero", []string{"--max-nesting-depth=0", "."}, "", "", invalidError},
+		{"below -1", []string{"--max-nesting-depth=-2", "."}, "", "", invalidError},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "input")
 			if err := os.WriteFile(file, []byte(scenario.input), 0600); err != nil {
 				t.Fatal(err)
 			}
-			yqlib.ConfiguredJSONPreferences = previousJSON
+			yqlib.ConfiguredSecurityPreferences = previousSecurity
 			command := New()
 			command.SilenceErrors = true
 			command.SilenceUsage = true
@@ -511,23 +558,23 @@ func TestJSONDepthLimitFlag(t *testing.T) {
 }
 
 func TestHclDepthLimitFlag(t *testing.T) {
-	previousHcl := yqlib.ConfiguredHclPreferences
+	previousSecurity := yqlib.ConfiguredSecurityPreferences
 	previousInputFormat, previousOutputFormat := inputFormat, outputFormat
 	defer func() {
-		yqlib.ConfiguredHclPreferences = previousHcl
+		yqlib.ConfiguredSecurityPreferences = previousSecurity
 		inputFormat, outputFormat = previousInputFormat, previousOutputFormat
 	}()
-	const limitError = "HCL nesting exceeds the limit of 2 levels; use --hcl-max-depth=-1 to disable the limit (unsafe for untrusted input)"
-	const flagError = "--hcl-max-depth must be positive, or -1 to disable the limit"
+	const limitError = "HCL nesting exceeds the limit of 2 levels; use --max-nesting-depth=-1 to disable the limit (unsafe for untrusted input)"
+	const flagError = "--max-nesting-depth must be positive, or -1 to disable the limit"
 	deepHcl := "a = " + strings.Repeat("[", 10001) + strings.Repeat("]", 10001) + "\n"
 
 	for _, scenario := range []struct{ name, flag, input, expected, err string }{
 		{"default", "", deepHcl, "", strings.Replace(limitError, "2 levels", "10000 levels", 1)},
-		{"disabled", "--hcl-max-depth=-1", deepHcl, "1\n", ""},
-		{"exact limit", "--hcl-max-depth=2", "a = [[1]]\n", "1\n", ""},
-		{"over limit", "--hcl-max-depth=2", "a = [[[1]]]\n", "", limitError},
-		{"negative", "--hcl-max-depth=-2", "a = 1\n", "", flagError},
-		{"zero", "--hcl-max-depth=0", "a = 1\n", "", flagError},
+		{"disabled", "--max-nesting-depth=-1", deepHcl, "1\n", ""},
+		{"exact limit", "--max-nesting-depth=2", "a = [[1]]\n", "1\n", ""},
+		{"over limit", "--max-nesting-depth=2", "a = [[[1]]]\n", "", limitError},
+		{"negative", "--max-nesting-depth=-2", "a = 1\n", "", flagError},
+		{"zero", "--max-nesting-depth=0", "a = 1\n", "", flagError},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "input.hcl")
@@ -535,7 +582,7 @@ func TestHclDepthLimitFlag(t *testing.T) {
 				t.Fatal(err)
 			}
 			// flags write to the preferences, so each scenario needs to start from the defaults
-			yqlib.ConfiguredHclPreferences = previousHcl
+			yqlib.ConfiguredSecurityPreferences = previousSecurity
 			command := New()
 			command.SilenceErrors = true
 			command.SilenceUsage = true
@@ -555,6 +602,60 @@ func TestHclDepthLimitFlag(t *testing.T) {
 			}
 			if output.String() != scenario.expected {
 				t.Fatalf("expected output %q, got %q", scenario.expected, output.String())
+			}
+		})
+	}
+}
+
+func TestMaxNestingDepthFlagGovernsAllFormats(t *testing.T) {
+	previousSecurity := yqlib.ConfiguredSecurityPreferences
+	previousInputFormat, previousOutputFormat, previousIndent := inputFormat, outputFormat, indent
+	defer func() {
+		yqlib.ConfiguredSecurityPreferences = previousSecurity
+		inputFormat, outputFormat, indent = previousInputFormat, previousOutputFormat, previousIndent
+	}()
+	limitError := func(format string) string {
+		return format + " nesting exceeds the limit of 2 levels; use --max-nesting-depth=-1 to disable the limit (unsafe for untrusted input)"
+	}
+	// more than the default limit, and than the fixed limit of the JSON library
+	const deep = 10001
+	deepXML := strings.Repeat("<a>", deep) + "x" + strings.Repeat("</a>", deep)
+	deepJSON := strings.Repeat(`{"a":`, deep) + `"x"` + strings.Repeat("}", deep)
+
+	for _, scenario := range []struct {
+		name, limit, inputFormat, outputFormat, input, expected, err string
+	}{
+		{"json", "2", "json", "yaml", "[[[1]]]", "", limitError("JSON")},
+		{"xml", "2", "xml", "yaml", "<a><b><c/></b></a>", "", limitError("XML")},
+		{"hcl", "2", "hcl", "yaml", "a = [[[1]]]\n", "", limitError("HCL")},
+		{"xml to json", "2", "xml", "json", "<a><b>x</b></a>", `{"a":{"b":"x"}}` + "\n", ""},
+		// the attribute is another level in JSON, but not in XML
+		{"xml to json over the limit in json", "2", "xml", "json", `<a><b c="x"/></a>`, "", limitError("JSON")},
+		{"xml to json disabled", "-1", "xml", "json", deepXML, deepJSON + "\n", ""},
+		{"hcl to json disabled", "-1", "hcl", "json", "a = " + strings.Repeat("[", deep) + strings.Repeat("]", deep) + "\n",
+			`{"a":` + strings.Repeat("[", deep) + strings.Repeat("]", deep) + "}\n", ""},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "input")
+			if err := os.WriteFile(file, []byte(scenario.input), 0600); err != nil {
+				t.Fatal(err)
+			}
+			yqlib.ConfiguredSecurityPreferences = previousSecurity
+			command := New()
+			command.SilenceErrors = true
+			command.SilenceUsage = true
+			var output bytes.Buffer
+			command.SetOut(&output)
+			command.SetArgs([]string{"eval", "-p", scenario.inputFormat, "-o", scenario.outputFormat, "-I0", "--max-nesting-depth=" + scenario.limit, ".", file})
+			err := command.Execute()
+			if scenario.err == "" && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if scenario.err != "" && (err == nil || !strings.HasSuffix(err.Error(), scenario.err)) {
+				t.Fatalf("expected error %q, got %v", scenario.err, err)
+			}
+			if output.String() != scenario.expected {
+				t.Fatal("unexpected output")
 			}
 		})
 	}

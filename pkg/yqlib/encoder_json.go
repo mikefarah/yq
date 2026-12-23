@@ -49,7 +49,7 @@ func (je *jsonEncoder) encodeAfterAliasExpansionCheck(writer io.Writer, node *Ca
 		return writeString(writer, node.Value+"\n")
 	}
 
-	maxDepth, err := je.prefs.effectiveMaxDepth()
+	maxDepth, err := ConfiguredSecurityPreferences.effectiveMaxNestingDepth()
 	if err != nil {
 		return err
 	}
