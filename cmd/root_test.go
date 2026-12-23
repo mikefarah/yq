@@ -26,18 +26,18 @@ func TestAliasExpansionLimitFlag(t *testing.T) {
 	}{
 		{"default", []string{"-o=json", "-I=0"}, "a: &a [x, y]\nb: *a\n", "{\"a\":[\"x\",\"y\"],\"b\":[\"x\",\"y\"]}\n", ""},
 		{"zero without aliases", []string{"-o=json", "-I=0", "--security-max-alias-expansion-nodes=0"}, "a: x\n", "{\"a\":\"x\"}\n", ""},
-		{"zero byte limit", []string{"-o=json", "--security-max-alias-expansion-bytes=0"}, "a: &a [x]\nb: *a\n", "", "YAML alias expansion exceeds estimated scalar data limit of 0 bytes; use --security-max-alias-expansion-bytes=-1 or --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"},
-		{"lower byte limit", []string{"-o=json", "-I=0", "--security-max-alias-expansion-bytes=3"}, "a: &a [x, y]\nb: *a\n", "", "YAML alias expansion exceeds estimated scalar data limit of 3 bytes; use --security-max-alias-expansion-bytes=-1 or --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"},
+		{"zero byte limit", []string{"-o=json", "--security-max-expansion-bytes=0"}, "a: &a [x]\nb: *a\n", "", "YAML alias expansion exceeds estimated scalar data limit of 0 bytes; use --security-max-expansion-bytes=-1 or --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"},
+		{"lower byte limit", []string{"-o=json", "-I=0", "--security-max-expansion-bytes=3"}, "a: &a [x, y]\nb: *a\n", "", "YAML alias expansion exceeds estimated scalar data limit of 3 bytes; use --security-max-expansion-bytes=-1 or --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"},
 		{"lower limit", []string{"-o=json", "--security-max-alias-expansion-nodes=2"}, "a: &a [x, y]\nb: *a\n", "", "YAML alias expansion exceeds limit of 2 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"},
 		{"lower properties limit", []string{"-o=props", "--security-max-alias-expansion-nodes=2"}, "a: &a [x, y]\nb: *a\n", "", "YAML alias expansion exceeds limit of 2 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"},
 		{"lower explode limit", []string{"--security-max-alias-expansion-nodes=2", "explode(.)"}, "a: &a [x, y]\nb: *a\n", "", "YAML alias expansion exceeds limit of 2 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"},
 		{"lower expression encoding limit", []string{"--security-max-alias-expansion-nodes=2", "to_json(0)"}, "a: &a [x, y]\nb: *a\n", "", "YAML alias expansion exceeds limit of 2 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"},
 		{"exact limit", []string{"-o=json", "-I=0", "--security-max-alias-expansion-nodes=3"}, "a: &a [x, y]\nb: *a\n", "{\"a\":[\"x\",\"y\"],\"b\":[\"x\",\"y\"]}\n", ""},
 		{"disabled", []string{"-o=props", "--security-max-alias-expansion-nodes", "-1"}, "a: &a [x, y]\nb: *a\n", "a.0 = x\na.1 = y\nb.0 = x\nb.1 = y\n", ""},
-		{"byte limit disabled", []string{"-o=json", "-I=0", "--security-max-alias-expansion-bytes=-1"}, "a: &a [x, y]\nb: *a\n", "{\"a\":[\"x\",\"y\"],\"b\":[\"x\",\"y\"]}\n", ""},
+		{"byte limit disabled", []string{"-o=json", "-I=0", "--security-max-expansion-bytes=-1"}, "a: &a [x, y]\nb: *a\n", "{\"a\":[\"x\",\"y\"],\"b\":[\"x\",\"y\"]}\n", ""},
 		{"cycle with disabled limit", []string{"-o=json", "--security-max-alias-expansion-nodes=-1"}, "a: &a [*a]\n", "", "cannot expand cyclic YAML alias"},
 		{"invalid limit", []string{"--security-max-alias-expansion-nodes=-2"}, "a: x\n", "", "--security-max-alias-expansion-nodes must be -1 or greater"},
-		{"invalid byte limit", []string{"--security-max-alias-expansion-bytes=-2"}, "a: x\n", "", "--security-max-alias-expansion-bytes must be -1 or greater"},
+		{"invalid byte limit", []string{"--security-max-expansion-bytes=-2"}, "a: x\n", "", "--security-max-expansion-bytes must be -1 or greater"},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			for _, arg := range scenario.args {
@@ -560,25 +560,26 @@ func TestHclDepthLimitFlag(t *testing.T) {
 }
 
 func TestINIExpansionLimitFlag(t *testing.T) {
-	previousINI := yqlib.ConfiguredINIPreferences
+	previousSecurity := yqlib.ConfiguredSecurityPreferences
 	previousInputFormat, previousOutputFormat := inputFormat, outputFormat
 	defer func() {
-		yqlib.ConfiguredINIPreferences = previousINI
+		yqlib.ConfiguredSecurityPreferences = previousSecurity
 		inputFormat, outputFormat = previousInputFormat, previousOutputFormat
 	}()
-	const limitError = `INI references such as %(name)s add more than 5 bytes, reached at key "b" in section "s"; use --ini-max-expansion-size=-1 to disable the limit (unsafe for untrusted input)`
-	const flagError = "--ini-max-expansion-size must be positive, or -1 to disable the limit"
+	const limitError = `INI references such as %(name)s add more than 5 bytes, reached at key "b" in section "s"; use --security-max-expansion-bytes=-1 to disable the limit (unsafe for untrusted input)`
+	const flagError = "--security-max-expansion-bytes must be -1 or greater"
 	// "%(a)s" is 5 bytes, and "0123456789" is 10
 	const input = "[s]\na = 0123456789\nb = %(a)s\n"
 	const longInput = "[s]\na = 0123456789\nb = %(a)s!%(a)s\n"
 
 	for _, scenario := range []struct{ name, flag, input, expected, err string }{
 		{"default", "", longInput, "0123456789!0123456789\n", ""},
-		{"exact limit", "--ini-max-expansion-size=5", input, "0123456789\n", ""},
-		{"over limit", "--ini-max-expansion-size=5", longInput, "", limitError},
-		{"disabled", "--ini-max-expansion-size=-1", longInput, "0123456789!0123456789\n", ""},
-		{"negative", "--ini-max-expansion-size=-2", input, "", flagError},
-		{"zero", "--ini-max-expansion-size=0", input, "", flagError},
+		{"exact limit", "--security-max-expansion-bytes=5", input, "0123456789\n", ""},
+		{"over limit", "--security-max-expansion-bytes=5", longInput, "", limitError},
+		{"disabled", "--security-max-expansion-bytes=-1", longInput, "0123456789!0123456789\n", ""},
+		{"negative", "--security-max-expansion-bytes=-2", input, "", flagError},
+		{"zero", "--security-max-expansion-bytes=0", input, "", strings.Replace(limitError, "5 bytes", "0 bytes", 1)},
+		{"zero without growth", "--security-max-expansion-bytes=0", "[s]\na = 01234\nb = %(a)s\n", "01234\n", ""},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "input.ini")
@@ -586,7 +587,7 @@ func TestINIExpansionLimitFlag(t *testing.T) {
 				t.Fatal(err)
 			}
 			// flags write to the preferences, so each scenario needs to start from the defaults
-			yqlib.ConfiguredINIPreferences = previousINI
+			yqlib.ConfiguredSecurityPreferences = previousSecurity
 			command := New()
 			command.SilenceErrors = true
 			command.SilenceUsage = true
@@ -608,5 +609,57 @@ func TestINIExpansionLimitFlag(t *testing.T) {
 				t.Fatalf("expected output %q, got %q", scenario.expected, output.String())
 			}
 		})
+	}
+}
+
+func TestExpansionBytesFlagCoversAliasesAndINI(t *testing.T) {
+	if yqlib.NewINIDecoder(yqlib.ConfiguredINIPreferences) == nil || yqlib.NewJSONEncoder(yqlib.ConfiguredJSONPreferences) == nil {
+		t.Skip("no support for INI input or JSON output")
+	}
+	previousSecurity := yqlib.ConfiguredSecurityPreferences
+	previousInputFormat, previousOutputFormat, previousIndent := inputFormat, outputFormat, indent
+	defer func() {
+		yqlib.ConfiguredSecurityPreferences = previousSecurity
+		inputFormat, outputFormat, indent = previousInputFormat, previousOutputFormat, previousIndent
+	}()
+	for _, format := range []struct{ name, input, expected, err string }{
+		{"yaml", "a: &a [0123456789x]\nb: *a\n", `{"a":["0123456789x"],"b":["0123456789x"]}`, "YAML alias expansion exceeds"},
+		{"ini", "a = 0123456789x\nb = %(a)s\n", `{"a":"0123456789x","b":"0123456789x"}`, "INI references such as %(name)s add more than"},
+	} {
+		for _, scenario := range []struct {
+			flag        string
+			expectError bool
+		}{
+			{"--security-max-expansion-bytes=5", true},
+			{"--security-max-expansion-bytes=1000", false},
+			{"--security-max-expansion-bytes=-1", false},
+		} {
+			t.Run(format.name+scenario.flag, func(t *testing.T) {
+				file := filepath.Join(t.TempDir(), "input")
+				if err := os.WriteFile(file, []byte(format.input), 0600); err != nil {
+					t.Fatal(err)
+				}
+				yqlib.ConfiguredSecurityPreferences = previousSecurity
+				command := New()
+				command.SilenceErrors = true
+				command.SilenceUsage = true
+				var output bytes.Buffer
+				command.SetOut(&output)
+				command.SetArgs([]string{"eval", "-p=" + format.name, "-o=json", "-I=0", scenario.flag, file})
+				err := command.Execute()
+				if scenario.expectError {
+					if err == nil || !strings.Contains(err.Error(), format.err) || !strings.Contains(err.Error(), "--security-max-expansion-bytes=-1") {
+						t.Fatalf("expected error %q naming the flag, got %v", format.err, err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if output.String() != format.expected+"\n" {
+					t.Fatalf("expected output %q, got %q", format.expected, output.String())
+				}
+			})
+		}
 	}
 }

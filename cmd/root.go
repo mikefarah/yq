@@ -70,8 +70,8 @@ yq -P -oy sample.json
 			if cmd.Flags().Changed("security-max-alias-expansion-nodes") {
 				yqlib.ConfiguredSecurityPreferences.MaxAliasExpansionNodesSet = true
 			}
-			if cmd.Flags().Changed("security-max-alias-expansion-bytes") {
-				yqlib.ConfiguredSecurityPreferences.MaxAliasExpansionBytesSet = true
+			if cmd.Flags().Changed("security-max-expansion-bytes") {
+				yqlib.ConfiguredSecurityPreferences.MaxExpansionBytesSet = true
 			}
 			if cmd.Flags().Changed("security-max-array-padding-nodes") {
 				yqlib.ConfiguredSecurityPreferences.MaxArrayPaddingNodesSet = true
@@ -79,8 +79,8 @@ yq -P -oy sample.json
 			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxAliasExpansionNodes() < -1 {
 				return fmt.Errorf("--security-max-alias-expansion-nodes must be -1 or greater")
 			}
-			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxAliasExpansionBytes() < -1 {
-				return fmt.Errorf("--security-max-alias-expansion-bytes must be -1 or greater")
+			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxExpansionBytes() < -1 {
+				return fmt.Errorf("--security-max-expansion-bytes must be -1 or greater")
 			}
 			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxArrayPaddingNodes() < -1 {
 				return fmt.Errorf("--security-max-array-padding-nodes must be -1 or greater")
@@ -90,9 +90,6 @@ yq -P -oy sample.json
 			}
 			if maxDepth := yqlib.ConfiguredXMLPreferences.MaxDepth; maxDepth < -1 || (maxDepth == 0 && cmd.Flags().Changed("xml-max-depth")) {
 				return fmt.Errorf("--xml-max-depth must be positive, or -1 to disable the limit")
-			}
-			if maxSize := yqlib.ConfiguredINIPreferences.MaxExpansionSize; maxSize < -1 || (maxSize == 0 && cmd.Flags().Changed("ini-max-expansion-size")) {
-				return fmt.Errorf("--ini-max-expansion-size must be positive, or -1 to disable the limit")
 			}
 			if maxDepth := yqlib.ConfiguredHclPreferences.MaxDepth; maxDepth < -1 || (maxDepth == 0 && cmd.Flags().Changed("hcl-max-depth")) {
 				return fmt.Errorf("--hcl-max-depth must be positive, or -1 to disable the limit")
@@ -203,10 +200,6 @@ yq -P -oy sample.json
 
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredINIPreferences.PreserveSurroundedQuote, "ini-preserve-quotes", yqlib.ConfiguredINIPreferences.PreserveSurroundedQuote, "preserve surrounding quotes on INI values during round-trip")
 	rootCmd.PersistentFlags().StringVar(&yqlib.ConfiguredINIPreferences.KeyValueDelimiters, "ini-key-value-delimiters", yqlib.ConfiguredINIPreferences.KeyValueDelimiters, "sequence of delimiters used to separate keys and values when parsing INI")
-	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredINIPreferences.MaxExpansionSize, "ini-max-expansion-size", yqlib.ConfiguredINIPreferences.MaxExpansionSize, "maximum number of bytes that references such as %(name)s can add when parsing INI; -1 disables the limit (unsafe for untrusted input)")
-	if err = rootCmd.RegisterFlagCompletionFunc("ini-max-expansion-size", cobra.NoFileCompletions); err != nil {
-		panic(err)
-	}
 
 	rootCmd.PersistentFlags().StringVar(&yqlib.ConfiguredPropertiesPreferences.KeyValueSeparator, "properties-separator", yqlib.ConfiguredPropertiesPreferences.KeyValueSeparator, "separator to use between keys and values")
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredPropertiesPreferences.UseArrayBrackets, "properties-array-brackets", yqlib.ConfiguredPropertiesPreferences.UseArrayBrackets, "use [x] in array paths (e.g. for SpringBoot)")
@@ -270,7 +263,7 @@ yq -P -oy sample.json
 	rootCmd.PersistentFlags().BoolVarP(&yqlib.ConfiguredSecurityPreferences.AllowLoadAnyPath, "security-allow-load-any-path", "", false, "Allow load operators to access paths outside the current directory.")
 	rootCmd.PersistentFlags().BoolVarP(&yqlib.ConfiguredSecurityPreferences.AllowWriteAnyPath, "security-allow-write-any-path", "", false, "Allow split-exp to write to paths outside the current directory.")
 	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxAliasExpansionNodes, "security-max-alias-expansion-nodes", yqlib.DefaultMaxAliasExpansionNodes, "Maximum estimated alias expansion nodes; -1 disables the limit (unsafe for untrusted input). Cycles are always rejected.")
-	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxAliasExpansionBytes, "security-max-alias-expansion-bytes", yqlib.DefaultMaxAliasExpansionBytes, "Maximum estimated alias-expanded scalar data in bytes; -1 disables the byte limit (unsafe for untrusted input).")
+	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxExpansionBytes, "security-max-expansion-bytes", yqlib.DefaultMaxExpansionBytes, "Maximum bytes of expanded data: estimated alias-expanded scalar data in YAML, and data added by references such as %(name)s in INI; -1 disables the byte limit for both (unsafe for untrusted input).")
 	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxArrayPaddingNodes, "security-max-array-padding-nodes", yqlib.DefaultMaxArrayPaddingNodes, "Maximum null elements added to pad an array up to a requested index (also the total per file when decoding properties and TOML; expressions can add 10 times this in total); -1 disables the limit (unsafe for untrusted input).")
 
 	rootCmd.AddCommand(
