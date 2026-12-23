@@ -22,7 +22,7 @@ func arrayPaddingError(index int, padding int, scope string, limit int) string {
 	if scope != "" {
 		limitName = "total limit"
 	}
-	return fmt.Sprintf("cannot create array index %d: it requires %d padding elements%s, exceeding the %s of %d; use --security-max-array-padding-nodes=-1 to disable the limit (unsafe for untrusted input)", index, padding, scope, limitName, limit)
+	return fmt.Sprintf("cannot create array index %d: it requires %d padding elements%s, exceeding the %s of %d; use --max-array-padding-nodes=-1 to disable the limit (unsafe for untrusted input)", index, padding, scope, limitName, limit)
 }
 
 func assertErrorMessage(t *testing.T, expected string, err error, context string) {

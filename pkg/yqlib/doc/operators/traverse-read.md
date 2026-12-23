@@ -4,7 +4,7 @@ This is the simplest (and perhaps most used) operator. It is used to navigate de
 
 
 ## Array padding limit
-Traversing to an index beyond the end of an array pads the array with nulls. To prevent excessive memory use, `yq` returns an error when reaching an index would add more than 100,000 padding elements. Each evaluation of an expression can add up to 10 times that limit in total. Set `--security-max-array-padding-nodes` to change the limit; `-1` disables it (unsafe for untrusted input). Library users can set `yqlib.ConfiguredSecurityPreferences.MaxArrayPaddingNodes`.
+Traversing to an index beyond the end of an array pads the array with nulls. To prevent excessive memory use, `yq` returns an error when reaching an index would add more than 100,000 padding elements. Each evaluation of an expression can add up to 10 times that limit in total. Set `--max-array-padding-nodes` to change the limit; `-1` disables it (unsafe for untrusted input). Library users can set `yqlib.ConfiguredSecurityPreferences.MaxArrayPaddingNodes`.
 
 ## NOTE --yaml-fix-merge-anchor-to-spec flag
 `yq` doesn't merge anchors `<<:` to spec, in some circumstances it incorrectly overrides existing keys when the spec documents not to do that.

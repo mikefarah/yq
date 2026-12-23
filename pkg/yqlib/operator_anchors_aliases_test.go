@@ -619,7 +619,7 @@ func TestExplodeRejectsAliasBomb(t *testing.T) {
 		description:   "reject excessive alias expansion",
 		document:      aliasBomb,
 		expression:    "explode(.)",
-		expectedError: "YAML alias expansion exceeds limit of 1000000 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)",
+		expectedError: "YAML alias expansion exceeds limit of 1000000 nodes; use --max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)",
 	})
 }
 
@@ -641,7 +641,7 @@ root: {<<: *g}
 			description:   "reject excessive merge alias expansion",
 			document:      document,
 			expression:    "explode(.)",
-			expectedError: "YAML alias expansion exceeds limit of 1000000 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)",
+			expectedError: "YAML alias expansion exceeds limit of 1000000 nodes; use --max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)",
 		})
 	}
 }
@@ -661,7 +661,7 @@ func TestEncodeRejectsAliasBomb(t *testing.T) {
 			description:   "reject excessive alias expansion in " + format.expression,
 			document:      aliasBomb,
 			expression:    format.expression,
-			expectedError: "YAML alias expansion exceeds limit of 1000000 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)",
+			expectedError: "YAML alias expansion exceeds limit of 1000000 nodes; use --max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)",
 		})
 	}
 }
@@ -686,7 +686,7 @@ func TestDirectEncodersRejectAliasBomb(t *testing.T) {
 			}
 			var output bytes.Buffer
 			err = encoder.Encode(&output, documents.Front().Value.(*CandidateNode))
-			if err == nil || err.Error() != "YAML alias expansion exceeds limit of 1000000 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)" {
+			if err == nil || err.Error() != "YAML alias expansion exceeds limit of 1000000 nodes; use --max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)" {
 				t.Fatalf("expected alias expansion error, got %v", err)
 			}
 			if output.Len() != 0 {
@@ -711,7 +711,7 @@ func TestAliasExpansionScalarBytes(t *testing.T) {
 		root.Content[index] = &CandidateNode{Kind: AliasNode, Alias: largeScalar}
 	}
 	err := checkAliasExpansion(root)
-	expected := "YAML alias expansion exceeds estimated scalar data limit of 134217728 bytes; use --max-expansion-bytes=-1 or --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"
+	expected := "YAML alias expansion exceeds estimated scalar data limit of 134217728 bytes; use --max-expansion-bytes=-1 or --max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"
 	if err == nil || err.Error() != expected {
 		t.Fatalf("expected scalar byte limit error %q, got %v", expected, err)
 	}
@@ -737,7 +737,7 @@ func TestConfigurableAliasExpansionByteLimit(t *testing.T) {
 		scalar,
 		{Kind: AliasNode, Alias: scalar},
 	}}
-	expected := "YAML alias expansion exceeds estimated scalar data limit of 1 bytes; use --max-expansion-bytes=-1 or --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"
+	expected := "YAML alias expansion exceeds estimated scalar data limit of 1 bytes; use --max-expansion-bytes=-1 or --max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"
 	if err := checkAliasExpansion(root); err == nil || err.Error() != expected {
 		t.Fatalf("expected byte limit error %q, got %v", expected, err)
 	}
@@ -767,7 +767,7 @@ func TestExistingSecurityPreferencesUseAliasDefaults(t *testing.T) {
 		MaxAliasExpansionNodes:    0,
 		MaxAliasExpansionNodesSet: true,
 	}
-	if err := checkAliasExpansion(alias); err == nil || err.Error() != "YAML alias expansion exceeds limit of 0 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)" {
+	if err := checkAliasExpansion(alias); err == nil || err.Error() != "YAML alias expansion exceeds limit of 0 nodes; use --max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)" {
 		t.Fatalf("explicit zero alias limit should be preserved, got %v", err)
 	}
 }
@@ -799,7 +799,7 @@ func TestAliasExpansionLimit(t *testing.T) {
 		t.Fatalf("alias below limit: %v", err)
 	}
 	root.Content = append(root.Content, branch)
-	if err := checkAliasExpansion(alias); err == nil || err.Error() != "YAML alias expansion exceeds limit of 1000000 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)" {
+	if err := checkAliasExpansion(alias); err == nil || err.Error() != "YAML alias expansion exceeds limit of 1000000 nodes; use --max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)" {
 		t.Fatalf("expected alias expansion error above limit, got %v", err)
 	}
 }
@@ -813,8 +813,8 @@ func TestConfigurableAliasExpansionLimit(t *testing.T) {
 		limit       int
 		expectedErr string
 	}{
-		{0, "YAML alias expansion exceeds limit of 0 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"},
-		{2, "YAML alias expansion exceeds limit of 2 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"},
+		{0, "YAML alias expansion exceeds limit of 0 nodes; use --max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"},
+		{2, "YAML alias expansion exceeds limit of 2 nodes; use --max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"},
 		{3, ""},
 		{4, ""},
 		{-1, ""},
@@ -861,7 +861,7 @@ func TestAliasExpansionLimitOverflow(t *testing.T) {
 	ConfiguredSecurityPreferences.MaxExpansionBytes = -1
 	ConfiguredSecurityPreferences.MaxExpansionBytesSet = true
 	alias := &CandidateNode{Kind: AliasNode, Alias: root}
-	expected := "YAML alias expansion exceeds limit of 1000000 nodes; use --security-max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"
+	expected := "YAML alias expansion exceeds limit of 1000000 nodes; use --max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"
 	if err := checkAliasExpansion(alias); err == nil || err.Error() != expected {
 		t.Fatalf("expected aliased root expansion error %q, got %v", expected, err)
 	}

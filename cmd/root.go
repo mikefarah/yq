@@ -67,23 +67,23 @@ yq -P -oy sample.json
 
 		},
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			if cmd.Flags().Changed("security-max-alias-expansion-nodes") {
+			if cmd.Flags().Changed("max-alias-expansion-nodes") {
 				yqlib.ConfiguredSecurityPreferences.MaxAliasExpansionNodesSet = true
 			}
 			if cmd.Flags().Changed("max-expansion-bytes") {
 				yqlib.ConfiguredSecurityPreferences.MaxExpansionBytesSet = true
 			}
-			if cmd.Flags().Changed("security-max-array-padding-nodes") {
+			if cmd.Flags().Changed("max-array-padding-nodes") {
 				yqlib.ConfiguredSecurityPreferences.MaxArrayPaddingNodesSet = true
 			}
 			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxAliasExpansionNodes() < -1 {
-				return fmt.Errorf("--security-max-alias-expansion-nodes must be -1 or greater")
+				return fmt.Errorf("--max-alias-expansion-nodes must be -1 or greater")
 			}
 			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxExpansionBytes() < -1 {
 				return fmt.Errorf("--max-expansion-bytes must be -1 or greater")
 			}
 			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxArrayPaddingNodes() < -1 {
-				return fmt.Errorf("--security-max-array-padding-nodes must be -1 or greater")
+				return fmt.Errorf("--max-array-padding-nodes must be -1 or greater")
 			}
 			if maxDepth := yqlib.ConfiguredSecurityPreferences.MaxNestingDepth; maxDepth < -1 || (maxDepth == 0 && cmd.Flags().Changed("max-nesting-depth")) {
 				return fmt.Errorf("--max-nesting-depth must be positive, or -1 to disable the limit")
@@ -244,9 +244,9 @@ yq -P -oy sample.json
 	rootCmd.PersistentFlags().BoolVarP(&yqlib.ConfiguredSecurityPreferences.EnableSystemOps, "security-enable-system-operator", "", false, "Enable system operator to allow execution of external commands.")
 	rootCmd.PersistentFlags().BoolVarP(&yqlib.ConfiguredSecurityPreferences.AllowLoadAnyPath, "security-allow-load-any-path", "", false, "Allow load operators to access paths outside the current directory.")
 	rootCmd.PersistentFlags().BoolVarP(&yqlib.ConfiguredSecurityPreferences.AllowWriteAnyPath, "security-allow-write-any-path", "", false, "Allow split-exp to write to paths outside the current directory.")
-	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxAliasExpansionNodes, "security-max-alias-expansion-nodes", yqlib.DefaultMaxAliasExpansionNodes, "Maximum estimated alias expansion nodes; -1 disables the limit (unsafe for untrusted input). Cycles are always rejected.")
+	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxAliasExpansionNodes, "max-alias-expansion-nodes", yqlib.DefaultMaxAliasExpansionNodes, "Maximum estimated alias expansion nodes; -1 disables the limit (unsafe for untrusted input). Cycles are always rejected.")
 	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxExpansionBytes, "max-expansion-bytes", yqlib.DefaultMaxExpansionBytes, "Maximum bytes of expanded data: estimated alias-expanded scalar data in YAML, and data added at each step of replacing references such as %(name)s in INI; -1 disables the byte limit for both (unsafe for untrusted input).")
-	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxArrayPaddingNodes, "security-max-array-padding-nodes", yqlib.DefaultMaxArrayPaddingNodes, "Maximum null elements added to pad an array up to a requested index (also the total per file when decoding properties and TOML; expressions can add 10 times this in total); -1 disables the limit (unsafe for untrusted input).")
+	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxArrayPaddingNodes, "max-array-padding-nodes", yqlib.DefaultMaxArrayPaddingNodes, "Maximum null elements added to pad an array up to a requested index (also the total per file when decoding properties and TOML; expressions can add 10 times this in total); -1 disables the limit (unsafe for untrusted input).")
 
 	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxNestingDepth, "max-nesting-depth", yqlib.DefaultMaxNestingDepth, "Maximum nesting depth when decoding or encoding JSON, decoding XML, or parsing HCL (other formats are not limited); -1 disables the limit for all three (unsafe for untrusted input).")
 	if err = rootCmd.RegisterFlagCompletionFunc("max-nesting-depth", cobra.NoFileCompletions); err != nil {
