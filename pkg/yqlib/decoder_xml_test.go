@@ -156,10 +156,11 @@ func TestXMLDecoderContentAfterUnexpectedEndElement(t *testing.T) {
 }
 
 func TestXMLDecoderDepthLimit(t *testing.T) {
+	previous := ConfiguredSecurityPreferences
+	defer func() { ConfiguredSecurityPreferences = previous }()
 	decode := func(maxDepth int, depth int) error {
-		prefs := NewDefaultXmlPreferences()
-		prefs.MaxDepth = maxDepth
-		decoder := NewXMLDecoder(prefs.Copy())
+		ConfiguredSecurityPreferences.MaxNestingDepth = maxDepth
+		decoder := NewXMLDecoder(NewDefaultXmlPreferences())
 		// siblings must not count towards the depth
 		input := strings.Repeat("<a><b/><b/>", depth-1) + "<a/>" + strings.Repeat("</a>", depth-1)
 		if err := decoder.Init(strings.NewReader(input)); err != nil {
@@ -169,10 +170,10 @@ func TestXMLDecoderDepthLimit(t *testing.T) {
 		return err
 	}
 	limitError := func(limit int) string {
-		return fmt.Sprintf("XML nesting exceeds the limit of %d levels; use --xml-max-depth=-1 to disable the limit (unsafe for untrusted input)", limit)
+		return fmt.Sprintf("XML nesting exceeds the limit of %d levels; use --max-nesting-depth=-1 to disable the limit (unsafe for untrusted input)", limit)
 	}
 
-	test.AssertResult(t, 10000, NewDefaultXmlPreferences().MaxDepth)
+	test.AssertResult(t, 10000, previous.MaxNestingDepth)
 	for _, defaultDepth := range []int{10000, 0} {
 		test.AssertResult(t, nil, decode(defaultDepth, 10000))
 		test.AssertResult(t, limitError(10000), fmt.Sprint(decode(defaultDepth, 10001)))
@@ -181,5 +182,5 @@ func TestXMLDecoderDepthLimit(t *testing.T) {
 	test.AssertResult(t, nil, decode(3, 3))
 	test.AssertResult(t, limitError(3), fmt.Sprint(decode(3, 4)))
 	test.AssertResult(t, nil, decode(-1, 10001))
-	test.AssertResult(t, "maximum XML depth must be positive, or -1 to disable the limit", fmt.Sprint(decode(-2, 1)))
+	test.AssertResult(t, "maximum nesting depth must be positive, or -1 to disable the limit", fmt.Sprint(decode(-2, 1)))
 }

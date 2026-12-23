@@ -10,9 +10,9 @@ import (
 )
 
 func setHclMaxDepthForTest(t *testing.T, maxDepth int) {
-	previous := ConfiguredHclPreferences
-	t.Cleanup(func() { ConfiguredHclPreferences = previous })
-	ConfiguredHclPreferences.MaxDepth = maxDepth
+	previous := ConfiguredSecurityPreferences
+	t.Cleanup(func() { ConfiguredSecurityPreferences = previous })
+	ConfiguredSecurityPreferences.MaxNestingDepth = maxDepth
 }
 
 func TestHclDepth(t *testing.T) {

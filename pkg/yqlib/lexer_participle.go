@@ -572,12 +572,9 @@ func loadOp(decoder Decoder) yqAction {
 	return opTokenWithPrefs(loadOpType, nil, prefs)
 }
 
-// the lexer rules are created before flags are parsed, so the depth limit is
-// read when the expression is.
+// loadXMLOp creates a decoder for each expression, as decoders hold state that concurrent evaluations must not share.
 func loadXMLOp(prefs XmlPreferences) yqAction {
 	return func(rawToken lexer.Token) (*token, error) {
-		prefs := prefs.Copy()
-		prefs.MaxDepth = ConfiguredXMLPreferences.MaxDepth
 		return loadOp(NewXMLDecoder(prefs))(rawToken)
 	}
 }

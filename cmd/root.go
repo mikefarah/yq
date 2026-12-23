@@ -85,14 +85,8 @@ yq -P -oy sample.json
 			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxArrayPaddingNodes() < -1 {
 				return fmt.Errorf("--security-max-array-padding-nodes must be -1 or greater")
 			}
-			if maxDepth := yqlib.ConfiguredJSONPreferences.MaxDepth; maxDepth < -1 || (maxDepth == 0 && cmd.Flags().Changed("json-max-depth")) {
-				return fmt.Errorf("--json-max-depth must be positive, or -1 to disable the limit")
-			}
-			if maxDepth := yqlib.ConfiguredXMLPreferences.MaxDepth; maxDepth < -1 || (maxDepth == 0 && cmd.Flags().Changed("xml-max-depth")) {
-				return fmt.Errorf("--xml-max-depth must be positive, or -1 to disable the limit")
-			}
-			if maxDepth := yqlib.ConfiguredHclPreferences.MaxDepth; maxDepth < -1 || (maxDepth == 0 && cmd.Flags().Changed("hcl-max-depth")) {
-				return fmt.Errorf("--hcl-max-depth must be positive, or -1 to disable the limit")
+			if maxDepth := yqlib.ConfiguredSecurityPreferences.MaxNestingDepth; maxDepth < -1 || (maxDepth == 0 && cmd.Flags().Changed("max-nesting-depth")) {
+				return fmt.Errorf("--max-nesting-depth must be positive, or -1 to disable the limit")
 			}
 			cmd.SetOut(cmd.OutOrStdout())
 
@@ -166,15 +160,6 @@ yq -P -oy sample.json
 	}
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredXMLPreferences.SkipProcInst, "xml-skip-proc-inst", yqlib.ConfiguredXMLPreferences.SkipProcInst, "skip over process instructions (e.g. <?xml version=\"1\"?>)")
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredXMLPreferences.SkipDirectives, "xml-skip-directives", yqlib.ConfiguredXMLPreferences.SkipDirectives, "skip over directives (e.g. <!DOCTYPE thing cat>)")
-	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredXMLPreferences.MaxDepth, "xml-max-depth", yqlib.ConfiguredXMLPreferences.MaxDepth, "maximum nesting depth of elements when decoding XML; -1 disables the limit (unsafe for untrusted input)")
-	if err = rootCmd.RegisterFlagCompletionFunc("xml-max-depth", cobra.NoFileCompletions); err != nil {
-		panic(err)
-	}
-
-	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredJSONPreferences.MaxDepth, "json-max-depth", yqlib.ConfiguredJSONPreferences.MaxDepth, "maximum nesting depth of maps and arrays when decoding or encoding JSON; -1 disables the limit (unsafe for untrusted input)")
-	if err = rootCmd.RegisterFlagCompletionFunc("json-max-depth", cobra.NoFileCompletions); err != nil {
-		panic(err)
-	}
 
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredCsvPreferences.AutoParse, "csv-auto-parse", yqlib.ConfiguredCsvPreferences.AutoParse, "parse CSV YAML/JSON values")
 	rootCmd.PersistentFlags().Var(newRuneVar(&yqlib.ConfiguredCsvPreferences.Separator), "csv-separator", "CSV Separator character")
@@ -193,10 +178,6 @@ yq -P -oy sample.json
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredLuaPreferences.Globals, "lua-globals", yqlib.ConfiguredLuaPreferences.Globals, "output keys as top-level global variables")
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredLuaPreferences.SecurityAllowUnsafeScalars, "security-allow-unsafe-lua-scalars", yqlib.ConfiguredLuaPreferences.SecurityAllowUnsafeScalars, "UNSAFE: allow raw Lua boolean and numeric scalars, which may execute code when loaded")
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredHclPreferences.SecurityAllowUnquotedExpressions, "security-allow-unquoted-hcl-expressions", yqlib.ConfiguredHclPreferences.SecurityAllowUnquotedExpressions, "UNSAFE: in HCL output, write plain strings that are valid HCL expressions unquoted, and double-quoted strings containing ${...} as templates, which tools such as Terraform will evaluate")
-	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredHclPreferences.MaxDepth, "hcl-max-depth", yqlib.ConfiguredHclPreferences.MaxDepth, "maximum nesting depth of blocks and expressions when parsing HCL; -1 disables the limit (unsafe for untrusted input)")
-	if err = rootCmd.RegisterFlagCompletionFunc("hcl-max-depth", cobra.NoFileCompletions); err != nil {
-		panic(err)
-	}
 
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredINIPreferences.PreserveSurroundedQuote, "ini-preserve-quotes", yqlib.ConfiguredINIPreferences.PreserveSurroundedQuote, "preserve surrounding quotes on INI values during round-trip")
 	rootCmd.PersistentFlags().StringVar(&yqlib.ConfiguredINIPreferences.KeyValueDelimiters, "ini-key-value-delimiters", yqlib.ConfiguredINIPreferences.KeyValueDelimiters, "sequence of delimiters used to separate keys and values when parsing INI")
@@ -266,6 +247,11 @@ yq -P -oy sample.json
 	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxAliasExpansionNodes, "security-max-alias-expansion-nodes", yqlib.DefaultMaxAliasExpansionNodes, "Maximum estimated alias expansion nodes; -1 disables the limit (unsafe for untrusted input). Cycles are always rejected.")
 	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxAliasExpansionBytes, "security-max-alias-expansion-bytes", yqlib.DefaultMaxAliasExpansionBytes, "Maximum estimated alias-expanded scalar data in bytes; -1 disables the byte limit (unsafe for untrusted input).")
 	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxArrayPaddingNodes, "security-max-array-padding-nodes", yqlib.DefaultMaxArrayPaddingNodes, "Maximum null elements added to pad an array up to a requested index (also the total per file when decoding properties and TOML; expressions can add 10 times this in total); -1 disables the limit (unsafe for untrusted input).")
+
+	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxNestingDepth, "max-nesting-depth", yqlib.DefaultMaxNestingDepth, "Maximum nesting depth when decoding or encoding JSON, decoding XML, or parsing HCL (other formats are not limited); -1 disables the limit for all three (unsafe for untrusted input).")
+	if err = rootCmd.RegisterFlagCompletionFunc("max-nesting-depth", cobra.NoFileCompletions); err != nil {
+		panic(err)
+	}
 
 	rootCmd.AddCommand(
 		createEvaluateSequenceCommand(),
