@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"regexp"
-	"strconv"
 	"strings"
 	"unicode"
 
@@ -36,32 +35,6 @@ func (dec *xmlDecoder) Init(reader io.Reader) error {
 	return nil
 }
 
-// The CandidateNode AddChild and AddKeyValueChild functions deep copy what they are
-// given. As the tree is built from the leaves up, that would copy each subtree once per
-// ancestor, taking quadratic time for deeply nested documents. Nodes created by this
-// decoder are not referenced anywhere else, so they can be attached directly.
-
-func attachXMLKeyValue(parent *CandidateNode, key *CandidateNode, value *CandidateNode) {
-	key.SetParent(parent)
-	key.IsMapKey = true
-
-	value.SetParent(parent)
-	value.Key = key
-
-	parent.Content = append(parent.Content, key, value)
-}
-
-func attachXMLSequenceItem(parent *CandidateNode, value *CandidateNode) {
-	index := len(parent.Content)
-	key := createScalarNode(index, strconv.Itoa(index))
-	key.SetParent(parent)
-
-	value.SetParent(parent)
-	value.Key = key
-
-	parent.Content = append(parent.Content, value)
-}
-
 func (dec *xmlDecoder) createSequence(nodes []*xmlNode) (*CandidateNode, error) {
 	yamlNode := &CandidateNode{Kind: SequenceNode, Tag: "!!seq"}
 	for _, child := range nodes {
@@ -69,7 +42,7 @@ func (dec *xmlDecoder) createSequence(nodes []*xmlNode) (*CandidateNode, error) 
 		if err != nil {
 			return nil, err
 		}
-		attachXMLSequenceItem(yamlNode, yamlChild)
+		attachSequenceItem(yamlNode, yamlChild)
 	}
 
 	return yamlNode, nil
@@ -101,7 +74,7 @@ func (dec *xmlDecoder) createMap(n *xmlNode) (*CandidateNode, error) {
 		labelNode.HeadComment = dec.processComment(n.HeadComment.String())
 		labelNode.LineComment = dec.processComment(n.LineComment.String())
 		labelNode.FootComment = dec.processComment(n.FootComment.String())
-		attachXMLKeyValue(yamlNode, labelNode, dec.createValueNodeFromData(n.Data))
+		attachKeyValue(yamlNode, labelNode, dec.createValueNodeFromData(n.Data))
 	}
 
 	for i, keyValuePair := range n.Children {
@@ -146,7 +119,7 @@ func (dec *xmlDecoder) createMap(n *xmlNode) (*CandidateNode, error) {
 				return nil, err
 			}
 		}
-		attachXMLKeyValue(yamlNode, labelNode, valueNode)
+		attachKeyValue(yamlNode, labelNode, valueNode)
 	}
 
 	return yamlNode, nil
@@ -161,7 +134,7 @@ func (dec *xmlDecoder) createValueNodeFromData(values []string) *CandidateNode {
 	default:
 		sequence := &CandidateNode{Kind: SequenceNode, Tag: "!!seq"}
 		for _, value := range values {
-			attachXMLSequenceItem(sequence, createScalarNode(value, value))
+			attachSequenceItem(sequence, createScalarNode(value, value))
 		}
 		return sequence
 	}
