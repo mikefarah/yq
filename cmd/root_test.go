@@ -667,7 +667,7 @@ func TestINIExpansionLimitFlag(t *testing.T) {
 		yqlib.ConfiguredSecurityPreferences = previousSecurity
 		inputFormat, outputFormat = previousInputFormat, previousOutputFormat
 	}()
-	const limitError = `INI references such as %(name)s add more than 5 bytes, reached at key "b" in section "s"; use --security-max-expansion-bytes=-1 to disable the limit (unsafe for untrusted input)`
+	const limitError = `replacing INI references such as %(name)s exceeds the limit of 5 bytes, reached at key "b" in section "s"; use --security-max-expansion-bytes=-1 to disable the limit (unsafe for untrusted input)`
 	const flagError = "--security-max-expansion-bytes must be -1 or greater"
 	// "%(a)s" is 5 bytes, and "0123456789" is 10
 	const input = "[s]\na = 0123456789\nb = %(a)s\n"
@@ -725,7 +725,7 @@ func TestExpansionBytesFlagCoversAliasesAndINI(t *testing.T) {
 	}()
 	for _, format := range []struct{ name, input, expected, err string }{
 		{"yaml", "a: &a [0123456789x]\nb: *a\n", `{"a":["0123456789x"],"b":["0123456789x"]}`, "YAML alias expansion exceeds"},
-		{"ini", "a = 0123456789x\nb = %(a)s\n", `{"a":"0123456789x","b":"0123456789x"}`, "INI references such as %(name)s add more than"},
+		{"ini", "a = 0123456789x\nb = %(a)s\n", `{"a":"0123456789x","b":"0123456789x"}`, "replacing INI references such as %(name)s exceeds"},
 	} {
 		for _, scenario := range []struct {
 			flag        string

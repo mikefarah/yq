@@ -98,7 +98,7 @@ func TestINIDecoderLimitsReferences(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			_, err := decodeINI(scenario.input, INIPreferences{KeyValueDelimiters: "=:"})
-			if err == nil || !strings.Contains(err.Error(), "add more than 134217728 bytes") {
+			if err == nil || !strings.Contains(err.Error(), "exceeds the limit of 134217728 bytes") {
 				t.Fatalf("expected an error about the size, got %v", err)
 			}
 		})
@@ -135,5 +135,98 @@ func TestFindINIReferenceMatchesLibraryPattern(t *testing.T) {
 			}
 		}
 		values = longer
+	}
+}
+
+// swappingINI returns keys that grow to 1000 bytes doubled a number of times, and then swap two references of the same
+// length until the maximum number of steps is reached.
+func swappingINI(doublings int, keys int) string {
+	input := "p = %(q)s\nq = %(p)s\na0 = " + strings.Repeat("x", 1000) + "\n[s]\n"
+	for i := 0; i < keys; i++ {
+		input += fmt.Sprintf("k%d = %%(a%d)s%%(p)s\n", i, doublings)
+	}
+	input += "[DEFAULT]\n"
+	for i := 1; i <= doublings; i++ {
+		input += fmt.Sprintf("a%d = %%(a%d)s%%(a%d)s\n", i, i-1, i-1)
+	}
+	return input
+}
+
+func TestINIDecoderLimitsRepeatedReplacements(t *testing.T) {
+	for _, scenario := range []struct{ name, input, key string }{
+		// 8MB, which is well below the limit, but is rewritten more than 80 times
+		{"one long value", swappingINI(13, 1), "k0"},
+		// each key rewrites 128KB more than 80 times, which is about a twelfth of the limit
+		{"many keys", swappingINI(7, 30), "k11"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			_, err := decodeINI(scenario.input, NewDefaultINIPreferences())
+			if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("exceeds the limit of 134217728 bytes, reached at key %q", scenario.key)) {
+				t.Fatalf("expected an error at %v, got %v", scenario.key, err)
+			}
+		})
+	}
+}
+
+func TestINIDecoderCountsEveryStep(t *testing.T) {
+	previousSecurity := ConfiguredSecurityPreferences
+	defer func() { ConfiguredSecurityPreferences = previousSecurity }()
+	const input = "[s]\nb = %(c)s\nc = %(d)s%(a)s\nd = 1234\na = 56\n"
+	const inputSteps = "[s]\nb = %(c)s\nc = %(d)s.%(a)s\nd = 12345678\na = 56\n"
+	for _, scenario := range []struct {
+		input       string
+		limit       int
+		expected    string
+		expectError bool
+	}{
+		// 10, 9 and 6 bytes, for a value of 5 bytes; and c needs none, as it gets shorter
+		{input, 10, "123456", false},
+		{input, 9, "", true},
+		// b has 11, 14 and 11 bytes, and c has 14 and 11 for a value of 11
+		{inputSteps, 24, "12345678.56", false},
+		{inputSteps, 23, "", true},
+	} {
+		ConfiguredSecurityPreferences.MaxExpansionBytes = scenario.limit
+		node, err := decodeINI(scenario.input, NewDefaultINIPreferences())
+		if scenario.expectError {
+			if err == nil {
+				t.Fatalf("expected an error with a limit of %d", scenario.limit)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		test.AssertResult(t, scenario.expected, node.Content[1].Content[1].Value)
+	}
+}
+
+func TestINIDecoderAllowsLargeFiles(t *testing.T) {
+	manyNames, manyReferences := "", ""
+	for i := 0; i < 90; i++ {
+		manyNames += fmt.Sprintf("n%d = value%d\n", i, i)
+		manyReferences += fmt.Sprintf("%%(n%d)s", i)
+	}
+	var ordinary strings.Builder
+	ordinary.WriteString("home = /home/user\n")
+	for i := 0; i < 5000; i++ {
+		fmt.Fprintf(&ordinary, "[section%d]\ndir = %%(home)s/projects/%d\nlog = %%(dir)s/log\nurl = %v\n", i, i, strings.Repeat("x", 1000))
+	}
+	for _, scenario := range []struct {
+		name, input, lastValue string
+	}{
+		// more than the limit of 128 MiB without any references
+		{"large values", "[s]\nb = " + strings.Repeat("%", 1<<27) + "\nc = d\n", "d"},
+		{"large value with many references", manyNames + "[s]\nk = " + strings.Repeat("x", 4<<20) + manyReferences + "\nlast = %(n1)s\n", "value1"},
+		{"many sections with references", ordinary.String() + "last = %(log)s\n", "/home/user/projects/4999/log"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			node, err := decodeINI(scenario.input, NewDefaultINIPreferences())
+			if err != nil {
+				t.Fatal(err)
+			}
+			section := node.Content[len(node.Content)-1]
+			test.AssertResult(t, scenario.lastValue, section.Content[len(section.Content)-1].Value)
+		})
 	}
 }
