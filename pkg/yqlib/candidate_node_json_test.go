@@ -121,7 +121,7 @@ func TestJSONEncoderErrors(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an error")
 	}
-	test.AssertResult(t, strings.Repeat(wrapper, 3)+`strconv.ParseFloat: parsing ".nan": invalid syntax`, err.Error())
+	test.AssertResult(t, wrapper+`strconv.ParseFloat: parsing ".nan": invalid syntax`, err.Error())
 	var numError *strconv.NumError
 	if !errors.As(err, &numError) {
 		t.Errorf("expected the cause to be a NumError: %v", err)
@@ -131,7 +131,43 @@ func TestJSONEncoderErrors(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an error")
 	}
-	test.AssertResult(t, strings.Repeat(wrapper, 2)+"json: unsupported value: NaN", err.Error())
+	test.AssertResult(t, wrapper+"json: unsupported value: NaN", err.Error())
+}
+
+func TestJSONEncoderErrorIsWrappedOnce(t *testing.T) {
+	bad := jsonTestScalar("!!float", "NaN")
+	deep := bad
+	for i := 0; i < 100; i++ {
+		deep = jsonTestSequence(deep)
+	}
+	const expected = "json: error calling MarshalJSON for type *yqlib.CandidateNode: json: unsupported value: NaN"
+	alias := &CandidateNode{Kind: AliasNode, Alias: deep}
+	for _, node := range []*CandidateNode{deep, alias, jsonTestMap(jsonTestScalar("!!str", "a"), deep)} {
+		_, err := encodeJSONForTest(node, 0)
+		assertJSONTestError(t, expected, err)
+		_, err = node.MarshalJSON()
+		assertJSONTestError(t, expected, err)
+	}
+}
+
+func TestJSONDecoderMemoryDoesNotGrowWithDepth(t *testing.T) {
+	const depth = 1000
+	input := strings.Repeat("[", depth) + `"` + strings.Repeat("a", 100_000) + `"` + strings.Repeat("]", depth)
+	decoder := NewJSONDecoder()
+	if err := decoder.Init(strings.NewReader(input)); err != nil {
+		t.Fatal(err)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := decoder.Decode()
+	runtime.ReadMemStats(&after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// copying the value once per level would allocate at least 100MB
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 20_000_000 {
+		t.Errorf("allocated %d bytes to decode %d bytes", allocated, len(input))
+	}
 }
 
 func nestedJSONTestSequence(depth int) *CandidateNode {

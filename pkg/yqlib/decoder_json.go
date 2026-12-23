@@ -3,6 +3,7 @@
 package yqlib
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -89,6 +90,21 @@ func jsonNestingExceeds(data []byte, maxDepth int) bool {
 		}
 	}
 	return false
+}
+
+// unmarshalJSONCollection builds a map or array from JSON that the library has already validated and
+// checked the nesting of.
+func (o *CandidateNode) unmarshalJSONCollection(data []byte) error {
+	dec := &jsonDecoder{decoder: *json.NewDecoder(bytes.NewReader(data))}
+	token, err := dec.decoder.Token()
+	if err != nil {
+		return err
+	}
+	err = dec.decodeToken(o, token, unlimitedJSONDepth, 0)
+	if errors.Is(err, io.EOF) {
+		return io.ErrUnexpectedEOF
+	}
+	return err
 }
 
 // decodeTokens reads the next document token by token, which is the only way to get past the fixed nesting
