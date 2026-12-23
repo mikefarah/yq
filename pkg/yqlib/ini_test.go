@@ -320,49 +320,126 @@ func TestINIPreserveQuotesScenarios(t *testing.T) {
 
 func TestINIEncoderRejectsUnsafeInput(t *testing.T) {
 	const commentError = `cannot encode the value of key "#k" as INI: the key is read as a comment`
-	for _, s := range []struct{ input, expectedError string }{
-		{`"]\n[evil": {k: v}`, `cannot use "]\n[evil" as an INI section name`},
-		{`"a\rb": {k: v}`, `cannot use "a\rb" as an INI section name`},
-		{`s: {"a\nb": v}`, `cannot use "a\nb" as an INI key`},
-		{`"a\nb": v`, `cannot use "a\nb" as an INI key`},
-		{`s: {"[evil]": v}`, `cannot encode key "[evil]" in section "s"`},
-		{`s: {" [evil]": v}`, `cannot encode key " [evil]" in section "s"`},
-		{`"\uFEFF[evil]": v`, `cannot encode key "\ufeff[evil]" in section "DEFAULT"`},
-		{`s: {"[evil": v}`, `cannot encode key "[evil" in section "s"`},
-		{"s: {'a`=b': v}", "cannot encode key \"a`=b\" in section \"s\""},
-		{`s: {k: "x\"\"\"\n[evil]\nk=1"}`, `cannot encode the value of key "k" as INI: multiline values cannot contain triple quotes`},
-		{`{s: {k: "x\n\"\"\"\n[t]\nz=1"}, t: {z: v}}`, `cannot encode the value of key "k" as INI: multiline values cannot contain triple quotes`},
-		{`s: {"#k": "x\nz=1\n#"}`, commentError},
-		{`s: {k: "x\r[evil]\rz=1"}`, `cannot encode the value of key "k" as INI: it contains a carriage return`},
-		{`s: {"#k": "x\r[evil]"}`, `cannot encode the value of key "#k" as INI: it contains a carriage return`},
-		{`s: {k: '"""x'}`, `cannot encode key "k" in section "s"`},
-		{`s: {a: '""x ', b: 1, c: 'z"""'}`, `cannot encode key "a" in section "s"`},
-		{`s: {"#k": "x\n- = evil\n#"}`, commentError},
-		{"s: {'#k': \"x\\n`#z=q` = evil\\n#\"}", commentError},
-		{`s: {"-": "a\"\"\"\n- = evil\n#"}`, `cannot encode the value of key "-" as INI: multiline values cannot contain triple quotes`},
-		{`s: {"#k": "x\nb = 1\n#", b: 1}`, commentError},
-		{`{" a ": good, DEFAULT: {a: evil}}`, `cannot encode keys " a " and "a" as INI`},
-		{`{DEFAULT: {a: good}, " a ": evil}`, `cannot encode keys "a" and " a " as INI`},
-		{`s: {a: good, " a ": evil}`, `cannot encode keys "a" and " a " as INI, as they would be read back as the same key`},
-		{`s: {"#k": "x\n[evil]\na=1\n#"}`, commentError},
-		{`s: {dir: 'C:\dir\', note: "x\n[evil]\nadmin = true\n#"}`, `cannot encode the value of key "note" in section "s" as INI: it has multiple lines, and the value before it ends in a backslash`},
-		{`{dir: 'C:\dir\', note: "x\nadmin = true\n#", t: {z: 1}}`, `cannot encode the value of key "note" in section "DEFAULT" as INI: it has multiple lines`},
-		{`s: {dir: 'C:\dir\', note: "line one\nline two"}`, `cannot encode the value of key "note" in section "s" as INI: it has multiple lines`},
-		{`s: {a: 'x\', b: 'y\', c: "x\ny"}`, `cannot encode the value of key "c" in section "s" as INI: it has multiple lines`},
-		{`s: {a: 'x\', "#b": 'y\', c: "x\ny"}`, `cannot encode the value of key "c" in section "s" as INI: it has multiple lines`},
-		{`s: {"-": 'x\', " -": "x\ny"}`, `cannot encode the value of key " -" in section "s" as INI: it has multiple lines`},
-		{`{" s": evil, s: {k: good}}`, `cannot encode key " s" as INI, as it would be read back with the same name as section "s"`},
-		{`{s: {k: good}, "s ": evil}`, `cannot encode key "s " as INI, as it would be read back with the same name as section "s"`},
-		{`{"-": v, "#1": {k: 1}}`, `cannot encode key "-" as INI, as it would be read back with the same name as section "#1"`},
-		{`{"-": v, " -": w, "#2": {k: 1}}`, `cannot encode key " -" as INI, as it would be read back with the same name as section "#2"`},
-		{`{s: {k: v}, "\uFEFFb": 2}`, `cannot encode key "\ufeffb" in section "DEFAULT"`},
+	previousPrefs := ConfiguredINIPreferences
+	defer func() { ConfiguredINIPreferences = previousPrefs }()
+	for _, s := range []struct{ input, expectedError, unsafeOutput string }{
+		{`"]\n[evil": {k: v}`, `cannot use "]\n[evil" as an INI section name`,
+			"[]\n[evil]\nk = v\n"},
+		{`"a\rb": {k: v}`, `cannot use "a\rb" as an INI section name`,
+			"[a\rb]\nk = v\n"},
+		{`s: {"a\nb": v}`, `cannot use "a\nb" as an INI key`,
+			"[s]\na\nb = v\n"},
+		{`"a\nb": v`, `cannot use "a\nb" as an INI key`,
+			"a\nb = v\n"},
+		{`s: {"[evil]": v}`, `cannot encode key "[evil]" in section "s"`,
+			"[s]\n[evil] = v\n"},
+		{`s: {" [evil]": v}`, `cannot encode key " [evil]" in section "s"`,
+			"[s]\n [evil] = v\n"},
+		{`"\uFEFF[evil]": v`, `cannot encode key "\ufeff[evil]" in section "DEFAULT"`,
+			"\ufeff[evil] = v\n"},
+		{`s: {"[evil": v}`, `cannot encode key "[evil" in section "s"`,
+			"[s]\n[evil = v\n"},
+		{"s: {'a`=b': v}", "cannot encode key \"a`=b\" in section \"s\"",
+			"[s]\n`a`=b` = v\n"},
+		{`s: {k: "x\"\"\"\n[evil]\nk=1"}`, `cannot encode the value of key "k" as INI: multiline values cannot contain triple quotes`,
+			"[s]\nk = \"\"\"x\"\"\"\n[evil]\nk=1\"\"\"\n"},
+		{`{s: {k: "x\n\"\"\"\n[t]\nz=1"}, t: {z: v}}`, `cannot encode the value of key "k" as INI: multiline values cannot contain triple quotes`,
+			"[s]\nk = \"\"\"x\n\"\"\"\n[t]\nz=1\"\"\"\n\n[t]\nz = v\n"},
+		{`s: {"#k": "x\nz=1\n#"}`, commentError,
+			"[s]\n#k = \"\"\"x\nz=1\n#\"\"\"\n"},
+		{`s: {k: "x\r[evil]\rz=1"}`, `cannot encode the value of key "k" as INI: it contains a carriage return`,
+			"[s]\nk = x\r[evil]\rz=1\n"},
+		{`s: {"#k": "x\r[evil]"}`, `cannot encode the value of key "#k" as INI: it contains a carriage return`,
+			"[s]\n#k = x\r[evil]\n"},
+		{`s: {k: '"""x'}`, `cannot encode key "k" in section "s"`,
+			"[s]\nk = \"\"\"x\n"},
+		{`s: {a: '""x ', b: 1, c: 'z"""'}`, `cannot encode key "a" in section "s"`,
+			"[s]\na = \"\"\"x \"\nb = 1\nc = z\"\"\"\n"},
+		{`s: {"#k": "x\n- = evil\n#"}`, commentError,
+			"[s]\n#k = \"\"\"x\n- = evil\n#\"\"\"\n"},
+		{"s: {'#k': \"x\\n`#z=q` = evil\\n#\"}", commentError,
+			"[s]\n#k = \"\"\"x\n`#z=q` = evil\n#\"\"\"\n"},
+		{`s: {"-": "a\"\"\"\n- = evil\n#"}`, `cannot encode the value of key "-" as INI: multiline values cannot contain triple quotes`,
+			"[s]\n- = \"\"\"a\"\"\"\n- = evil\n#\"\"\"\n"},
+		{`s: {"#k": "x\nb = 1\n#", b: 1}`, commentError,
+			"[s]\n#k = \"\"\"x\nb = 1\n#\"\"\"\nb  = 1\n"},
+		{`{" a ": good, DEFAULT: {a: evil}}`, `cannot encode keys " a " and "a" as INI`,
+			" a  = good\na   = evil\n"},
+		{`{DEFAULT: {a: good}, " a ": evil}`, `cannot encode keys "a" and " a " as INI`,
+			"a   = good\n a  = evil\n"},
+		{`s: {a: good, " a ": evil}`, `cannot encode keys "a" and " a " as INI, as they would be read back as the same key`,
+			"[s]\na   = good\n a  = evil\n"},
+		{`s: {"#k": "x\n[evil]\na=1\n#"}`, commentError,
+			"[s]\n#k = \"\"\"x\n[evil]\na=1\n#\"\"\"\n"},
+		{`s: {dir: 'C:\dir\', note: "x\n[evil]\nadmin = true\n#"}`, `cannot encode the value of key "note" in section "s" as INI: it has multiple lines, and the value before it ends in a backslash`,
+			"[s]\ndir  = C:\\dir\\\nnote = \"\"\"x\n[evil]\nadmin = true\n#\"\"\"\n"},
+		{`{dir: 'C:\dir\', note: "x\nadmin = true\n#", t: {z: 1}}`, `cannot encode the value of key "note" in section "DEFAULT" as INI: it has multiple lines`,
+			"dir  = C:\\dir\\\nnote = \"\"\"x\nadmin = true\n#\"\"\"\n\n[t]\nz = 1\n"},
+		{`s: {dir: 'C:\dir\', note: "line one\nline two"}`, `cannot encode the value of key "note" in section "s" as INI: it has multiple lines`,
+			"[s]\ndir  = C:\\dir\\\nnote = \"\"\"line one\nline two\"\"\"\n"},
+		{`s: {a: 'x\', b: 'y\', c: "x\ny"}`, `cannot encode the value of key "c" in section "s" as INI: it has multiple lines`,
+			"[s]\na = x\\\nb = y\\\nc = \"\"\"x\ny\"\"\"\n"},
+		{`s: {a: 'x\', "#b": 'y\', c: "x\ny"}`, `cannot encode the value of key "c" in section "s" as INI: it has multiple lines`,
+			"[s]\na  = x\\\n#b = y\\\nc  = \"\"\"x\ny\"\"\"\n"},
+		{`s: {"-": 'x\', " -": "x\ny"}`, `cannot encode the value of key " -" in section "s" as INI: it has multiple lines`,
+			"[s]\n-  = x\\\n - = \"\"\"x\ny\"\"\"\n"},
+		{`{" s": evil, s: {k: good}}`, `cannot encode key " s" as INI, as it would be read back with the same name as section "s"`,
+			" s = evil\n\n[s]\nk = good\n"},
+		{`{s: {k: good}, "s ": evil}`, `cannot encode key "s " as INI, as it would be read back with the same name as section "s"`,
+			"s  = evil\n\n[s]\nk = good\n"},
+		{`{"-": v, "#1": {k: 1}}`, `cannot encode key "-" as INI, as it would be read back with the same name as section "#1"`,
+			"- = v\n\n[#1]\nk = 1\n"},
+		{`{"-": v, " -": w, "#2": {k: 1}}`, `cannot encode key " -" as INI, as it would be read back with the same name as section "#2"`,
+			"-  = v\n - = w\n\n[#2]\nk = 1\n"},
+		{`{s: {k: v}, "\uFEFFb": 2}`, `cannot encode key "\ufeffb" in section "DEFAULT"`,
+			"\ufeffb = 2\n\n[s]\nk = v\n"},
 	} {
+		ConfiguredINIPreferences.SecurityAllowUnsafeEncoding = false
 		result, err := processFormatScenario(formatScenario{input: s.input}, NewYamlDecoder(ConfiguredYamlPreferences), NewINIEncoder())
 		if err == nil {
 			t.Errorf("%v: expected error %q, got %q", s.input, s.expectedError, result)
 		} else if !strings.Contains(err.Error(), s.expectedError) {
 			t.Errorf("%v: expected error %q, got %q", s.input, s.expectedError, err)
+		} else if !strings.HasSuffix(err.Error(), "; use --security-allow-unsafe-ini-encoding to write it anyway (unsafe for untrusted input)") {
+			t.Errorf("%v: error does not end with the opt-out flag: %q", s.input, err)
 		}
+
+		ConfiguredINIPreferences.SecurityAllowUnsafeEncoding = true
+		result, err = processFormatScenario(formatScenario{input: s.input}, NewYamlDecoder(ConfiguredYamlPreferences), NewINIEncoder())
+		if err != nil {
+			t.Errorf("%v: unexpected error when unsafe encoding is allowed: %v", s.input, err)
+			continue
+		}
+		test.AssertResultWithContext(t, s.unsafeOutput, result, s.input)
+	}
+}
+
+func TestINIEncoderKeepsLibraryErrors(t *testing.T) {
+	previousPrefs := ConfiguredINIPreferences
+	defer func() { ConfiguredINIPreferences = previousPrefs }()
+	for _, allowUnsafe := range []bool{false, true} {
+		ConfiguredINIPreferences.SecurityAllowUnsafeEncoding = allowUnsafe
+		for _, s := range []struct{ input, expectedError string }{
+			{`"": {k: v}`, "empty section name"},
+			{`s: {"": v}`, "error creating new key: empty key name"},
+			{`"": v`, "error creating new key: empty key name"},
+		} {
+			_, err := processFormatScenario(formatScenario{input: s.input}, NewYamlDecoder(ConfiguredYamlPreferences), NewINIEncoder())
+			if err == nil || err.Error() != s.expectedError {
+				t.Errorf("%v: expected error %q, got %v", s.input, s.expectedError, err)
+			}
+		}
+	}
+}
+
+func TestINIPreferencesCopy(t *testing.T) {
+	prefs := NewDefaultINIPreferences()
+	if prefs.SecurityAllowUnsafeEncoding {
+		t.Error("unsafe encoding should not be allowed by default")
+	}
+	prefs.SecurityAllowUnsafeEncoding = true
+	if prefs.Copy() != prefs {
+		t.Errorf("expected %v, got %v", prefs, prefs.Copy())
 	}
 }
 

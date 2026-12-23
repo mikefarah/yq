@@ -13,13 +13,14 @@ import (
 )
 
 type iniEncoder struct {
-	indentString string
+	indentString        string
+	allowUnsafeEncoding bool
 }
 
-// NewINIEncoder creates a new INI encoder
+// NewINIEncoder creates a new INI encoder, using ConfiguredINIPreferences.
 func NewINIEncoder() Encoder {
 	// Hardcoded indent value of 0, meaning no additional spacing.
-	return &iniEncoder{""}
+	return &iniEncoder{"", ConfiguredINIPreferences.SecurityAllowUnsafeEncoding}
 }
 
 // CanHandleAliases indicates whether the encoder supports aliases. INI does not support aliases.
@@ -67,17 +68,17 @@ func (ie *iniEncoder) Encode(writer io.Writer, node *CandidateNode) error {
 			switch valueNode.Kind {
 			case ScalarNode:
 				// Add key-value pair to the default section.
-				if err := addINIKey(defaultSection, sectionNames[ini.DefaultSection], key, valueNode.Value); err != nil {
+				if err := ie.addKey(defaultSection, sectionNames[ini.DefaultSection], key, valueNode.Value); err != nil {
 					return err
 				}
 			case MappingNode:
 				// Create a new section for nested MappingNode.
-				if strings.ContainsAny(key, "\r\n") || !isReadBackCorrectly(key, "", "") {
-					return fmt.Errorf("cannot use %q as an INI section name", key)
-				}
 				section, err := cfg.NewSection(key)
 				if err != nil {
 					return err
+				}
+				if !ie.allowUnsafeEncoding && (strings.ContainsAny(key, "\r\n") || !isReadBackCorrectly(key, "", "")) {
+					return unsafeINIError("cannot use %q as an INI section name", key)
 				}
 				// Process nested key-value pairs.
 				names, exists := sectionNames[key]
@@ -89,7 +90,7 @@ func (ie *iniEncoder) Encode(writer io.Writer, node *CandidateNode) error {
 					nestedKeyNode := valueNode.Content[j]
 					nestedValueNode := valueNode.Content[j+1]
 					if nestedValueNode.Kind == ScalarNode {
-						if err := addINIKey(section, names, nestedKeyNode.Value, nestedValueNode.Value); err != nil {
+						if err := ie.addKey(section, names, nestedKeyNode.Value, nestedValueNode.Value); err != nil {
 							return err
 						}
 					} else {
@@ -104,8 +105,10 @@ func (ie *iniEncoder) Encode(writer io.Writer, node *CandidateNode) error {
 		return fmt.Errorf("INI encoder supports only MappingNode at the root level, got %v", node.Kind)
 	}
 
-	if err := checkINIKeysTogether(cfg); err != nil {
-		return err
+	if !ie.allowUnsafeEncoding {
+		if err := checkINIKeysTogether(cfg); err != nil {
+			return err
+		}
 	}
 
 	// Use a buffer to store the INI output as the library doesn't support direct io.Writer with indent.
@@ -120,31 +123,42 @@ func (ie *iniEncoder) Encode(writer io.Writer, node *CandidateNode) error {
 	return err
 }
 
-func addINIKey(section *ini.Section, names map[string]string, name string, value string) error {
+func (ie *iniEncoder) addKey(section *ini.Section, names map[string]string, name string, value string) error {
+	if _, err := section.NewKey(name, value); err != nil || ie.allowUnsafeEncoding {
+		return err
+	}
+	return checkINIKey(section.Name(), names, name, value)
+}
+
+// unsafeINIError is used for everything that SecurityAllowUnsafeEncoding allows.
+func unsafeINIError(format string, args ...interface{}) error {
+	return fmt.Errorf("%w; use --security-allow-unsafe-ini-encoding to write it anyway (unsafe for untrusted input)", fmt.Errorf(format, args...))
+}
+
+func checkINIKey(sectionName string, names map[string]string, name string, value string) error {
 	if strings.ContainsAny(name, "\r\n") {
-		return fmt.Errorf("cannot use %q as an INI key", name)
+		return unsafeINIError("cannot use %q as an INI key", name)
 	}
 	trimmedName := strings.TrimSpace(name)
 	// comments are not read back as keys, and the library numbers "-" keys
-	if trimmedName != "-" && !isINIComment(name) {
-		if existing, exists := names[trimmedName]; exists && existing != name {
-			return fmt.Errorf("cannot encode keys %q and %q as INI, as they would be read back as the same key", existing, name)
-		}
-		names[trimmedName] = name
+	if existing, exists := names[trimmedName]; exists && existing != name && trimmedName != "-" && !isINIComment(name) {
+		return unsafeINIError("cannot encode keys %q and %q as INI, as they would be read back as the same key", existing, name)
 	}
+	isFirstKey := len(names) == 0
+	names[trimmedName] = name
 
 	// some parsers treat a carriage return as a line break, but the library does not quote it like one
 	if strings.Contains(strings.TrimSuffix(strings.ReplaceAll(value, "\r\n", "\n"), "\r"), "\r") {
-		return fmt.Errorf("cannot encode the value of key %q as INI: it contains a carriage return without a line feed", name)
+		return unsafeINIError("cannot encode the value of key %q as INI: it contains a carriage return without a line feed", name)
 	}
 	valueToCheck := value
 	if lastLine := strings.LastIndex(value, "\n"); lastLine >= 0 {
 		// multiline values are written between triple quotes, and end at the first line that contains them
 		if strings.Contains(value[:lastLine], `"""`) {
-			return fmt.Errorf("cannot encode the value of key %q as INI: multiline values cannot contain triple quotes before the last line", name)
+			return unsafeINIError("cannot encode the value of key %q as INI: multiline values cannot contain triple quotes before the last line", name)
 		}
 		if isINIComment(name) {
-			return fmt.Errorf("cannot encode the value of key %q as INI: the key is read as a comment, so the value cannot have multiple lines", name)
+			return unsafeINIError("cannot encode the value of key %q as INI: the key is read as a comment, so the value cannot have multiple lines", name)
 		}
 		// the library takes quadratic time to read multiline values, and only the last line still needs checking
 		valueToCheck = "x" + value[lastLine:]
@@ -152,14 +166,13 @@ func addINIKey(section *ini.Section, names map[string]string, name string, value
 	// Section names have already been checked, and long ones would be slow to check again for every key. The default
 	// section has no header, so its first key is at the start of the file, where a byte order mark would be removed.
 	sectionToCheck := "s"
-	if section.Name() == ini.DefaultSection && len(section.Keys()) == 0 {
+	if sectionName == ini.DefaultSection && isFirstKey {
 		sectionToCheck = ini.DefaultSection
 	}
 	if !isReadBackCorrectly(sectionToCheck, name, valueToCheck) {
-		return fmt.Errorf("cannot encode key %q in section %q as INI, as it would not be read back correctly", name, section.Name())
+		return unsafeINIError("cannot encode key %q in section %q as INI, as it would not be read back correctly", name, sectionName)
 	}
-	_, err := section.NewKey(name, value)
-	return err
+	return nil
 }
 
 // checkINIKeysTogether finds keys that can be read back on their own, but not together with the keys and sections around
@@ -175,7 +188,7 @@ func checkINIKeysTogether(cfg *ini.File) error {
 			// The library joins the line after a trailing backslash, even if it is a comment. For a multiline value, that
 			// takes away its opening quotes, and the rest of its lines are read as keys and sections.
 			if continued && strings.Contains(value, "\n") {
-				return fmt.Errorf("cannot encode the value of key %q in section %q as INI: it has multiple lines, and the value before it ends in a backslash, which continues onto the next line", name, section.Name())
+				return unsafeINIError("cannot encode the value of key %q in section %q as INI: it has multiple lines, and the value before it ends in a backslash, which continues onto the next line", name, section.Name())
 			}
 			continued = (continued || !isINIComment(name)) && endsWithINIContinuation(value)
 
@@ -189,7 +202,7 @@ func checkINIKeysTogether(cfg *ini.File) error {
 			}
 			// INI allows a key and a section with the same name, so only names that change are a problem
 			if nameReadBack != name && nameReadBack != ini.DefaultSection && cfg.HasSection(nameReadBack) {
-				return fmt.Errorf("cannot encode key %q as INI, as it would be read back with the same name as section %q", name, nameReadBack)
+				return unsafeINIError("cannot encode key %q as INI, as it would be read back with the same name as section %q", name, nameReadBack)
 			}
 		}
 	}
