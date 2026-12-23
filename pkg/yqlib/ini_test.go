@@ -345,6 +345,17 @@ func TestINIEncoderRejectsUnsafeInput(t *testing.T) {
 		{`{DEFAULT: {a: good}, " a ": evil}`, `cannot encode keys "a" and " a " as INI`},
 		{`s: {a: good, " a ": evil}`, `cannot encode keys "a" and " a " as INI, as they would be read back as the same key`},
 		{`s: {"#k": "x\n[evil]\na=1\n#"}`, commentError},
+		{`s: {dir: 'C:\dir\', note: "x\n[evil]\nadmin = true\n#"}`, `cannot encode the value of key "note" in section "s" as INI: it has multiple lines, and the value before it ends in a backslash`},
+		{`{dir: 'C:\dir\', note: "x\nadmin = true\n#", t: {z: 1}}`, `cannot encode the value of key "note" in section "DEFAULT" as INI: it has multiple lines`},
+		{`s: {dir: 'C:\dir\', note: "line one\nline two"}`, `cannot encode the value of key "note" in section "s" as INI: it has multiple lines`},
+		{`s: {a: 'x\', b: 'y\', c: "x\ny"}`, `cannot encode the value of key "c" in section "s" as INI: it has multiple lines`},
+		{`s: {a: 'x\', "#b": 'y\', c: "x\ny"}`, `cannot encode the value of key "c" in section "s" as INI: it has multiple lines`},
+		{`s: {"-": 'x\', " -": "x\ny"}`, `cannot encode the value of key " -" in section "s" as INI: it has multiple lines`},
+		{`{" s": evil, s: {k: good}}`, `cannot encode key " s" as INI, as it would be read back with the same name as section "s"`},
+		{`{s: {k: good}, "s ": evil}`, `cannot encode key "s " as INI, as it would be read back with the same name as section "s"`},
+		{`{"-": v, "#1": {k: 1}}`, `cannot encode key "-" as INI, as it would be read back with the same name as section "#1"`},
+		{`{"-": v, " -": w, "#2": {k: 1}}`, `cannot encode key " -" as INI, as it would be read back with the same name as section "#2"`},
+		{`{s: {k: v}, "\uFEFFb": 2}`, `cannot encode key "\ufeffb" in section "DEFAULT"`},
 	} {
 		result, err := processFormatScenario(formatScenario{input: s.input}, NewYamlDecoder(ConfiguredYamlPreferences), NewINIEncoder())
 		if err == nil {
@@ -378,6 +389,16 @@ func TestINIEncoderKeepsOtherSpecialCharacters(t *testing.T) {
 		{`next: {next: "a\nb"}`, "[next]\nnext = \"\"\"a\nb\"\"\"\n"},
 		{`s: {"#k": 1, " #k": 2, "-": 1, " -": 2}`, "[s]\n#k  = 1\n #k = 2\n-   = 1\n -  = 2\n"},
 		{`{a: 1, s: {}}`, "a = 1\n\n[s]\n"},
+		{`s: {dir: 'C:\dir\', k: v, note: "a\nb"}`, "[s]\ndir  = C:\\dir\\\nk    = v\nnote = \"\"\"a\nb\"\"\"\n"},
+		{`{s: {dir: 'C:\dir\'}, t: {note: "a\nb"}}`, "[s]\ndir = C:\\dir\\\n\n[t]\nnote = \"\"\"a\nb\"\"\"\n"},
+		{`{dir: 'C:\dir\', t: {note: "a\nb"}}`, "dir = C:\\dir\\\n\n[t]\nnote = \"\"\"a\nb\"\"\"\n"},
+		{`s: {"#dir": 'C:\dir\', note: "a\nb"}`, "[s]\n#dir = C:\\dir\\\nnote = \"\"\"a\nb\"\"\"\n"},
+		{`s: {a: 'x\', "#b": y, note: "a\nb"}`, "[s]\na    = x\\\n#b   = y\nnote = \"\"\"a\nb\"\"\"\n"},
+		{`s: {dir: 'C:\#1\', note: "a\nb"}`, "[s]\ndir  = `C:\\#1\\`\nnote = \"\"\"a\nb\"\"\"\n"},
+		{`s: {dir: ' C:\dir\', note: "a\nb"}`, "[s]\ndir  = \" C:\\dir\\\"\nnote = \"\"\"a\nb\"\"\"\n"},
+		{`{s: 1, " DEFAULT": 2, " t": 3, s: {k: v}}`, "s        = 1\n DEFAULT = 2\n t       = 3\n\n[s]\nk = v\n"},
+		{`{"-": v, "#2": {k: 1}}`, "- = v\n\n[#2]\nk = 1\n"},
+		{`{a: 1, "\uFEFFb": 2}`, "a    = 1\n\ufeffb = 2\n"},
 	} {
 		result, err := processFormatScenario(formatScenario{input: s.input}, NewYamlDecoder(ConfiguredYamlPreferences), NewINIEncoder())
 		if err != nil {

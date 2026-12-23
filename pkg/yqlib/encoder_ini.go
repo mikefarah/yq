@@ -104,6 +104,10 @@ func (ie *iniEncoder) Encode(writer io.Writer, node *CandidateNode) error {
 		return fmt.Errorf("INI encoder supports only MappingNode at the root level, got %v", node.Kind)
 	}
 
+	if err := checkINIKeysTogether(cfg); err != nil {
+		return err
+	}
+
 	// Use a buffer to store the INI output as the library doesn't support direct io.Writer with indent.
 	var buffer bytes.Buffer
 	_, err := cfg.WriteToIndent(&buffer, ie.indentString)
@@ -148,7 +152,7 @@ func addINIKey(section *ini.Section, names map[string]string, name string, value
 	// Section names have already been checked, and long ones would be slow to check again for every key. The default
 	// section has no header, so its first key is at the start of the file, where a byte order mark would be removed.
 	sectionToCheck := "s"
-	if section.Name() == ini.DefaultSection {
+	if section.Name() == ini.DefaultSection && len(section.Keys()) == 0 {
 		sectionToCheck = ini.DefaultSection
 	}
 	if !isReadBackCorrectly(sectionToCheck, name, valueToCheck) {
@@ -156,6 +160,45 @@ func addINIKey(section *ini.Section, names map[string]string, name string, value
 	}
 	_, err := section.NewKey(name, value)
 	return err
+}
+
+// checkINIKeysTogether finds keys that can be read back on their own, but not together with the keys and sections around
+// them.
+func checkINIKeysTogether(cfg *ini.File) error {
+	for _, section := range cfg.Sections() {
+		// sections are separated by an empty line, which ends any continuation
+		continued := false
+		numberedKeys := 0
+		for _, key := range section.Keys() {
+			name, value := key.Name(), key.Value()
+
+			// The library joins the line after a trailing backslash, even if it is a comment. For a multiline value, that
+			// takes away its opening quotes, and the rest of its lines are read as keys and sections.
+			if continued && strings.Contains(value, "\n") {
+				return fmt.Errorf("cannot encode the value of key %q in section %q as INI: it has multiple lines, and the value before it ends in a backslash, which continues onto the next line", name, section.Name())
+			}
+			continued = (continued || !isINIComment(name)) && endsWithINIContinuation(value)
+
+			if section.Name() != ini.DefaultSection || isINIComment(name) {
+				continue
+			}
+			nameReadBack := strings.TrimSpace(name)
+			if nameReadBack == "-" {
+				numberedKeys++
+				nameReadBack = fmt.Sprintf("#%d", numberedKeys)
+			}
+			// INI allows a key and a section with the same name, so only names that change are a problem
+			if nameReadBack != name && nameReadBack != ini.DefaultSection && cfg.HasSection(nameReadBack) {
+				return fmt.Errorf("cannot encode key %q as INI, as it would be read back with the same name as section %q", name, nameReadBack)
+			}
+		}
+	}
+	return nil
+}
+
+// endsWithINIContinuation is true for values with a trailing backslash that the library writes without quotes.
+func endsWithINIContinuation(value string) bool {
+	return strings.HasSuffix(value, `\`) && !strings.ContainsAny(value, "\n`#;") && strings.TrimSpace(value) == value
 }
 
 // isINIComment is true for keys that are read back as comments, as the library only quotes keys with certain characters.
