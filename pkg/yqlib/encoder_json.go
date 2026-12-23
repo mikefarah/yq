@@ -5,8 +5,6 @@ package yqlib
 import (
 	"bytes"
 	"io"
-
-	"github.com/goccy/go-json"
 )
 
 type jsonEncoder struct {
@@ -51,22 +49,18 @@ func (je *jsonEncoder) encodeAfterAliasExpansionCheck(writer io.Writer, node *Ca
 		return writeString(writer, node.Value+"\n")
 	}
 
-	destination := writer
-	tempBuffer := bytes.NewBuffer(nil)
-	if je.prefs.ColorsEnabled {
-		destination = tempBuffer
-	}
-
-	var encoder = json.NewEncoder(destination)
-	encoder.SetEscapeHTML(false) // do not escape html chars e.g. &, <, >
-	encoder.SetIndent("", je.indentString)
-
-	err := encoder.Encode(node)
+	maxDepth, err := je.prefs.effectiveMaxDepth()
 	if err != nil {
 		return err
 	}
-	if je.prefs.ColorsEnabled {
-		return colorizeAndPrint(tempBuffer.Bytes(), writer)
+	output := new(bytes.Buffer)
+	if err := newJSONNodeWriter(output, je.indentString, maxDepth).writeChild(node, 0); err != nil {
+		return err
 	}
-	return nil
+	output.WriteByte('\n')
+	if je.prefs.ColorsEnabled {
+		return colorizeAndPrint(output.Bytes(), writer)
+	}
+	_, err = writer.Write(output.Bytes())
+	return err
 }

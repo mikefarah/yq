@@ -3,6 +3,7 @@ package yqlib
 import (
 	"container/list"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 )
@@ -329,7 +330,9 @@ func (n *CandidateNode) AddChildren(children []*CandidateNode) {
 }
 
 func (n *CandidateNode) GetValueRep() (interface{}, error) {
-	log.Debugf("GetValueRep for %v value: %v", n.GetNicePath(), n.Value)
+	if log.IsEnabledFor(slog.LevelDebug) {
+		log.Debugf("GetValueRep for %v value: %v", n.GetNicePath(), n.Value)
+	}
 	realTag := n.guessTagFromCustomType()
 
 	switch realTag {
