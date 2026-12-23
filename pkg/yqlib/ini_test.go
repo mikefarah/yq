@@ -5,6 +5,8 @@ package yqlib
 import (
 	"bufio"
 	"fmt"
+	"io"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -317,25 +319,32 @@ func TestINIPreserveQuotesScenarios(t *testing.T) {
 }
 
 func TestINIEncoderRejectsUnsafeInput(t *testing.T) {
+	const commentError = `cannot encode the value of key "#k" as INI: the key is read as a comment`
 	for _, s := range []struct{ input, expectedError string }{
 		{`"]\n[evil": {k: v}`, `cannot use "]\n[evil" as an INI section name`},
 		{`"a\rb": {k: v}`, `cannot use "a\rb" as an INI section name`},
 		{`s: {"a\nb": v}`, `cannot use "a\nb" as an INI key`},
 		{`"a\nb": v`, `cannot use "a\nb" as an INI key`},
 		{`s: {"[evil]": v}`, `cannot encode key "[evil]" in section "s"`},
-		{`s: {" [evil]": v}`, `cannot encode key "[evil]" in section "s"`},
+		{`s: {" [evil]": v}`, `cannot encode key " [evil]" in section "s"`},
 		{`"\uFEFF[evil]": v`, `cannot encode key "\ufeff[evil]" in section "DEFAULT"`},
-		{`s: {"[evil": v}`, `cannot encode as INI, as the result would not be valid: unclosed section`},
+		{`s: {"[evil": v}`, `cannot encode key "[evil" in section "s"`},
 		{"s: {'a`=b': v}", "cannot encode key \"a`=b\" in section \"s\""},
-		{`s: {k: "x\"\"\"\n[evil]\nk=1"}`, `cannot encode key "k" in section "s"`},
-		{`{s: {k: "x\"\"\"\n[t]\nz=1"}, t: {z: v}}`, `cannot encode key "k" in section "s"`},
-		{`s: {"#k": "x\nz=1\n#"}`, `cannot encode section "s" as INI, as other keys would be added to it`},
-		{`s: {k: '"""x'}`, `cannot encode as INI, as the result would not be valid: missing closing key quote`},
+		{`s: {k: "x\"\"\"\n[evil]\nk=1"}`, `cannot encode the value of key "k" as INI: multiline values cannot contain triple quotes`},
+		{`{s: {k: "x\n\"\"\"\n[t]\nz=1"}, t: {z: v}}`, `cannot encode the value of key "k" as INI: multiline values cannot contain triple quotes`},
+		{`s: {"#k": "x\nz=1\n#"}`, commentError},
+		{`s: {k: "x\r[evil]\rz=1"}`, `cannot encode the value of key "k" as INI: it contains a carriage return`},
+		{`s: {"#k": "x\r[evil]"}`, `cannot encode the value of key "#k" as INI: it contains a carriage return`},
+		{`s: {k: '"""x'}`, `cannot encode key "k" in section "s"`},
 		{`s: {a: '""x ', b: 1, c: 'z"""'}`, `cannot encode key "a" in section "s"`},
-		{`s: {"#k": "x\n- = evil\n#"}`, `cannot encode section "s" as INI, as other keys would be added to it`},
-		{"s: {'#k': \"x\\n`#z=q` = evil\\n#\"}", `cannot encode section "s" as INI, as other keys would be added to it`},
-		{`s: {"-": "a\"\"\"\n- = evil\n#"}`, `cannot encode key "#1" in section "s"`},
-		{`s: {"#k": "x\n[evil]\na=1\n#"}`, `cannot encode as INI, as section "evil" would be added`},
+		{`s: {"#k": "x\n- = evil\n#"}`, commentError},
+		{"s: {'#k': \"x\\n`#z=q` = evil\\n#\"}", commentError},
+		{`s: {"-": "a\"\"\"\n- = evil\n#"}`, `cannot encode the value of key "-" as INI: multiline values cannot contain triple quotes`},
+		{`s: {"#k": "x\nb = 1\n#", b: 1}`, commentError},
+		{`{" a ": good, DEFAULT: {a: evil}}`, `cannot encode keys " a " and "a" as INI`},
+		{`{DEFAULT: {a: good}, " a ": evil}`, `cannot encode keys "a" and " a " as INI`},
+		{`s: {a: good, " a ": evil}`, `cannot encode keys "a" and " a " as INI, as they would be read back as the same key`},
+		{`s: {"#k": "x\n[evil]\na=1\n#"}`, commentError},
 	} {
 		result, err := processFormatScenario(formatScenario{input: s.input}, NewYamlDecoder(ConfiguredYamlPreferences), NewINIEncoder())
 		if err == nil {
@@ -358,12 +367,16 @@ func TestINIEncoderKeepsOtherSpecialCharacters(t *testing.T) {
 		{`s: {" k ": v}`, "[s]\n k  = v\n"},
 		{`s: {k: "x\n[y]"}`, "[s]\nk = \"\"\"x\n[y]\"\"\"\n"},
 		{`{s: {k: 'C:\dir\'}, t: {z: 1}}`, "[s]\nk = C:\\dir\\\n\n[t]\nz = 1\n"},
+		{`s: {k: "a\r\nb", t: "c\r"}`, "[s]\nk = \"\"\"a\r\nb\"\"\"\nt = \"c\r\"\n"},
 		{`s: {k: 'x"""y'}`, "[s]\nk = x\"\"\"y\n"},
 		{`s: {k: '"""x"""'}`, "[s]\nk = \"\"\"x\"\"\"\n"},
 		{`s: {k: '"""x # y'}`, "[s]\nk = `\"\"\"x # y`\n"},
 		{`s: {k: "a\nb\"\"\"c"}`, "[s]\nk = \"\"\"a\nb\"\"\"c\"\"\"\n"},
 		{`s: {k: '"x"', q: "'x'", e: '""', b: ''}`, "[s]\nk = \"x\"\nq = 'x'\ne = \"\"\nb = \n"},
 		{`s: {k: '%(z)s', z: 1}`, "[s]\nk = %(z)s\nz = 1\n"},
+		{`s: {next: 'say "hi"', nextx: 'x"'}`, "[s]\nnext  = say \"hi\"\nnextx = x\"\n"},
+		{`next: {next: "a\nb"}`, "[next]\nnext = \"\"\"a\nb\"\"\"\n"},
+		{`s: {"#k": 1, " #k": 2, "-": 1, " -": 2}`, "[s]\n#k  = 1\n #k = 2\n-   = 1\n -  = 2\n"},
 		{`{a: 1, s: {}}`, "a = 1\n\n[s]\n"},
 	} {
 		result, err := processFormatScenario(formatScenario{input: s.input}, NewYamlDecoder(ConfiguredYamlPreferences), NewINIEncoder())
@@ -372,5 +385,23 @@ func TestINIEncoderKeepsOtherSpecialCharacters(t *testing.T) {
 			continue
 		}
 		test.AssertResultWithContext(t, s.expected, result, s.input)
+	}
+}
+
+func TestINIEncoderDoesNotReadLongValuesBack(t *testing.T) {
+	allocated := func(lines int) uint64 {
+		node := &CandidateNode{Kind: MappingNode}
+		node.AddKeyValueChild(createStringScalarNode("k"), createStringScalarNode(strings.Repeat("some text\n", lines)))
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		if err := NewINIEncoder().Encode(io.Discard, node); err != nil {
+			t.Fatal(err)
+		}
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	// reading the value back would copy it once per line, allocating over 300MB
+	if bytes := allocated(10_000); bytes > 20_000_000 {
+		t.Errorf("allocated %d bytes to encode 100KB", bytes)
 	}
 }

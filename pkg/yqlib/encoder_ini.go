@@ -6,8 +6,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"maps"
-	"slices"
+	"regexp"
 	"strings"
 
 	"github.com/go-ini/ini"
@@ -58,6 +57,8 @@ func (ie *iniEncoder) Encode(writer io.Writer, node *CandidateNode) error {
 		}
 
 		// Process the node's content.
+		// a root mapping called DEFAULT is the same section as the root scalars, so names are tracked by section name
+		sectionNames := map[string]map[string]string{ini.DefaultSection: {}}
 		for i := 0; i < len(node.Content); i += 2 {
 			keyNode := node.Content[i]
 			valueNode := node.Content[i+1]
@@ -66,12 +67,12 @@ func (ie *iniEncoder) Encode(writer io.Writer, node *CandidateNode) error {
 			switch valueNode.Kind {
 			case ScalarNode:
 				// Add key-value pair to the default section.
-				if err := addINIKey(defaultSection, key, valueNode.Value); err != nil {
+				if err := addINIKey(defaultSection, sectionNames[ini.DefaultSection], key, valueNode.Value); err != nil {
 					return err
 				}
 			case MappingNode:
 				// Create a new section for nested MappingNode.
-				if strings.ContainsAny(key, "\r\n") {
+				if strings.ContainsAny(key, "\r\n") || !isReadBackCorrectly(key, "", "") {
 					return fmt.Errorf("cannot use %q as an INI section name", key)
 				}
 				section, err := cfg.NewSection(key)
@@ -79,11 +80,16 @@ func (ie *iniEncoder) Encode(writer io.Writer, node *CandidateNode) error {
 					return err
 				}
 				// Process nested key-value pairs.
+				names, exists := sectionNames[key]
+				if !exists {
+					names = make(map[string]string)
+					sectionNames[key] = names
+				}
 				for j := 0; j < len(valueNode.Content); j += 2 {
 					nestedKeyNode := valueNode.Content[j]
 					nestedValueNode := valueNode.Content[j+1]
 					if nestedValueNode.Kind == ScalarNode {
-						if err := addINIKey(section, nestedKeyNode.Value, nestedValueNode.Value); err != nil {
+						if err := addINIKey(section, names, nestedKeyNode.Value, nestedValueNode.Value); err != nil {
 							return err
 						}
 					} else {
@@ -105,85 +111,121 @@ func (ie *iniEncoder) Encode(writer io.Writer, node *CandidateNode) error {
 		return err
 	}
 
-	if err := verifyINI(cfg, buffer.Bytes()); err != nil {
-		return err
-	}
-
 	// Write the buffer content to the provided writer.
 	_, err = writer.Write(buffer.Bytes())
 	return err
 }
 
-func addINIKey(section *ini.Section, name string, value string) error {
+func addINIKey(section *ini.Section, names map[string]string, name string, value string) error {
 	if strings.ContainsAny(name, "\r\n") {
 		return fmt.Errorf("cannot use %q as an INI key", name)
+	}
+	trimmedName := strings.TrimSpace(name)
+	// comments are not read back as keys, and the library numbers "-" keys
+	if trimmedName != "-" && !isINIComment(name) {
+		if existing, exists := names[trimmedName]; exists && existing != name {
+			return fmt.Errorf("cannot encode keys %q and %q as INI, as they would be read back as the same key", existing, name)
+		}
+		names[trimmedName] = name
+	}
+
+	// some parsers treat a carriage return as a line break, but the library does not quote it like one
+	if strings.Contains(strings.TrimSuffix(strings.ReplaceAll(value, "\r\n", "\n"), "\r"), "\r") {
+		return fmt.Errorf("cannot encode the value of key %q as INI: it contains a carriage return without a line feed", name)
+	}
+	valueToCheck := value
+	if lastLine := strings.LastIndex(value, "\n"); lastLine >= 0 {
+		// multiline values are written between triple quotes, and end at the first line that contains them
+		if strings.Contains(value[:lastLine], `"""`) {
+			return fmt.Errorf("cannot encode the value of key %q as INI: multiline values cannot contain triple quotes before the last line", name)
+		}
+		if isINIComment(name) {
+			return fmt.Errorf("cannot encode the value of key %q as INI: the key is read as a comment, so the value cannot have multiple lines", name)
+		}
+		// the library takes quadratic time to read multiline values, and only the last line still needs checking
+		valueToCheck = "x" + value[lastLine:]
+	}
+	// Section names have already been checked, and long ones would be slow to check again for every key. The default
+	// section has no header, so its first key is at the start of the file, where a byte order mark would be removed.
+	sectionToCheck := "s"
+	if section.Name() == ini.DefaultSection {
+		sectionToCheck = ini.DefaultSection
+	}
+	if !isReadBackCorrectly(sectionToCheck, name, valueToCheck) {
+		return fmt.Errorf("cannot encode key %q in section %q as INI, as it would not be read back correctly", name, section.Name())
 	}
 	_, err := section.NewKey(name, value)
 	return err
 }
 
-// verifyINI reads back what the INI library wrote. The library does not escape everything it writes, so some keys and
-// values would otherwise add, change or hide other keys and sections.
-func verifyINI(expected *ini.File, content []byte) error {
+// isINIComment is true for keys that are read back as comments, as the library only quotes keys with certain characters.
+func isINIComment(name string) bool {
+	name = strings.TrimSpace(name)
+	return (strings.HasPrefix(name, "#") || strings.HasPrefix(name, ";")) && !strings.ContainsAny(name, "\"=:`")
+}
+
+var plainININame = regexp.MustCompile(`^\w[\w .-]*$`)
+
+// isReadBackCorrectly writes a section or key on its own, followed by another key and section, and checks that all of
+// them can be read back. The INI library does not escape everything it writes, so some names and values would otherwise
+// add, change or hide other keys and sections. An empty name only checks the section.
+func isReadBackCorrectly(sectionName string, name string, value string) bool {
+	if plainININame.MatchString(sectionName) && (name == "" || plainININame.MatchString(name)) && !strings.ContainsAny(value, "\"`\n") {
+		return true
+	}
+	trimmedName := strings.TrimSpace(name)
+	nextName := "next"
+	for nextName == sectionName || nextName == trimmedName {
+		nextName += "x"
+	}
+	file := ini.Empty()
+	for _, key := range []struct{ section, name, value string }{
+		{sectionName, name, value},
+		{sectionName, nextName, "1"},
+		{nextName, nextName, "2"},
+	} {
+		section, err := file.NewSection(key.section)
+		if err == nil && key.name != "" {
+			_, err = section.NewKey(key.name, key.value)
+		}
+		if err != nil {
+			return false
+		}
+	}
+	var buffer bytes.Buffer
+	if _, err := file.WriteTo(&buffer); err != nil {
+		return false
+	}
 	// a trailing backslash only continues onto the next line in some parsers, and is common in Windows paths
-	actual, err := ini.LoadSources(ini.LoadOptions{IgnoreContinuation: true}, content)
-	if err != nil {
-		return fmt.Errorf("cannot encode as INI, as the result would not be valid: %w", err)
+	actual, err := ini.LoadSources(ini.LoadOptions{IgnoreContinuation: true}, buffer.Bytes())
+	if err != nil || len(actual.Sections()) != len(file.Sections()) || !actual.HasSection(sectionName) || !actual.HasSection(nextName) {
+		return false
 	}
 
-	actualSections := make(map[string]map[string]string)
-	for _, section := range actual.Sections() {
-		actualSections[section.Name()] = actualINIKeys(section)
+	expectedKeys := map[string]string{nextName: "1"}
+	switch {
+	case trimmedName == "-":
+		// the library numbers these keys
+		expectedKeys["#1"] = trimINIValue(value)
+	case name != "" && !isINIComment(name):
+		expectedKeys[trimmedName] = trimINIValue(value)
 	}
-	for _, section := range expected.Sections() {
-		actualKeys, exists := actualSections[section.Name()]
-		if !exists {
-			return fmt.Errorf("cannot encode section %q as INI, as it would not be read back correctly", section.Name())
-		}
-		expectedKeys := expectedINIKeys(section)
-		for _, name := range slices.Sorted(maps.Keys(expectedKeys)) {
-			actualValue, exists := actualKeys[name]
-			if !exists || actualValue != expectedKeys[name] {
-				return fmt.Errorf("cannot encode key %q in section %q as INI, as it would not be read back correctly", name, section.Name())
-			}
-		}
-		if len(actualKeys) != len(expectedKeys) {
-			return fmt.Errorf("cannot encode section %q as INI, as other keys would be added to it", section.Name())
-		}
-		delete(actualSections, section.Name())
-	}
-	if len(actualSections) > 0 {
-		added := slices.Sorted(maps.Keys(actualSections))
-		return fmt.Errorf("cannot encode as INI, as section %q would be added", added[0])
-	}
-	return nil
+	return hasINIKeys(actual.Section(sectionName), expectedKeys) &&
+		hasINIKeys(actual.Section(nextName), map[string]string{nextName: "2"})
 }
 
-// expectedINIKeys returns the keys and values that a section should have when it is read back: keys starting with # or ;
-// become comments unless the library quotes them, and "-" keys are numbered.
-func expectedINIKeys(section *ini.Section) map[string]string {
-	keys := make(map[string]string)
-	numbered := 0
-	for _, key := range section.Keys() {
-		name := strings.TrimSpace(key.Name())
-		isQuoted := strings.ContainsAny(name, "\"=:`")
-		if name == "-" {
-			numbered++
-			name = fmt.Sprintf("#%d", numbered)
-		} else if !isQuoted && (strings.HasPrefix(name, "#") || strings.HasPrefix(name, ";")) {
-			continue
+func hasINIKeys(section *ini.Section, expected map[string]string) bool {
+	keys := section.Keys()
+	if len(keys) != len(expected) {
+		return false
+	}
+	for _, key := range keys {
+		value, exists := expected[strings.TrimSpace(key.Name())]
+		if !exists || value != trimINIValue(key.Value()) {
+			return false
 		}
-		keys[name] = trimINIValue(key.Value())
 	}
-	return keys
-}
-
-func actualINIKeys(section *ini.Section) map[string]string {
-	keys := make(map[string]string)
-	for _, key := range section.Keys() {
-		keys[strings.TrimSpace(key.Name())] = trimINIValue(key.Value())
-	}
-	return keys
+	return true
 }
 
 // trimINIValue removes surrounding whitespace and quotes, which are not always kept when a value is read back.
