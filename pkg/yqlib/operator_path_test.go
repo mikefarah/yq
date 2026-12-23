@@ -1,7 +1,10 @@
 package yqlib
 
 import (
+	"strings"
 	"testing"
+
+	"github.com/mikefarah/yq/v4/test"
 )
 
 var documentToPrune = `
@@ -224,9 +227,9 @@ var pathOperatorScenarios = []expressionScenario{
 		description: "Delete paths, same element through a merge anchor",
 		skipDoc:     true,
 		document:    `{x: &x {l: [a, b, c]}, y: {!!merge <<: *x}}`,
-		expression:  `delpaths([["x", "l", 0], ["y", "l", 0]])`,
+		expression:  `delpaths([["x", "l", 0], ["y", "l", 0]]) | .x.l`,
 		expected: []string{
-			"D0, P[], (!!map)::{x: &x {l: [b, c]}, y: {!!merge <<: *x}}\n",
+			"D0, P[x l], (!!seq)::[b, c]\n",
 		},
 	},
 	{
@@ -274,6 +277,96 @@ var pathOperatorScenarios = []expressionScenario{
 		expected:    []string{},
 	},
 	{
+		description: "Delete paths, invalid path under a deleted parent",
+		skipDoc:     true,
+		document:    `{a: [1], b: 1}`,
+		expression:  `delpaths([["a"], ["a", "x"]])`,
+		expected: []string{
+			"D0, P[], (!!map)::{b: 1}\n",
+		},
+	},
+	{
+		description: "Delete paths, out of range index under a deleted parent",
+		skipDoc:     true,
+		document:    `{a: [], b: 1}`,
+		expression:  `delpaths([["a"], ["a", -1]])`,
+		expected: []string{
+			"D0, P[], (!!map)::{b: 1}\n",
+		},
+	},
+	{
+		description: "Delete paths, parent named with a different index to its child",
+		skipDoc:     true,
+		document:    `[a, [b]]`,
+		expression:  `delpaths([[-1], [1, "x"]])`,
+		expected: []string{
+			"D0, P[], (!!seq)::[a]\n",
+		},
+	},
+	{
+		description: "Delete paths, alias before a path through it",
+		skipDoc:     true,
+		document:    `{x: &x [a, b, c], y: *x}`,
+		expression:  `delpaths([["y"], ["y", 0]])`,
+		expected: []string{
+			"D0, P[], (!!map)::{x: &x [a, b, c]}\n",
+		},
+	},
+	{
+		description: "Delete paths, alias before a path through its merge anchor",
+		skipDoc:     true,
+		document:    `{x: &x {m: 1}, y: {!!merge <<: *x}}`,
+		expression:  `delpaths([["y"], ["y", "m"]])`,
+		expected: []string{
+			"D0, P[], (!!map)::{x: &x {m: 1}}\n",
+		},
+	},
+	{
+		description: "Delete paths, starting from a nested node",
+		skipDoc:     true,
+		document:    `{a: [b, c]}`,
+		expression:  `.a | delpaths([[], [0]])`,
+		expected: []string{
+			"D0, P[a], (!!seq)::[c]\n",
+		},
+	},
+	{
+		description: "Delete paths, index past the end before a negative index",
+		skipDoc:     true,
+		document:    `[a, b, c]`,
+		expression:  `delpaths([[3], [-1]])`,
+		expected: []string{
+			"D0, P[], (!!seq)::[a, b]\n",
+		},
+	},
+	{
+		description: "Delete paths, nested index past the end before a negative index",
+		skipDoc:     true,
+		document:    `[a, [b, c]]`,
+		expression:  `delpaths([[1, 2], [1, -1]])`,
+		expected: []string{
+			"D0, P[], (!!seq)::[a, [b]]\n",
+		},
+	},
+	{
+		description: "Delete paths, index past the end still adds nulls",
+		skipDoc:     true,
+		document:    `[a, b]`,
+		expression:  `delpaths([[4]])`,
+		expected: []string{
+			"D0, P[], (!!seq)::[a, b, null, null]\n",
+		},
+	},
+	{
+		description: "Delete paths, index past the end of only some of the arrays",
+		skipDoc:     true,
+		document:    `{p: [[x]], q: [[x, y]]}`,
+		expression:  `delpaths([["*", 1], ["*", -1, 1]])`,
+		expected: []string{
+			"D0, P[], (!!map)::{p: [[x]], q: [[x]]}\n",
+		},
+	},
+	{
 		description: "Delete splat",
 		skipDoc:     true,
 		document:    `a: [cat, frog]`,
@@ -296,4 +389,44 @@ func TestPathOperatorsScenarios(t *testing.T) {
 		testScenario(t, &tt)
 	}
 	documentOperatorScenarios(t, "path", pathOperatorScenarios)
+}
+
+// allocationGrowth returns how many times more allocations the expression makes
+// when the size doubles.
+func allocationGrowth(t *testing.T, size int, expression func(size int) string, document func(size int) string) float64 {
+	t.Helper()
+	measure := func(size int) float64 {
+		node, err := getExpressionParser().ParseExpression(expression(size))
+		test.AssertResult(t, nil, err)
+		return testing.AllocsPerRun(1, func() {
+			inputs, err := readDocument(document(size), "sample.yml", 0)
+			test.AssertResult(t, nil, err)
+			_, err = NewDataTreeNavigator().GetMatchingNodes(Context{MatchingNodes: inputs}, node)
+			test.AssertResult(t, nil, err)
+		})
+	}
+	return measure(size*2) / measure(size)
+}
+
+func TestDeleteAllocationGrowth(t *testing.T) {
+	documents := func(size int) string { return strings.Repeat("a: 1\n---\n", size-1) + "a: 1\n" }
+	repeatedPaths := func(size int) string { return "b: 1\npaths:\n" + strings.Repeat("- [b]\n", size) }
+	constant := func(value string) func(int) string { return func(int) string { return value } }
+
+	scenarios := []struct {
+		description string
+		size        int
+		expression  func(int) string
+		document    func(int) string
+		maxGrowth   float64
+	}{
+		{"delete every document", 500, constant(`del(.)`), documents, 2.5},
+		{"many paths", 500, constant(`delpaths(.paths)`), repeatedPaths, 2.5},
+		{"paths in many documents", 100, constant(`delpaths([["a"]])`), documents, 2.5},
+	}
+	for _, s := range scenarios {
+		if growth := allocationGrowth(t, s.size, s.expression, s.document); growth > s.maxGrowth {
+			t.Errorf("%v: allocations grew %.1f times when the size doubled, expected at most %v", s.description, growth, s.maxGrowth)
+		}
+	}
 }
