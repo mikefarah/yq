@@ -97,11 +97,14 @@ func (e *hclEvaluator) evaluate(expr hclsyntax.Expression) (cty.Value, bool, err
 		return value, !diags.HasErrors(), nil
 	}
 
+	if key, ok := expr.(*hclsyntax.ObjectConsKeyExpr); ok && hcl.ExprAsKeyword(key) == "" {
+		if _, isVariable := key.Wrapped.(*hclsyntax.ScopeTraversalExpr); !isVariable {
+			// nodes keep the type of the key, unlike objects that are evaluated
+			expr = key.Wrapped
+		}
+	}
 	// plain data never uses up the limit
 	plain := expr
-	if key, ok := expr.(*hclsyntax.ObjectConsKeyExpr); ok {
-		plain = key.Wrapped
-	}
 	for {
 		parentheses, ok := plain.(*hclsyntax.ParenthesesExpr)
 		if !ok {

@@ -361,6 +361,27 @@ func TestHclDecoderEvaluatesLongExpressions(t *testing.T) {
 	}
 }
 
+func TestHclDecoderKeepsTypesOfKeys(t *testing.T) {
+	for _, scenario := range []struct{ key, value, tag string }{
+		{`(1)`, "1", "!!int"},
+		{`(1 + 1)`, "2", "!!int"},
+		{`(-1.5)`, "-1.5", "!!float"},
+		{`(1 > 2)`, "false", "!!bool"},
+		{`"${1}"`, "1", "!!int"},
+		{`"1"`, "1", "!!str"},
+		{`a`, "a", "!!str"},
+		{`(var.a)`, "(var.a)", "!!str"},
+		{`var.a`, "var.a", "!!str"},
+	} {
+		node, err := getHclExpressionNode("{" + scenario.key + " = 1}")
+		if err != nil {
+			t.Fatal(err)
+		}
+		test.AssertResult(t, scenario.value, node.Content[0].Value)
+		test.AssertResult(t, scenario.tag, node.Content[0].Tag)
+	}
+}
+
 func TestHclDecoderNumberLength(t *testing.T) {
 	previous := ConfiguredHclPreferences
 	defer func() { ConfiguredHclPreferences = previous }()

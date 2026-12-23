@@ -767,6 +767,9 @@ func TestExpansionBytesFlagCoversAliasesAndINI(t *testing.T) {
 }
 
 func TestHclEvaluationLimitFlag(t *testing.T) {
+	if yqlib.NewHclDecoder() == nil {
+		t.Skip("no support for HCL input")
+	}
 	previousHcl := yqlib.ConfiguredHclPreferences
 	previousInputFormat, previousOutputFormat := inputFormat, outputFormat
 	defer func() {
