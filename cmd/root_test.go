@@ -27,6 +27,7 @@ func TestAliasExpansionLimitFlag(t *testing.T) {
 	}{
 		{"default", []string{"-o=json", "-I=0"}, "a: &a [x, y]\nb: *a\n", "{\"a\":[\"x\",\"y\"],\"b\":[\"x\",\"y\"]}\n", ""},
 		{"zero without aliases", []string{"-o=json", "-I=0", "--max-alias-expansion-nodes=0"}, "a: x\n", "{\"a\":\"x\"}\n", ""},
+		{"zero", []string{"-o=json", "--max-alias-expansion-nodes=0"}, "a: &a [x]\nb: *a\n", "", "YAML alias expansion exceeds limit of 0 nodes; use --max-alias-expansion-nodes=-1 to disable the limit (unsafe for untrusted input)"},
 		{"zero byte limit", []string{"-o=json", "--max-expansion-bytes=0"}, "a: &a [x]\nb: *a\n", "", "YAML alias expansion exceeds estimated scalar data limit of 0 bytes; use --max-expansion-bytes=-1 to disable the limit (unsafe for untrusted input)"},
 		{"lower byte limit", []string{"-o=json", "-I=0", "--max-expansion-bytes=1"}, "a: &a [x, y]\nb: *a\n", "", "YAML alias expansion exceeds estimated scalar data limit of 1 bytes; use --max-expansion-bytes=-1 to disable the limit (unsafe for untrusted input)"},
 		{"exact byte limit", []string{"-o=json", "-I=0", "--max-expansion-bytes=2"}, "a: &a [x, y]\nb: *a\n", "{\"a\":[\"x\",\"y\"],\"b\":[\"x\",\"y\"]}\n", ""},
@@ -79,6 +80,24 @@ func TestAliasExpansionLimitFlag(t *testing.T) {
 				t.Fatalf("expected output %q, got %q", scenario.expected, output.String())
 			}
 		})
+	}
+}
+
+func TestZeroLimitsWithReplacedSecurityPreferences(t *testing.T) {
+	previous := yqlib.ConfiguredSecurityPreferences
+	defer func() { yqlib.ConfiguredSecurityPreferences = previous }()
+
+	command := New()
+	yqlib.ConfiguredSecurityPreferences = yqlib.SecurityPreferences{}
+	if err := command.ParseFlags([]string{"--max-alias-expansion-nodes=0", "--max-expansion-bytes=0", "--max-array-padding-nodes=0"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := command.PersistentPreRunE(command, nil); err != nil {
+		t.Fatal(err)
+	}
+	prefs := yqlib.ConfiguredSecurityPreferences
+	if nodes, size, padding := prefs.EffectiveMaxAliasExpansionNodes(), prefs.EffectiveMaxExpansionBytes(), prefs.EffectiveMaxArrayPaddingNodes(); nodes != 0 || size != 0 || padding != 0 {
+		t.Fatalf("expected limits of 0, got %v, %v and %v", nodes, size, padding)
 	}
 }
 

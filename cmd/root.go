@@ -67,15 +67,11 @@ yq -P -oy sample.json
 
 		},
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			if cmd.Flags().Changed("max-alias-expansion-nodes") {
-				yqlib.ConfiguredSecurityPreferences.MaxAliasExpansionNodesSet = true
-			}
-			if cmd.Flags().Changed("max-expansion-bytes") {
-				yqlib.ConfiguredSecurityPreferences.MaxExpansionBytesSet = true
-			}
-			if cmd.Flags().Changed("max-array-padding-nodes") {
-				yqlib.ConfiguredSecurityPreferences.MaxArrayPaddingNodesSet = true
-			}
+			// already true by default, but a Go program may have replaced the preferences, and 0 must still mean 0
+			prefs := &yqlib.ConfiguredSecurityPreferences
+			prefs.MaxAliasExpansionNodesSet = prefs.MaxAliasExpansionNodesSet || cmd.Flags().Changed("max-alias-expansion-nodes")
+			prefs.MaxExpansionBytesSet = prefs.MaxExpansionBytesSet || cmd.Flags().Changed("max-expansion-bytes")
+			prefs.MaxArrayPaddingNodesSet = prefs.MaxArrayPaddingNodesSet || cmd.Flags().Changed("max-array-padding-nodes")
 			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxAliasExpansionNodes() < -1 {
 				return fmt.Errorf("--max-alias-expansion-nodes must be -1 or greater")
 			}
