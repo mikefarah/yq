@@ -564,7 +564,8 @@ func (he *hclEncoder) hclValueTokens(node *CandidateNode, inline bool) (hclwrite
 			}
 			delete(lastValue, key)
 			nameTokens := hclwrite.TokensForValue(cty.StringVal(key))
-			if hclsyntax.ValidIdentifier(key) {
+			// an unquoted "for" as the first key would start a for expression
+			if hclsyntax.ValidIdentifier(key) && (key != "for" || len(attrs) > 0) {
 				nameTokens = hclwrite.TokensForIdentifier(key)
 			}
 			// a block mapping only gets here when its keys stop it being written as a block

@@ -590,6 +590,13 @@ var hclFormatScenarios = []formatScenario{
 		scenarioType: "roundtrip-unquoted",
 	},
 	{
+		description:  "Roundtrip: quoted for as the first object key stays quoted",
+		skipDoc:      true,
+		input:        "o = {\n  \"for\" = 1\n  b = var.x\n}\n",
+		expected:     "o = {\n  \"for\" = 1\n  b = var.x\n}\n",
+		scenarioType: "roundtrip",
+	},
+	{
 		description:  "HCL roundtrip via YAML needs unquoted expressions",
 		skipDoc:      true,
 		input:        "sum: 1 + addend\nmessage: \"Hello, ${name}!\"\nshouty_message: upper(message)\n",
@@ -1084,6 +1091,29 @@ func TestHclEncoderDoesNotWarnForStringsTheFlagKeepsQuoted(t *testing.T) {
 
 	encodeHclForWarningTest(t, ConfiguredHclPreferences, "l: [upper(x)]\nb:\n  k: var.x\n")
 	test.AssertResult(t, false, showHclQuotedExpressionWarning)
+}
+
+func TestHclObjectKeysNamedForCanBeReadBack(t *testing.T) {
+	jsonPrefs := NewDefaultJsonPreferences()
+	jsonPrefs.Indent = 0
+	jsonPrefs.ColorsEnabled = false
+
+	for _, s := range []struct{ input, expected, readBack string }{
+		{`{"o":[{"for":1,"b":2}]}`, "o = [{\n  \"for\" = 1\n  b = 2\n}]\n", `{"o":[{"for":1,"b":2}]}`},
+		{`{"o":[{"b":1,"for":2}]}`, "o = [{\n  b = 1\n  for = 2\n}]\n", `{"o":[{"b":1,"for":2}]}`},
+		{`{"o":[{"for":1,"b":2,"for":3}]}`, "o = [{\n  \"for\" = 3\n  b = 2\n}]\n", `{"o":[{"for":3,"b":2}]}`},
+		{`{"o":[{"a":{"for":{"for":1}}}]}`, "o = [{\n  a = {\n    \"for\" = {\n      \"for\" = 1\n    }\n  }\n}]\n", `{"o":[{"a":{"for":{"for":1}}}]}`},
+		{`{"o":{"for":1,"x/y":2}}`, "o = {\n  \"for\" = 1\n  \"x/y\" = 2\n}\n", `{"o":{"for":1,"x/y":2}}`},
+		{`{"o":{"for":1,"b":2}}`, "o {\n  for = 1\n  b = 2\n}\n", `{"o":{"for":1,"b":2}}`},
+	} {
+		encoded, err := processFormatScenario(formatScenario{input: s.input}, NewJSONDecoder(), NewHclEncoder(ConfiguredHclPreferences))
+		test.AssertResult(t, nil, err)
+		test.AssertResult(t, s.expected, encoded)
+
+		readBack, err := processFormatScenario(formatScenario{input: encoded}, NewHclDecoder(), NewJSONEncoder(jsonPrefs))
+		test.AssertResult(t, nil, err)
+		test.AssertResult(t, s.readBack+"\n", readBack)
+	}
 }
 
 func TestHclEncoderLargeTemplateCandidates(t *testing.T) {
