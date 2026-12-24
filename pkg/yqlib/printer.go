@@ -27,9 +27,14 @@ type resultsPrinter struct {
 	treeNavigator     DataTreeNavigator
 	appendixReader    io.Reader
 	nulSepOutput      bool
+	aliasExpansion    *aliasExpansionBudget // when nil, each call to PrintResults has its own
 }
 
 func NewPrinter(encoder Encoder, printerWriter PrinterWriter) Printer {
+	return newResultsPrinter(encoder, printerWriter)
+}
+
+func newResultsPrinter(encoder Encoder, printerWriter PrinterWriter) *resultsPrinter {
 	return &resultsPrinter{
 		encoder:           encoder,
 		printerWriter:     printerWriter,
@@ -53,9 +58,16 @@ func (p *resultsPrinter) PrintedAnything() bool {
 	return p.printedMatches
 }
 
-func (p *resultsPrinter) printNode(node *CandidateNode, writer io.Writer) error {
+func (p *resultsPrinter) printNode(node *CandidateNode, writer io.Writer, aliasExpansionChecked bool) error {
 	p.printedMatches = p.printedMatches || (node.Tag != "!!null" &&
 		(node.Tag != "!!bool" || node.Value != "false"))
+	if aliasExpansionChecked {
+		if encoder, ok := p.encoder.(interface {
+			encodeAfterAliasExpansionCheck(io.Writer, *CandidateNode) error
+		}); ok {
+			return encoder.encodeAfterAliasExpansionCheck(writer, node)
+		}
+	}
 	return p.encoder.Encode(writer, node)
 }
 
@@ -77,10 +89,17 @@ func (p *resultsPrinter) PrintResults(matchingNodes *list.List) error {
 		return nil
 	}
 
-	if !p.encoder.CanHandleAliases() {
+	aliasExpansion := p.aliasExpansion
+	if aliasExpansion == nil {
+		aliasExpansion = &aliasExpansionBudget{}
+	}
+	shareAliasExpansionWithWriter(aliasExpansion, p.printerWriter)
+
+	aliasExpansionChecked := !p.encoder.CanHandleAliases()
+	if aliasExpansionChecked {
 		explodeOp := Operation{OperationType: explodeOpType}
 		explodeNode := ExpressionNode{Operation: &explodeOp}
-		context, err := p.treeNavigator.GetMatchingNodes(Context{MatchingNodes: matchingNodes}, &explodeNode)
+		context, err := p.treeNavigator.GetMatchingNodes(Context{MatchingNodes: matchingNodes, aliasExpansion: aliasExpansion}, &explodeNode)
 		if err != nil {
 			return err
 		}
@@ -123,7 +142,7 @@ func (p *resultsPrinter) PrintResults(matchingNodes *list.List) error {
 			return err
 		}
 
-		if err := p.printNode(mappedDoc, destination); err != nil {
+		if err := p.printNode(mappedDoc, destination, aliasExpansionChecked); err != nil {
 			return err
 		}
 

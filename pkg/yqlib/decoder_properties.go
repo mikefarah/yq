@@ -4,6 +4,7 @@ package yqlib
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -17,6 +18,9 @@ type propertiesDecoder struct {
 	finished bool
 	d        DataTreeNavigator
 	prefs    PropertiesPreferences
+
+	arrayPadding       *arrayPaddingBudget
+	sharedArrayPadding *arrayPaddingBudget
 }
 
 func NewPropertiesDecoder() Decoder {
@@ -26,7 +30,15 @@ func NewPropertiesDecoder() Decoder {
 func (dec *propertiesDecoder) Init(reader io.Reader) error {
 	dec.reader = reader
 	dec.finished = false
+	dec.arrayPadding = dec.sharedArrayPadding
+	if dec.arrayPadding == nil {
+		dec.arrayPadding = newDecodingArrayPaddingBudget()
+	}
 	return nil
+}
+
+func (dec *propertiesDecoder) shareArrayPadding(budget *arrayPaddingBudget) {
+	dec.sharedArrayPadding = budget
 }
 
 func parsePropKey(key string, prefs PropertiesPreferences) []interface{} {
@@ -117,7 +129,11 @@ func (dec *propertiesDecoder) applyProperty(context Context, properties *propert
 	propertyComments := properties.GetComments(key)
 	if len(propertyComments) > 0 {
 		err := dec.applyPropertyComments(context, path, propertyComments)
-		if err != nil {
+		var limitError *arrayPaddingLimitError
+		if errors.As(err, &limitError) {
+			return err
+		} else if err != nil {
+			// existing behaviour: skip the property when its comment cannot be applied
 			return nil
 		}
 	}
@@ -152,7 +168,7 @@ func (dec *propertiesDecoder) Decode() (*CandidateNode, error) {
 		Tag:  "!!map",
 	}
 
-	context := Context{}
+	context := Context{arrayPadding: dec.arrayPadding}
 	context = context.SingleChildContext(rootMap)
 
 	for _, key := range properties.Keys() {

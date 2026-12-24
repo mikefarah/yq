@@ -18,6 +18,7 @@ import (
 type hclDecoder struct {
 	file          *hcl.File
 	fileBytes     []byte
+	loopLimit     *hclLoopLimit
 	readAnything  bool
 	documentIndex uint
 }
@@ -113,12 +114,20 @@ func (dec *hclDecoder) Init(reader io.Reader) error {
 	if err != nil {
 		return err
 	}
+	if err := checkHclDepth(data, false); err != nil {
+		return err
+	}
+	maxLoopIterations, err := ConfiguredHclPreferences.effectiveMaxLoopIterations()
+	if err != nil {
+		return err
+	}
 	file, diags := hclsyntax.ParseConfig(data, "input.hcl", hcl.Pos{Line: 1, Column: 1})
 	if diags != nil && diags.HasErrors() {
 		return fmt.Errorf("hcl parse error: %w", diags)
 	}
 	dec.file = file
 	dec.fileBytes = data
+	dec.loopLimit = limitHclLoops(file.Body.(*hclsyntax.Body), maxLoopIterations)
 	dec.readAnything = false
 	dec.documentIndex = 0
 	return nil
@@ -157,7 +166,7 @@ func (dec *hclDecoder) Decode() (*CandidateNode, error) {
 			valNode.LineComment = lineComment
 		}
 
-		root.AddKeyValueChild(keyNode, valNode)
+		attachKeyValue(root, keyNode, valNode)
 	}
 
 	// process blocks
@@ -169,6 +178,10 @@ func (dec *hclDecoder) Decode() (*CandidateNode, error) {
 
 	for _, block := range body.Blocks {
 		addBlockToMapping(root, block, dec.fileBytes, blocksByType[block.Type] > 1)
+	}
+
+	if dec.loopLimit.err != nil {
+		return nil, dec.loopLimit.err
 	}
 
 	dec.documentIndex++
@@ -191,7 +204,7 @@ func hclBodyToNode(body *hclsyntax.Body, src []byte) *CandidateNode {
 			val.LineComment = lineComment
 		}
 
-		node.AddKeyValueChild(key, val)
+		attachKeyValue(node, key, val)
 	}
 
 	// Process nested blocks, counting blocks by type at THIS level
@@ -222,11 +235,14 @@ func addBlockToMapping(parent *CandidateNode, block *hclsyntax.Block, src []byte
 		}
 	}
 	if typeNode == nil {
-		_, typeNode = current.AddKeyValueChild(createStringScalarNode(block.Type), &CandidateNode{Kind: MappingNode})
+		typeNode = &CandidateNode{Kind: MappingNode}
+		attachKeyValue(current, createStringScalarNode(block.Type), typeNode)
 		// Mark the type node if there are multiple blocks of this type at this level
 		// This tells the encoder to emit them as separate blocks rather than consolidating them
 		if isMultipleBlocksOfType {
 			typeNode.EncodeHint = EncodeHintSeparateBlock
+		} else {
+			typeNode.EncodeHint = EncodeHintBlock
 		}
 	}
 	current = typeNode
@@ -241,14 +257,15 @@ func addBlockToMapping(parent *CandidateNode, block *hclsyntax.Block, src []byte
 			}
 		}
 		if next == nil {
-			_, next = current.AddKeyValueChild(createStringScalarNode(label), &CandidateNode{Kind: MappingNode})
+			next = &CandidateNode{Kind: MappingNode, EncodeHint: EncodeHintBlock}
+			attachKeyValue(current, createStringScalarNode(label), next)
 		}
 		current = next
 	}
 
 	// merge body attributes/blocks into the final mapping
 	for i := 0; i < len(bodyNode.Content); i += 2 {
-		current.AddKeyValueChild(bodyNode.Content[i], bodyNode.Content[i+1])
+		attachKeyValue(current, bodyNode.Content[i], bodyNode.Content[i+1])
 	}
 }
 
@@ -292,7 +309,7 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode 
 				_, val := it.Element()
 				// convert cty.Value to a node by wrapping in literal expr via string representation
 				child := convertCtyValueToNode(val)
-				seq.AddChild(child)
+				attachSequenceItem(seq, child)
 			}
 			return seq
 		case v.Type().IsMapType() || v.Type().IsObjectType():
@@ -302,7 +319,7 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode 
 				key, val := it.Element()
 				keyNode := convertCtyValueToNode(key)
 				valNode := convertCtyValueToNode(val)
-				m.AddKeyValueChild(keyNode, valNode)
+				attachKeyValue(m, keyNode, valNode)
 			}
 			return m
 		default:
@@ -315,7 +332,7 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode 
 		seq := &CandidateNode{Kind: SequenceNode}
 		for _, exprVal := range e.Exprs {
 			child := convertHclExprToNode(exprVal, src)
-			seq.AddChild(child)
+			attachSequenceItem(seq, child)
 		}
 		return seq
 	case *hclsyntax.ObjectConsExpr:
@@ -333,13 +350,13 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode 
 				if start >= 0 && end >= start && end <= len(src) {
 					keyNode := createStringScalarNode(strings.TrimSpace(string(src[start:end])))
 					valNode := convertHclExprToNode(item.ValueExpr, src)
-					m.AddKeyValueChild(keyNode, valNode)
+					attachKeyValue(m, keyNode, valNode)
 				}
 				continue
 			}
 			keyNode := convertCtyValueToNode(keyVal)
 			valNode := convertHclExprToNode(item.ValueExpr, src)
-			m.AddKeyValueChild(keyNode, valNode)
+			attachKeyValue(m, keyNode, valNode)
 		}
 		return m
 	case *hclsyntax.TemplateExpr:
@@ -360,7 +377,12 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode 
 				end := r.End.Byte
 				if start >= 0 && end >= start && end <= len(src) {
 					exprText := string(src[start:end])
-					parts = append(parts, "${"+exprText+"}")
+					if strings.HasPrefix(exprText, "%{") {
+						// template directives (e.g. %{ if }) cover their own source
+						parts = append(parts, exprText)
+					} else {
+						parts = append(parts, "${"+exprText+"}")
+					}
 				} else {
 					parts = append(parts, fmt.Sprintf("${%v}", p))
 				}
@@ -371,7 +393,24 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode 
 		// Set DoubleQuotedStyle for all templates (which includes all quoted strings in HCL)
 		// This ensures HCL roundtrips preserve quotes, and YAML properly quotes strings with ${}
 		node.Style = DoubleQuotedStyle
+		// Keep the source of every quoted string so escapes such as $${ are written back as they were
+		r := e.Range()
+		if r.Start.Byte >= 0 && r.End.Byte >= r.Start.Byte && r.End.Byte <= len(src) {
+			node.RawExpression = &RawExpression{Value: combined, Style: node.Style, Source: string(src[r.Start.Byte:r.End.Byte])}
+		}
 		return node
+	case *hclsyntax.TemplateWrapExpr:
+		// A quoted string holding only an interpolation, e.g. "${var.x}"
+		r := e.Range()
+		inner := e.Wrapped.Range()
+		if r.Start.Byte >= 0 && r.End.Byte <= len(src) && inner.Start.Byte >= r.Start.Byte && inner.End.Byte <= r.End.Byte {
+			value := "${" + string(src[inner.Start.Byte:inner.End.Byte]) + "}"
+			node := createScalarNode(value, value)
+			node.Style = DoubleQuotedStyle
+			node.RawExpression = &RawExpression{Value: value, Style: node.Style, Source: string(src[r.Start.Byte:r.End.Byte])}
+			return node
+		}
+		return createHclExpressionNode(fmt.Sprintf("%v", e))
 	case *hclsyntax.ScopeTraversalExpr:
 		// Simple identifier/traversal (e.g. unquoted string literal in HCL)
 		r := e.Range()
@@ -379,7 +418,7 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode 
 		end := r.End.Byte
 		if start >= 0 && end >= start && end <= len(src) {
 			text := strings.TrimSpace(string(src[start:end]))
-			return createStringScalarNode(text)
+			return createHclExpressionNode(text)
 		}
 		// Fallback to root name if source unavailable
 		if len(e.Traversal) > 0 {
@@ -395,13 +434,9 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode 
 		end := r.End.Byte
 		if start >= 0 && end >= start && end <= len(src) {
 			text := strings.TrimSpace(string(src[start:end]))
-			node := createStringScalarNode(text)
-			node.Style = 0
-			return node
+			return createHclExpressionNode(text)
 		}
-		node := createStringScalarNode(e.Name)
-		node.Style = 0
-		return node
+		return createHclExpressionNode(e.Name)
 	default:
 		// try to evaluate the expression (handles unary, binary ops, etc.)
 		val, diags := expr.Value(nil)
@@ -415,13 +450,18 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode 
 		end := r.End.Byte
 		if start >= 0 && end >= start && end <= len(src) {
 			text := string(src[start:end])
-			// Mark as unquoted expression so encoder emits without quoting
-			node := createStringScalarNode(text)
-			node.Style = 0
-			return node
+			return createHclExpressionNode(text)
 		}
 		return createStringScalarNode(fmt.Sprintf("%v", expr))
 	}
+}
+
+// createHclExpressionNode creates a plain string node for HCL expression source,
+// marked so the HCL encoder writes it back unquoted.
+func createHclExpressionNode(text string) *CandidateNode {
+	node := createStringScalarNode(text)
+	node.RawExpression = &RawExpression{Value: text, Style: node.Style, Source: text}
+	return node
 }
 
 func convertCtyValueToNode(v cty.Value) *CandidateNode {
@@ -450,7 +490,7 @@ func convertCtyValueToNode(v cty.Value) *CandidateNode {
 		it := v.ElementIterator()
 		for it.Next() {
 			_, val := it.Element()
-			seq.AddChild(convertCtyValueToNode(val))
+			attachSequenceItem(seq, convertCtyValueToNode(val))
 		}
 		return seq
 	case v.Type().IsMapType() || v.Type().IsObjectType():
@@ -460,7 +500,7 @@ func convertCtyValueToNode(v cty.Value) *CandidateNode {
 			key, val := it.Element()
 			keyNode := convertCtyValueToNode(key)
 			valNode := convertCtyValueToNode(val)
-			m.AddKeyValueChild(keyNode, valNode)
+			attachKeyValue(m, keyNode, valNode)
 		}
 		return m
 	default:

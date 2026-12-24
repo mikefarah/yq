@@ -91,7 +91,7 @@ var participleYqRules = []*participleYqRule{
 	{"Uri", `@uri`, encodeWithIndent(UriFormat, 0), 0},
 	{"SH", `@sh`, encodeWithIndent(ShFormat, 0), 0},
 
-	{"LoadXML", `load_?xml|xml_?load`, loadOp(NewXMLDecoder(ConfiguredXMLPreferences)), 0},
+	{"LoadXML", `load_?xml|xml_?load`, loadXMLOp(ConfiguredXMLPreferences), 0},
 
 	{"LoadBase64", `load_?base64`, loadOp(NewBase64Decoder()), 0},
 
@@ -120,6 +120,8 @@ var participleYqRules = []*participleYqRule{
 	simpleOp("match", matchOpType),
 	simpleOp("capture", captureOpType),
 	simpleOp("test", testOpType),
+	simpleOp("startswith", startsWithOpType),
+	simpleOp("endswith", endsWithOpType),
 
 	simpleOp("sort_?by", sortByOpType),
 	simpleOp("sort", sortOpType),
@@ -568,6 +570,13 @@ func decodeOp(format *Format) yqAction {
 func loadOp(decoder Decoder) yqAction {
 	prefs := loadPrefs{decoder}
 	return opTokenWithPrefs(loadOpType, nil, prefs)
+}
+
+// loadXMLOp creates a decoder for each expression, as decoders hold state that concurrent evaluations must not share.
+func loadXMLOp(prefs XmlPreferences) yqAction {
+	return func(rawToken lexer.Token) (*token, error) {
+		return loadOp(NewXMLDecoder(prefs))(rawToken)
+	}
 }
 
 func opToken(op *operationType) yqAction {

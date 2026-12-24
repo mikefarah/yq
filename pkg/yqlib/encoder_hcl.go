@@ -3,6 +3,7 @@
 package yqlib
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -79,7 +80,39 @@ func (he *hclEncoder) Encode(writer io.Writer, node *CandidateNode) error {
 func (he *hclEncoder) compactSpacing(input []byte) []byte {
 	// Use regex to replace multiple spaces before = with single space
 	re := regexp.MustCompile(`(\S)\s{2,}=`)
-	return re.ReplaceAll(input, []byte("$1 ="))
+	return []byte(transformOutsideHclStrings(string(input), func(segment string) string {
+		return re.ReplaceAllString(segment, "$1 =")
+	}))
+}
+
+// transformOutsideHclStrings applies transform to the parts of HCL source that are not
+// inside string literals or heredocs, so text-based post-processing never changes values.
+func transformOutsideHclStrings(source string, transform func(string) string) string {
+	tokens, diags := hclsyntax.LexConfig([]byte(source), "", hcl.InitialPos)
+	if diags.HasErrors() {
+		return transform(source)
+	}
+	var result strings.Builder
+	depth := 0
+	segmentStart := 0
+	for _, token := range tokens {
+		switch token.Type {
+		case hclsyntax.TokenOQuote, hclsyntax.TokenOHeredoc:
+			if depth == 0 {
+				result.WriteString(transform(source[segmentStart:token.Range.End.Byte]))
+				segmentStart = token.Range.End.Byte
+			}
+			depth++
+		case hclsyntax.TokenCQuote, hclsyntax.TokenCHeredoc:
+			depth--
+			if depth == 0 {
+				result.WriteString(source[segmentStart:token.Range.Start.Byte])
+				segmentStart = token.Range.Start.Byte
+			}
+		}
+	}
+	result.WriteString(transform(source[segmentStart:]))
+	return result.String()
 }
 
 // collectComments recursively collects comments from nodes for later injection
@@ -139,7 +172,7 @@ func (he *hclEncoder) injectComments(output []byte, commentMap map[string]string
 	// Root-level head comment (stored on the synthetic __root__/head path)
 	for path, comment := range commentMap {
 		if path == joinCommentPath("__root__", "head") {
-			trimmed := strings.TrimSpace(comment)
+			trimmed := hclCommentLines(comment)
 			if trimmed != "" && !strings.HasPrefix(result, trimmed) {
 				result = trimmed + "\n" + result
 			}
@@ -159,18 +192,36 @@ func (he *hclEncoder) injectComments(output []byte, commentMap map[string]string
 			continue
 		}
 
-		trimmed := strings.TrimSpace(comment)
+		trimmed := hclCommentLines(comment)
 		if trimmed == "" {
 			continue
 		}
 
-		re := regexp.MustCompile(`(?m)^(\s*)` + regexp.QuoteMeta(key) + `\s*=`)
-		if re.MatchString(result) {
-			result = re.ReplaceAllString(result, "$1"+trimmed+"\n$0")
-		}
+		re := regexp.MustCompile(`(?m)^([ \t]*)` + regexp.QuoteMeta(key) + `[ \t]*=`)
+		// indent every comment line like the attribute, and stop $ in comments expanding
+		replacement := strings.ReplaceAll(strings.ReplaceAll(trimmed, "$", "$$"), "\n", "\n${1}")
+		result = transformOutsideHclStrings(result, func(segment string) string {
+			return re.ReplaceAllString(segment, "${1}"+replacement+"\n$0")
+		})
 	}
 
 	return []byte(result)
+}
+
+// hclCommentLines makes sure every line of a comment is an HCL comment, so comment
+// text from other formats (e.g. multi-line properties comments) cannot emit HCL.
+func hclCommentLines(comment string) string {
+	comment = strings.ReplaceAll(comment, "\r\n", "\n")
+	comment = strings.ReplaceAll(comment, "\r", "\n")
+	lines := strings.Split(strings.TrimSpace(comment), "\n")
+	for i, line := range lines {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, "#") && !strings.HasPrefix(line, "//") {
+			line = "# " + line
+		}
+		lines[i] = line
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (he *hclEncoder) colorizeHcl(input []byte) []byte {
@@ -274,219 +325,364 @@ func (he *hclEncoder) colorizeHcl(input []byte) []byte {
 	return []byte(result.String())
 }
 
-// Helper runes for unquoted identifiers
-func isHCLIdentifierStart(r rune) bool {
-	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '_'
+type invalidHclIdentifierError struct {
+	name string
 }
 
-func isHCLIdentifierPart(r rune) bool {
-	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-'
+func (e *invalidHclIdentifierError) Error() string {
+	return fmt.Sprintf("cannot encode %q as an HCL attribute name or block type: it is not a valid HCL identifier", e.name)
 }
 
-func isValidHCLIdentifier(s string) bool {
-	if s == "" {
-		return false
+// validateHclIdentifier rejects attribute names and block types that hclwrite would
+// otherwise write verbatim, allowing them to inject arbitrary HCL.
+func validateHclIdentifier(name string) error {
+	if !hclsyntax.ValidIdentifier(name) {
+		return &invalidHclIdentifierError{name: name}
 	}
-	// HCL identifiers must start with a letter or underscore
-	// and contain only letters, digits, underscores, and hyphens
-	for i, r := range s {
-		if i == 0 {
-			if !isHCLIdentifierStart(r) {
-				return false
+	return nil
+}
+
+func appendHclBlock(body *hclwrite.Body, blockType string, labels []string) (*hclwrite.Block, error) {
+	if err := validateHclIdentifier(blockType); err != nil {
+		return nil, err
+	}
+	return body.AppendNewBlock(blockType, labels), nil
+}
+
+// hclExpressionTokens checks that src is exactly one valid HCL expression and returns it
+// as a single token, so it is written verbatim and can never add attributes or blocks.
+// Comments are only allowed in source read from HCL; elsewhere they would silently
+// change the value.
+func hclExpressionTokens(src string, allowComments bool) (hclwrite.Tokens, error) {
+	src = strings.TrimSpace(src)
+	// a trailing newline is needed to close heredocs
+	terminated := []byte(src + "\n")
+	if err := checkHclDepth(terminated, true); err != nil {
+		return nil, err
+	}
+	if _, diags := hclsyntax.ParseExpression(terminated, "", hcl.InitialPos); diags.HasErrors() {
+		return nil, fmt.Errorf("cannot encode %q as an HCL expression: %w", src, diags)
+	}
+	if !allowComments {
+		lexed, _ := hclsyntax.LexExpression(terminated, "", hcl.InitialPos)
+		for _, token := range lexed {
+			if token.Type == hclsyntax.TokenComment {
+				return nil, fmt.Errorf("cannot encode %q as an HCL expression: it contains a comment", src)
 			}
-			continue
-		}
-		if !isHCLIdentifierPart(r) {
-			return false
 		}
 	}
-	return true
+	file, diags := hclwrite.ParseConfig(append([]byte("expr = "), terminated...), "", hcl.InitialPos)
+	if diags.HasErrors() || file.Body().GetAttribute("expr") == nil || len(file.Body().Attributes()) != 1 || len(file.Body().Blocks()) != 0 {
+		return nil, fmt.Errorf("cannot encode %q as a single HCL expression", src)
+	}
+	return hclwrite.Tokens{{Type: hclsyntax.TokenIdent, Bytes: []byte(src), SpacesBefore: 1}}, nil
 }
 
-// tokensForRawHCLExpr produces a minimal token stream for a simple HCL expression so we can
-// write it without introducing quotes (e.g. function calls like upper(message)).
-func tokensForRawHCLExpr(expr string) (hclwrite.Tokens, error) {
-	var tokens hclwrite.Tokens
-	for i := 0; i < len(expr); {
-		ch := expr[i]
+// hclTemplateSource converts a string containing ${...} interpolations or %{...} directives
+// into a quoted HCL template, escaping everything outside them. It lexes the string once
+// with the HCL template lexer, so its cost is linear in the length of the string.
+func hclTemplateSource(value string) (string, error) {
+	tokens, _ := hclsyntax.LexTemplate([]byte(value), "", hcl.InitialPos)
+	var source strings.Builder
+	source.WriteByte('"')
+	depth := 0
+	sequenceStart := 0
+	hasInterpolation := false
+	for _, token := range tokens {
+		start, end := token.Range.Start.Byte, token.Range.End.Byte
 		switch {
-		case ch == ' ' || ch == '\t':
-			i++
-			continue
-		case isHCLIdentifierStart(rune(ch)):
-			start := i
-			i++
-			for i < len(expr) && isHCLIdentifierPart(rune(expr[i])) {
-				i++
+		case depth == 0 && (token.Type == hclsyntax.TokenTemplateInterp || token.Type == hclsyntax.TokenTemplateControl):
+			depth = 1
+			sequenceStart = start
+		case depth == 0 && token.Type == hclsyntax.TokenEOF:
+		case depth == 0:
+			source.WriteString(escapeHclTemplateLiteral(value[start:end]))
+		case token.Type == hclsyntax.TokenTemplateInterp || token.Type == hclsyntax.TokenTemplateControl:
+			depth++
+		case token.Type == hclsyntax.TokenTemplateSeqEnd:
+			depth--
+			if depth == 0 {
+				source.WriteString(value[sequenceStart:end])
+				hasInterpolation = true
 			}
-			tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(expr[start:i])})
-			continue
-		case ch >= '0' && ch <= '9':
-			start := i
-			i++
-			for i < len(expr) && ((expr[i] >= '0' && expr[i] <= '9') || expr[i] == '.') {
-				i++
-			}
-			tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenNumberLit, Bytes: []byte(expr[start:i])})
-			continue
-		case ch == '(':
-			tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenOParen, Bytes: []byte{'('}})
-		case ch == ')':
-			tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenCParen, Bytes: []byte{')'}})
-		case ch == ',':
-			tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenComma, Bytes: []byte{','}})
-		case ch == '.':
-			tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenDot, Bytes: []byte{'.'}})
-		case ch == '+':
-			tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenPlus, Bytes: []byte{'+'}})
-		case ch == '-':
-			tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenMinus, Bytes: []byte{'-'}})
-		case ch == '*':
-			tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenStar, Bytes: []byte{'*'}})
-		case ch == '/':
-			tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenSlash, Bytes: []byte{'/'}})
-		default:
-			return nil, fmt.Errorf("unsupported character %q in raw HCL expression", ch)
 		}
-		i++
 	}
-	return tokens, nil
+	if depth != 0 {
+		return "", fmt.Errorf("cannot encode %q as an HCL template: unclosed or invalid interpolation", value)
+	}
+	if !hasInterpolation {
+		return "", fmt.Errorf("cannot encode %q as an HCL template: it has no interpolation", value)
+	}
+	source.WriteByte('"')
+	return source.String(), nil
+}
+
+func escapeHclTemplateLiteral(literal string) string {
+	tokens := hclwrite.TokensForValue(cty.StringVal(literal))
+	// strip the opening and closing quote tokens
+	return string(tokens[1 : len(tokens)-1].Bytes())
+}
+
+var showHclQuotedExpressionWarning = true
+
+// hclMaxWarningCheckLength limits the strings parsed only to decide whether to warn, as
+// HCL template parsing is slow for very large strings.
+const hclMaxWarningCheckLength = 4096
+
+var showHclObjectFallbackWarning = true
+
+// hclCandidateExpressionSource returns the HCL source a string would have been written
+// as before strings were quoted by default: plain and literal strings as expressions,
+// and double-quoted strings containing ${...} or %{...} as templates.
+func hclCandidateExpressionSource(valueNode *CandidateNode) (string, bool) {
+	switch {
+	case valueNode.Style == 0 || valueNode.Style&LiteralStyle != 0:
+		return valueNode.Value, true
+	case valueNode.Style&DoubleQuotedStyle != 0 && (strings.Contains(valueNode.Value, "${") || strings.Contains(valueNode.Value, "%{")):
+		template, err := hclTemplateSource(valueNode.Value)
+		if err != nil {
+			log.Debugf("writing %q as a quoted string: %v", valueNode.Value, err)
+			return "", false
+		}
+		return template, true
+	}
+	return "", false
+}
+
+// rawHclExpressionTokens returns the tokens to write unquoted for a string scalar, or
+// false if it must be written as a quoted string literal. Expressions read by the HCL
+// decoder are written raw while their value and style are unchanged. Other strings are
+// only written raw when SecurityAllowUnquotedExpressions is set and they are valid HCL
+// expressions or templates.
+func (he *hclEncoder) rawHclExpressionTokens(valueNode *CandidateNode) (hclwrite.Tokens, bool, error) {
+	if raw := valueNode.RawExpression; raw != nil && raw.Value == valueNode.Value && raw.Style == valueNode.Style {
+		tokens, err := hclExpressionTokens(raw.Source, true)
+		return tokens, err == nil, err
+	}
+
+	// Without the flag, expression parsing is only needed to decide whether to warn. Bare
+	// identifiers such as prod or us-east-1 are almost always meant as strings, so don't warn.
+	if !he.prefs.SecurityAllowUnquotedExpressions && (!showHclQuotedExpressionWarning ||
+		len(valueNode.Value) > hclMaxWarningCheckLength ||
+		hclsyntax.ValidIdentifier(strings.TrimSpace(valueNode.Value))) {
+		return nil, false, nil
+	}
+
+	source, ok := hclCandidateExpressionSource(valueNode)
+	if !ok {
+		return nil, false, nil
+	}
+	tokens, err := hclExpressionTokens(source, false)
+	if err != nil {
+		log.Debugf("writing %q as a quoted string: %v", valueNode.Value, err)
+		return nil, false, nil
+	}
+	if !he.prefs.SecurityAllowUnquotedExpressions {
+		if showHclQuotedExpressionWarning {
+			log.Warningf("HCL output: writing %q as a quoted string rather than an HCL expression, as it was not read unchanged from HCL input. "+
+				"If the input is trusted, use --security-allow-unquoted-hcl-expressions to write such strings as expressions. Further warnings are suppressed.", valueNode.Value)
+			showHclQuotedExpressionWarning = false
+		}
+		return nil, false, nil
+	}
+	return tokens, true, nil
+}
+
+// terminateHeredoc adds the newline that must follow a heredoc's closing marker when an
+// expression ending in a heredoc is followed by more of a tuple or object.
+func terminateHeredoc(node *CandidateNode, tokens hclwrite.Tokens) hclwrite.Tokens {
+	if node.Kind != ScalarNode {
+		// sequences and mappings end with a bracket, and checking them again at every level would be slow
+		return tokens
+	}
+	source := string(tokens.Bytes())
+	if !strings.Contains(source, "<<") {
+		return tokens
+	}
+	lexed, _ := hclsyntax.LexExpression([]byte(source+"\n"), "", hcl.InitialPos)
+	for i := len(lexed) - 1; i >= 0; i-- {
+		switch lexed[i].Type {
+		case hclsyntax.TokenEOF, hclsyntax.TokenNewline:
+			continue
+		case hclsyntax.TokenCHeredoc:
+			return append(tokens, &hclwrite.Token{Type: hclsyntax.TokenNewline, Bytes: []byte("\n")})
+		}
+		break
+	}
+	return tokens
+}
+
+// hclValueTokens encodes a node as an HCL attribute value, writing nested mappings and
+// sequences as objects and tuples so that raw expressions and key order are kept.
+func (he *hclEncoder) hclValueTokens(node *CandidateNode) (hclwrite.Tokens, error) {
+	switch node.Kind {
+	case ScalarNode:
+		if node.Tag == "!!str" {
+			tokens, raw, err := he.rawHclExpressionTokens(node)
+			if err != nil {
+				return nil, err
+			}
+			if raw {
+				return tokens, nil
+			}
+		}
+		ctyValue, err := nodeToCtyValue(node)
+		if err != nil {
+			return nil, err
+		}
+		return hclwrite.TokensForValue(ctyValue), nil
+	case SequenceNode:
+		elems := make([]hclwrite.Tokens, 0, len(node.Content))
+		for _, child := range node.Content {
+			tokens, err := he.hclValueTokens(child)
+			if err != nil {
+				return nil, err
+			}
+			elems = append(elems, terminateHeredoc(child, tokens))
+		}
+		return hclwrite.TokensForTuple(elems), nil
+	case MappingNode:
+		if len(node.Content) == 0 {
+			return hclwrite.TokensForValue(cty.EmptyObjectVal), nil
+		}
+		// a repeated key (e.g. from JSON) is written once, where it first appears, with its last
+		// value, as HCL objects need unique keys (matching how block attributes are replaced)
+		lastValue := make(map[string]*CandidateNode, len(node.Content)/2)
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			lastValue[node.Content[i].Value] = node.Content[i+1]
+		}
+		attrs := make([]hclwrite.ObjectAttrTokens, 0, len(lastValue))
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			key := node.Content[i].Value
+			value, pending := lastValue[key]
+			if !pending {
+				continue
+			}
+			delete(lastValue, key)
+			nameTokens := hclwrite.TokensForValue(cty.StringVal(key))
+			// an unquoted "for" as the first key would start a for expression
+			if hclsyntax.ValidIdentifier(key) && (key != "for" || len(attrs) > 0) {
+				nameTokens = hclwrite.TokensForIdentifier(key)
+			}
+			valueTokens, err := he.hclValueTokens(value)
+			if err != nil {
+				return nil, err
+			}
+			attrs = append(attrs, hclwrite.ObjectAttrTokens{Name: nameTokens, Value: terminateHeredoc(value, valueTokens)})
+		}
+		return hclwrite.TokensForObject(attrs), nil
+	case AliasNode:
+		return nil, fmt.Errorf("HCL encoder does not support aliases")
+	default:
+		return nil, fmt.Errorf("unsupported node kind: %v", node.Kind)
+	}
 }
 
 // encodeAttribute encodes a value as an HCL attribute
 func (he *hclEncoder) encodeAttribute(body *hclwrite.Body, key string, valueNode *CandidateNode) error {
-	if valueNode.Kind == ScalarNode && valueNode.Tag == "!!str" {
-		// Handle unquoted expressions (as-is, without quotes)
-		if valueNode.Style == 0 {
-			tokens, err := tokensForRawHCLExpr(valueNode.Value)
-			if err != nil {
-				return err
-			}
-			body.SetAttributeRaw(key, tokens)
-			return nil
-		}
-		if valueNode.Style&LiteralStyle != 0 {
-			tokens, err := tokensForRawHCLExpr(valueNode.Value)
-			if err != nil {
-				return err
-			}
-			body.SetAttributeRaw(key, tokens)
-			return nil
-		}
-		// Check if template with interpolation
-		if valueNode.Style&DoubleQuotedStyle != 0 && strings.Contains(valueNode.Value, "${") {
-			return he.encodeTemplateAttribute(body, key, valueNode.Value)
-		}
-		// Check if unquoted identifier
-		if isValidHCLIdentifier(valueNode.Value) && valueNode.Style == 0 {
-			traversal := hcl.Traversal{
-				hcl.TraverseRoot{Name: valueNode.Value},
-			}
-			body.SetAttributeTraversal(key, traversal)
-			return nil
-		}
+	if err := validateHclIdentifier(key); err != nil {
+		return err
 	}
-	// Default: use cty.Value for quoted strings and all other types
-	ctyValue, err := nodeToCtyValue(valueNode)
+	tokens, err := he.hclValueTokens(valueNode)
 	if err != nil {
 		return err
 	}
-	body.SetAttributeValue(key, ctyValue)
-	return nil
-}
-
-// encodeTemplateAttribute encodes a template string with ${} interpolations
-func (he *hclEncoder) encodeTemplateAttribute(body *hclwrite.Body, key string, templateStr string) error {
-	tokens := hclwrite.Tokens{
-		{Type: hclsyntax.TokenOQuote, Bytes: []byte{'"'}},
-	}
-
-	for i := 0; i < len(templateStr); i++ {
-		if i < len(templateStr)-1 && templateStr[i] == '$' && templateStr[i+1] == '{' {
-			// Start of template interpolation
-			tokens = append(tokens, &hclwrite.Token{
-				Type:  hclsyntax.TokenTemplateInterp,
-				Bytes: []byte("${"),
-			})
-			i++ // skip the '{'
-			// Find the matching '}'
-			start := i + 1
-			depth := 1
-			for i++; i < len(templateStr) && depth > 0; i++ {
-				switch templateStr[i] {
-				case '{':
-					depth++
-				case '}':
-					depth--
-				}
-			}
-			i-- // back up to the '}'
-			interpExpr := templateStr[start:i]
-			tokens = append(tokens, &hclwrite.Token{
-				Type:  hclsyntax.TokenIdent,
-				Bytes: []byte(interpExpr),
-			})
-			tokens = append(tokens, &hclwrite.Token{
-				Type:  hclsyntax.TokenTemplateSeqEnd,
-				Bytes: []byte("}"),
-			})
-		} else {
-			// Regular character
-			tokens = append(tokens, &hclwrite.Token{
-				Type:  hclsyntax.TokenQuotedLit,
-				Bytes: []byte{templateStr[i]},
-			})
-		}
-	}
-	tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenCQuote, Bytes: []byte{'"'}})
 	body.SetAttributeRaw(key, tokens)
 	return nil
 }
 
+// hasHclBlocks reports whether a node holds blocks read from HCL, which would silently
+// change meaning if written as an object.
+func hasHclBlocks(node *CandidateNode) bool {
+	if node.EncodeHint == EncodeHintBlock {
+		return true
+	}
+	for _, child := range node.Content {
+		if hasHclBlocks(child) {
+			return true
+		}
+	}
+	return false
+}
+
 // encodeBlockIfMapping attempts to encode a value as a block. Returns true if it was encoded as a block.
-func (he *hclEncoder) encodeBlockIfMapping(body *hclwrite.Body, key string, valueNode *CandidateNode) bool {
+// A mapping of plain data with keys that cannot be written as HCL identifiers is left to be
+// written as an object attribute, with quoted keys, instead.
+func (he *hclEncoder) encodeBlockIfMapping(body *hclwrite.Body, key string, valueNode *CandidateNode) (bool, error) {
 	if valueNode.Kind != MappingNode || valueNode.Style == FlowStyle {
-		return false
+		return false, nil
 	}
 
+	scratch := hclwrite.NewEmptyFile().Body()
+	handled, err := he.encodeBlock(scratch, key, valueNode)
+	var identifierErr *invalidHclIdentifierError
+	if errors.As(err, &identifierErr) && hclsyntax.ValidIdentifier(key) && !hasHclBlocks(valueNode) {
+		if showHclObjectFallbackWarning {
+			log.Warningf("HCL output: writing %q as an object attribute rather than a block, as it contains a key (%q) that is not a valid HCL identifier. Further warnings are suppressed.", key, identifierErr.name)
+			showHclObjectFallbackWarning = false
+		}
+		return false, nil
+	}
+	if err != nil || !handled {
+		return handled, err
+	}
+	for _, block := range scratch.Blocks() {
+		body.AppendBlock(block)
+	}
+	return true, nil
+}
+
+func (he *hclEncoder) encodeBlock(body *hclwrite.Body, key string, valueNode *CandidateNode) (bool, error) {
 	// If EncodeHintSeparateBlock is set, emit children as separate blocks regardless of label extraction
 	if valueNode.EncodeHint == EncodeHintSeparateBlock {
-		if handled, _ := he.encodeMappingChildrenAsBlocks(body, key, valueNode); handled {
-			return true
+		if handled, err := he.encodeMappingChildrenAsBlocks(body, key, valueNode); err != nil || handled {
+			return handled, err
 		}
 	}
 
 	// Try to extract block labels from a single-entry mapping chain
-	if labels, bodyNode, ok := extractBlockLabels(valueNode); ok {
+	if labels, bodyNode, ok := extractBlockLabels(valueNode); ok && hclKeysAreIdentifiers(bodyNode) {
 		if len(labels) > 1 && mappingChildrenAllMappings(bodyNode) {
 			primaryLabels := labels[:len(labels)-1]
 			nestedType := labels[len(labels)-1]
-			block := body.AppendNewBlock(key, primaryLabels)
-			if handled, err := he.encodeMappingChildrenAsBlocks(block.Body(), nestedType, bodyNode); err == nil && handled {
-				return true
+			block, err := appendHclBlock(body, key, primaryLabels)
+			if err != nil {
+				return true, err
 			}
-			if err := he.encodeNodeAttributes(block.Body(), bodyNode); err == nil {
-				return true
+			if handled, err := he.encodeMappingChildrenAsBlocks(block.Body(), nestedType, bodyNode); err != nil || handled {
+				return true, err
 			}
+			return true, he.encodeNodeAttributes(block.Body(), bodyNode)
 		}
-		block := body.AppendNewBlock(key, labels)
-		if err := he.encodeNodeAttributes(block.Body(), bodyNode); err == nil {
-			return true
+		block, err := appendHclBlock(body, key, labels)
+		if err != nil {
+			return true, err
 		}
+		return true, he.encodeNodeAttributes(block.Body(), bodyNode)
 	}
 
 	// If all child values are mappings, treat each child key as a labelled instance of this block type
-	if handled, _ := he.encodeMappingChildrenAsBlocks(body, key, valueNode); handled {
-		return true
+	if handled, err := he.encodeMappingChildrenAsBlocks(body, key, valueNode); err != nil || handled {
+		return handled, err
 	}
 
 	// No labels detected, render as unlabelled block
-	block := body.AppendNewBlock(key, nil)
-	if err := he.encodeNodeAttributes(block.Body(), valueNode); err == nil {
-		return true
+	block, err := appendHclBlock(body, key, nil)
+	if err != nil {
+		return true, err
 	}
+	return true, he.encodeNodeAttributes(block.Body(), valueNode)
+}
 
-	return false
+// hclKeysAreIdentifiers reports whether a mapping can be a block body, rather than
+// needing to be written as an object with quoted keys.
+func hclKeysAreIdentifiers(node *CandidateNode) bool {
+	for i := 0; i < len(node.Content); i += 2 {
+		if !hclsyntax.ValidIdentifier(node.Content[i].Value) {
+			return false
+		}
+	}
+	return true
 }
 
 // encodeNode encodes a CandidateNode directly to HCL, preserving style information
@@ -494,23 +690,7 @@ func (he *hclEncoder) encodeNode(body *hclwrite.Body, node *CandidateNode) error
 	if node.Kind != MappingNode {
 		return fmt.Errorf("HCL encoder expects a mapping at the root level, got %v", kindToString(node.Kind))
 	}
-
-	for i := 0; i < len(node.Content); i += 2 {
-		keyNode := node.Content[i]
-		valueNode := node.Content[i+1]
-		key := keyNode.Value
-
-		// Render as block or attribute depending on value type
-		if he.encodeBlockIfMapping(body, key, valueNode) {
-			continue
-		}
-
-		// Render as attribute: key = value
-		if err := he.encodeAttribute(body, key, valueNode); err != nil {
-			return err
-		}
-	}
-	return nil
+	return he.encodeNodeAttributes(body, node)
 }
 
 // mappingChildrenAllMappings reports whether all values in a mapping node are non-flow mappings.
@@ -541,6 +721,9 @@ func (he *hclEncoder) encodeMappingChildrenAsBlocks(body *hclwrite.Body, blockTy
 	// This allows the encoder to respect the original block structure preserved by the decoder
 	if valueNode.EncodeHint != EncodeHintSeparateBlock {
 		return false, nil
+	}
+	if err := validateHclIdentifier(blockType); err != nil {
+		return true, err
 	}
 
 	for i := 0; i < len(valueNode.Content); i += 2 {
@@ -595,7 +778,9 @@ func (he *hclEncoder) encodeNodeAttributes(body *hclwrite.Body, node *CandidateN
 		key := keyNode.Value
 
 		// Render as block or attribute depending on value type
-		if he.encodeBlockIfMapping(body, key, valueNode) {
+		if handled, err := he.encodeBlockIfMapping(body, key, valueNode); err != nil {
+			return err
+		} else if handled {
 			continue
 		}
 
@@ -616,12 +801,12 @@ func extractBlockLabels(node *CandidateNode) ([]string, *CandidateNode, bool) {
 	for current != nil && current.Kind == MappingNode && len(current.Content) == 2 {
 		keyNode := current.Content[0]
 		valNode := current.Content[1]
-		if valNode.Kind != MappingNode {
+		if valNode.Kind != MappingNode || valNode.Style == FlowStyle {
 			break
 		}
 		labels = append(labels, keyNode.Value)
 		// If the child is itself a single mapping entry with a mapping value, keep descending.
-		if len(valNode.Content) == 2 && valNode.Content[1].Kind == MappingNode {
+		if len(valNode.Content) == 2 && valNode.Content[1].Kind == MappingNode && valNode.Content[1].Style != FlowStyle {
 			current = valNode
 			continue
 		}

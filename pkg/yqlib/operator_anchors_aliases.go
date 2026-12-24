@@ -7,6 +7,148 @@ import (
 
 var showMergeAnchorToSpecWarning = true
 
+type aliasExpansionSize struct {
+	nodes         uint64
+	expanded      uint64
+	scalarBytes   uint64
+	expandedBytes uint64
+	hasAliases    bool
+}
+
+// aliasExpansionBudget tracks the alias expansion of a whole evaluation, or of printing its
+// results, so that expanding many nodes one at a time cannot add up to a huge document.
+type aliasExpansionBudget struct {
+	usedNodes uint64
+	usedBytes uint64
+}
+
+func (n *Context) aliasExpansionBudget() *aliasExpansionBudget {
+	if n.aliasExpansion == nil {
+		return &aliasExpansionBudget{}
+	}
+	return n.aliasExpansion
+}
+
+// checkAliasExpansion checks a node that is expanded on its own, rather than as part of an evaluation.
+func checkAliasExpansion(node *CandidateNode) error {
+	return (&aliasExpansionBudget{}).spend(node, make(map[*CandidateNode]bool))
+}
+
+// spend must be called before expanding the aliases within node. Only what the aliases add
+// counts towards the total. Aliases in counted are free, and those within node are added to it.
+func (b *aliasExpansionBudget) spend(node *CandidateNode, counted map[*CandidateNode]bool) error {
+	limit := ConfiguredSecurityPreferences.EffectiveMaxAliasExpansionNodes()
+	if limit < -1 {
+		return fmt.Errorf("alias expansion limit must be -1 or greater")
+	}
+	byteLimit := ConfiguredSecurityPreferences.EffectiveMaxExpansionBytes()
+	if byteLimit < -1 {
+		return fmt.Errorf("expansion byte limit must be -1 or greater")
+	}
+	nodeCeiling := ^uint64(0)
+	if limit >= 0 {
+		nodeCeiling = uint64(limit) + 1
+	}
+	byteCeiling := ^uint64(0)
+	if byteLimit >= 0 {
+		byteCeiling = uint64(byteLimit) + 1
+	}
+	size, _, err := measureAliasExpansion(node, counted, nodeCeiling, byteCeiling)
+	if err != nil {
+		return err
+	}
+	if limit >= 0 && b.usedNodes+size.expanded > uint64(limit) {
+		return fmt.Errorf("YAML alias expansion exceeds limit of %d nodes; use --max-alias-expansion-nodes=-1 to disable the limit (unsafe for untrusted input)", limit)
+	}
+	if byteLimit >= 0 && b.usedBytes+size.expandedBytes > uint64(byteLimit) {
+		return fmt.Errorf("YAML alias expansion exceeds estimated scalar data limit of %d bytes; use --max-expansion-bytes=-1 to disable the limit (unsafe for untrusted input)", byteLimit)
+	}
+	// without a limit the sizes are not capped, so adding them up could overflow
+	if limit >= 0 {
+		b.usedNodes += size.expanded
+	}
+	if byteLimit >= 0 {
+		b.usedBytes += size.expandedBytes
+	}
+	return nil
+}
+
+// measureAliasExpansion adds the aliases it measures to counted. Those already there do not
+// add to the expanded nodes and bytes.
+func measureAliasExpansion(node *CandidateNode, counted map[*CandidateNode]bool, nodeCeiling, byteCeiling uint64) (aliasExpansionSize, uint64, error) {
+	add := func(first, second uint64, ceiling uint64) uint64 {
+		if first >= ceiling || second > ceiling-first {
+			return ceiling
+		}
+		return first + second
+	}
+	var measurements uint64
+	var measurementCache map[*CandidateNode]aliasExpansionSize
+	visiting := make(map[*CandidateNode]bool)
+	var measure func(*CandidateNode, bool) (aliasExpansionSize, error)
+	measure = func(current *CandidateNode, cacheMeasurements bool) (aliasExpansionSize, error) {
+		if current == nil {
+			return aliasExpansionSize{}, nil
+		}
+		if visiting[current] {
+			return aliasExpansionSize{}, fmt.Errorf("cannot expand cyclic YAML alias")
+		}
+		if size, ok := measurementCache[current]; ok {
+			return size, nil
+		}
+		measurements++
+		visiting[current] = true
+		size := aliasExpansionSize{nodes: 1}
+		if current.Kind == ScalarNode {
+			size.scalarBytes = uint64(len(current.Value))
+		}
+		if current.Kind == AliasNode && current.Alias != nil {
+			target, err := measure(current.Alias, true)
+			if err != nil {
+				return size, err
+			}
+			size = aliasExpansionSize{
+				nodes:         target.nodes,
+				expanded:      min(target.nodes, nodeCeiling),
+				scalarBytes:   target.scalarBytes,
+				expandedBytes: target.scalarBytes,
+				hasAliases:    true,
+			}
+			if !cacheMeasurements { // not within the target of another alias
+				if counted[current] {
+					size.expanded, size.expandedBytes = 0, 0
+				}
+				counted[current] = true
+			}
+		} else {
+			for _, child := range current.Content {
+				childSize, err := measure(child, cacheMeasurements)
+				if err != nil {
+					return size, err
+				}
+				size.nodes = add(size.nodes, childSize.nodes, ^uint64(0))
+				size.expanded = add(size.expanded, childSize.expanded, nodeCeiling)
+				size.scalarBytes = add(size.scalarBytes, childSize.scalarBytes, byteCeiling)
+				size.expandedBytes = add(size.expandedBytes, childSize.expandedBytes, byteCeiling)
+				size.hasAliases = size.hasAliases || childSize.hasAliases
+			}
+		}
+		delete(visiting, current)
+		if cacheMeasurements || size.hasAliases {
+			if measurementCache == nil {
+				measurementCache = make(map[*CandidateNode]aliasExpansionSize)
+			}
+			measurementCache[current] = size
+		}
+		return size, nil
+	}
+	size, err := measure(node, false)
+	if err != nil {
+		return aliasExpansionSize{}, measurements, err
+	}
+	return size, measurements, nil
+}
+
 func assignAliasOperator(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {
 
 	log.Debugf("AssignAlias operator!")
@@ -120,6 +262,12 @@ func getAnchorOperator(_ *dataTreeNavigator, context Context, _ *ExpressionNode)
 func explodeOperator(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {
 	log.Debugf("ExplodeOperation")
 
+	aliasExpansion := context.aliasExpansionBudget()
+
+	// Matches can overlap: explode(..) matches the whole document and then each node within it,
+	// including the aliases of merge keys that exploding the document has already replaced.
+	counted := make(map[*CandidateNode]bool)
+
 	for el := context.MatchingNodes.Front(); el != nil; el = el.Next() {
 		candidate := el.Value.(*CandidateNode)
 
@@ -128,8 +276,16 @@ func explodeOperator(d *dataTreeNavigator, context Context, expressionNode *Expr
 		if err != nil {
 			return Context{}, err
 		}
+		if expressionNode.RHS != nil {
+			// the expression could have pointed an alias at something else
+			counted = make(map[*CandidateNode]bool)
+		}
 		for childEl := rhs.MatchingNodes.Front(); childEl != nil; childEl = childEl.Next() {
-			err = explodeNode(childEl.Value.(*CandidateNode), context)
+			child := childEl.Value.(*CandidateNode)
+			if err = aliasExpansion.spend(child, counted); err != nil {
+				return Context{}, err
+			}
+			err = explodeNode(child, context)
 			if err != nil {
 				return Context{}, err
 			}

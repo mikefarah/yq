@@ -754,6 +754,8 @@ var multiplyOperatorScenarios = []expressionScenario{
 }
 
 func TestMultiplyOperatorScenarios(t *testing.T) {
+	setAllowLoadAnyPath(t, true)
+
 	for _, tt := range multiplyOperatorScenarios {
 		testScenario(t, &tt)
 	}

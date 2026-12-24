@@ -4,6 +4,8 @@ type INIPreferences struct {
 	ColorsEnabled           bool
 	PreserveSurroundedQuote bool
 	KeyValueDelimiters      string
+	// SecurityAllowUnsafeEncoding writes names and values even when they would be read back differently.
+	SecurityAllowUnsafeEncoding bool
 }
 
 func NewDefaultINIPreferences() INIPreferences {
@@ -16,9 +18,10 @@ func NewDefaultINIPreferences() INIPreferences {
 
 func (p *INIPreferences) Copy() INIPreferences {
 	return INIPreferences{
-		ColorsEnabled:           p.ColorsEnabled,
-		PreserveSurroundedQuote: p.PreserveSurroundedQuote,
-		KeyValueDelimiters:      p.KeyValueDelimiters,
+		ColorsEnabled:               p.ColorsEnabled,
+		PreserveSurroundedQuote:     p.PreserveSurroundedQuote,
+		KeyValueDelimiters:          p.KeyValueDelimiters,
+		SecurityAllowUnsafeEncoding: p.SecurityAllowUnsafeEncoding,
 	}
 }
 

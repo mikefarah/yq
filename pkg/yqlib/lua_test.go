@@ -5,9 +5,11 @@ package yqlib
 import (
 	"bufio"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/mikefarah/yq/v4/test"
+	lua "github.com/yuin/gopher-lua"
 )
 
 var luaScenarios = []formatScenario{
@@ -386,4 +388,144 @@ func TestLuaScenarios(t *testing.T) {
 		genericScenarios[i] = s
 	}
 	documentScenarios(t, "usage", "lua", genericScenarios, documentLuaScenario)
+}
+
+func TestLuaUnsafeScalars(t *testing.T) {
+	for _, tag := range []string{"!!bool", "!!int", "!!float"} {
+		payload := `print("INJECTED") or 1`
+		if tag != "!!float" {
+			payload = strings.ToLower(payload)
+		}
+		for _, scenario := range []struct{ input, expected string }{
+			{fmt.Sprintf("x: %s 'print(\"INJECTED\") or 1'\n", tag), fmt.Sprintf("return {\n\t[\"x\"] = %s;\n};\n", payload)},
+			{fmt.Sprintf("? %s 'print(\"INJECTED\") or 1'\n: value\n", tag), fmt.Sprintf("return {\n\t[%s] = \"value\";\n};\n", payload)},
+		} {
+			t.Run(tag+scenario.input, func(t *testing.T) {
+				prefs := NewDefaultLuaPreferences()
+				_, err := processFormatScenario(formatScenario{input: scenario.input}, nil, NewLuaEncoder(prefs))
+				if err == nil || !strings.Contains(err.Error(), "--security-allow-unsafe-lua-scalars") {
+					t.Fatalf("expected an error mentioning the unsafe flag, got %v", err)
+				}
+				prefs.SecurityAllowUnsafeScalars = true
+				output, err := processFormatScenario(formatScenario{input: scenario.input}, nil, NewLuaEncoder(prefs))
+				if err != nil || output != scenario.expected {
+					t.Fatalf("expected legacy raw output, got %q, error %v", output, err)
+				}
+			})
+		}
+	}
+}
+
+func TestLuaLiteralValidation(t *testing.T) {
+	for _, scenario := range []struct {
+		tag   string
+		value string
+		valid bool
+	}{
+		{"!!bool", "True", true}, {"!!bool", "FALSE", true}, {"!!bool", "true or false", false},
+		{"!!int", "123456789012345678901234567890", true}, {"!!int", "-0xAB", true},
+		{"!!int", "0o30", true}, {"!!int", "0o8", false}, {"!!int", "1; print(1)", false},
+		{"!!float", "-1.25e+10", true}, {"!!float", "0x1.fp2", true},
+		{"!!float", ".Inf", true}, {"!!float", "-.inf", true}, {"!!float", ".NaN", true},
+		{"!!float", "1 -- comment", false}, {"!!float", "1\nprint(1)", false},
+	} {
+		t.Run(scenario.tag+"/"+scenario.value, func(t *testing.T) {
+			node := &CandidateNode{Kind: ScalarNode, Tag: scenario.tag, Value: scenario.value}
+			var output strings.Builder
+			err := NewLuaEncoder(NewDefaultLuaPreferences()).Encode(&output, node)
+			if (err == nil) != scenario.valid {
+				t.Fatalf("valid=%v, output=%q, error=%v", scenario.valid, output.String(), err)
+			}
+		})
+	}
+}
+
+func TestLuaUnsafeNestedScalars(t *testing.T) {
+	for _, globals := range []bool{false, true} {
+		for _, tag := range []string{"!!bool", "!!int", "!!float"} {
+			t.Run(fmt.Sprintf("globals=%v/%s", globals, tag), func(t *testing.T) {
+				prefs := NewDefaultLuaPreferences()
+				prefs.Globals = globals
+				input := fmt.Sprintf("outer:\n  - %s 'print(1) or 1'\n", tag)
+				_, err := processFormatScenario(formatScenario{input: input}, nil, NewLuaEncoder(prefs))
+				if err == nil || !strings.Contains(err.Error(), "--security-allow-unsafe-lua-scalars") {
+					t.Fatalf("expected an error mentioning the unsafe flag, got %v", err)
+				}
+				prefs.SecurityAllowUnsafeScalars = true
+				output, err := processFormatScenario(formatScenario{input: input}, nil, NewLuaEncoder(prefs))
+				if err != nil || !strings.Contains(output, "print(1) or 1") {
+					t.Fatalf("expected legacy raw output, got %q, error %v", output, err)
+				}
+			})
+		}
+	}
+}
+
+func TestLuaCommentsCannotEscape(t *testing.T) {
+	for _, comment := range []string{"hello\nprint(1)", "hello\rprint(1)", "[[ignored]] print(1)"} {
+		for _, location := range []string{"array", "key", "value", "global"} {
+			t.Run(comment+location, func(t *testing.T) {
+				key := &CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: "key"}
+				value := &CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: "value"}
+				node := &CandidateNode{Kind: MappingNode, Content: []*CandidateNode{key, value}}
+				prefs := NewDefaultLuaPreferences()
+				switch location {
+				case "array":
+					node = &CandidateNode{Kind: SequenceNode, Content: []*CandidateNode{value}}
+					value.LineComment = comment
+				case "key":
+					key.LineComment = comment
+				case "value":
+					value.LineComment = comment
+				case "global":
+					prefs.Globals = true
+					value.LineComment = comment
+				}
+				var output strings.Builder
+				if err := NewLuaEncoder(prefs).Encode(&output, node); err != nil {
+					t.Fatal(err)
+				}
+				state := lua.NewState()
+				defer state.Close()
+				called := false
+				state.SetGlobal("print", state.NewFunction(func(_ *lua.LState) int { called = true; return 0 }))
+				if err := state.DoString(output.String()); err != nil || called {
+					t.Fatalf("unsafe comment output %q: called=%v, error=%v", output.String(), called, err)
+				}
+			})
+		}
+	}
+}
+
+func TestLuaDecoderCircularReference(t *testing.T) {
+	for _, input := range []string{
+		"local a = {}; a[1] = a; return a",
+		"local a = {}; a.b = {c = a}; return a",
+	} {
+		decoder := NewLuaDecoder(ConfiguredLuaPreferences)
+		if err := decoder.Init(strings.NewReader(input)); err != nil {
+			t.Fatal(err)
+		}
+		_, err := decoder.Decode()
+		if err == nil || !strings.Contains(err.Error(), "circular reference") {
+			t.Fatalf("expected circular reference error for %q, got %v", input, err)
+		}
+	}
+}
+
+func TestLuaDecoderSharedTableIsNotCircular(t *testing.T) {
+	scenario := formatScenario{
+		description: "Shared Lua table is decoded for each reference",
+		input:       "local s = {1}; return {a = s, b = s}",
+		expected: `a:
+  - 1
+b:
+  - 1
+`,
+	}
+	test.AssertResultWithContext(t, scenario.expected, mustProcessFormatScenario(
+		scenario,
+		NewLuaDecoder(ConfiguredLuaPreferences),
+		NewYamlEncoder(ConfiguredYamlPreferences),
+	), scenario.description)
 }
