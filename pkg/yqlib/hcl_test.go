@@ -531,6 +531,14 @@ var hclFormatScenarios = []formatScenario{
 		scenarioType: "roundtrip",
 	},
 	{
+		description:  "A copied expression also keeps its style in YAML",
+		skipDoc:      true,
+		input:        "a = \"x-${v}\"\nb = foo.bar",
+		expression:   `.a = .b`,
+		expected:     "a: foo.bar\nb: foo.bar\n",
+		scenarioType: "decode",
+	},
+	{
 		description:  "Roundtrip: assigned strings are quoted",
 		skipDoc:      true,
 		input:        simpleSample,
