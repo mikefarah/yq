@@ -151,6 +151,45 @@ func TestAliasExpansionTotalOverflow(t *testing.T) {
 	}
 }
 
+func TestAliasExpansionLimitsIgnoreOrdinaryData(t *testing.T) {
+	document := "small: &small {key: x}\n" +
+		"alias: *small\n" +
+		"plain: [" + strings.TrimSuffix(strings.Repeat("abcdefghij, ", 1000), ", ") + "]\n"
+	jsonPrefs := ConfiguredJSONPreferences.Copy()
+	jsonPrefs.Indent = 0
+	for _, format := range []struct {
+		name       string
+		encoder    Encoder
+		expression string
+	}{
+		{"explode", NewYamlEncoder(ConfiguredYamlPreferences), "explode(.)"},
+		{"json", NewJSONEncoder(jsonPrefs), "."},
+	} {
+		t.Run(format.name, func(t *testing.T) {
+			if format.encoder == nil {
+				t.Skip("format not supported")
+			}
+			// the alias creates a map, a key and a value, with 4 bytes of data
+			for _, limits := range []struct {
+				nodes       int
+				scalarBytes int
+				err         string
+			}{
+				{3, 4, ""},
+				{2, 4, aliasNodesError(2)},
+				{3, 3, aliasBytesError(3)},
+			} {
+				withAliasExpansionLimits(t, limits.nodes, limits.scalarBytes)
+				result, err := evaluateYamlString(format.expression, document, format.encoder)
+				assertErrorMessage(t, limits.err, err, fmt.Sprintf("%d nodes, %d bytes", limits.nodes, limits.scalarBytes))
+				if limits.err == "" {
+					test.AssertResult(t, 1000, strings.Count(result, "abcdefghij"))
+				}
+			}
+		})
+	}
+}
+
 func TestAliasExpansionTotalMergeKeys(t *testing.T) {
 	previous := ConfiguredYamlPreferences.FixMergeAnchorToSpec
 	defer func() { ConfiguredYamlPreferences.FixMergeAnchorToSpec = previous }()
@@ -225,7 +264,7 @@ func TestAliasExpansionTotalSplitExpression(t *testing.T) {
 	}
 }
 
-func TestAliasExpansionExpandedNodesAreNotCountedAgain(t *testing.T) {
+func TestAliasExpansionExpandedFlatAliasesAreNotCountedAgain(t *testing.T) {
 	withAliasExpansionLimits(t, 6, 4)
 	expression := "explode(.[]) | explode(.) | explode(..) | .[] |= explode(.) | with(.[]; explode(.))"
 	result, err := evaluateYamlString(expression, "a: &a [x, y]\nb: *a\nc: *a\n", NewYamlEncoder(ConfiguredYamlPreferences))
