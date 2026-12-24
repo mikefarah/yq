@@ -245,3 +245,54 @@ func TestMultiPrinterWriterAllowsAnyPathWithOverride(t *testing.T) {
 		t.Errorf("unexpected output: %q", output)
 	}
 }
+
+func TestMultiPrinterWriterAllowsAbsolutePathsThroughSymlinkedWorkingDirectory(t *testing.T) {
+	tempDir := setupSplitWriterTest(t)
+	realWorkDir, err := filepath.EvalSymlinks(filepath.Join(tempDir, "work"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkWorkDir := filepath.Join(tempDir, "work-link")
+	if err := os.Symlink(realWorkDir, linkWorkDir); err != nil {
+		t.Skipf("symbolic links unavailable: %v", err)
+	}
+
+	scenarios := []struct {
+		description      string
+		workingDirectory string
+		path             string
+	}{
+		{"real path from symlinked working directory", linkWorkDir, filepath.Join(realWorkDir, "real.txt")},
+		{"symlinked path from real working directory", realWorkDir, filepath.Join(linkWorkDir, "link.txt")},
+		{"new directory from symlinked working directory", linkWorkDir, filepath.Join(realWorkDir, "new", "dir", "created.txt")},
+	}
+	for _, s := range scenarios {
+		t.Run(s.description, func(t *testing.T) {
+			t.Chdir(s.workingDirectory)
+			// os.Getwd reports $PWD when it refers to the working directory, as shells set it.
+			t.Setenv("PWD", s.workingDirectory)
+
+			writer, err := getTestSplitWriter(t, s.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := writer.Write([]byte("output")); err != nil {
+				t.Fatal(err)
+			}
+			if err := writer.Flush(); err != nil {
+				t.Fatal(err)
+			}
+			relative, err := filepath.Rel(realWorkDir, s.path)
+			if err != nil || !filepath.IsLocal(relative) {
+				relative = filepath.Base(s.path)
+			}
+			output, err := os.ReadFile(filepath.Join(realWorkDir, relative))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(output) != "output" {
+				t.Errorf("unexpected output: %q", output)
+			}
+		})
+	}
+}
