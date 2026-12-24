@@ -45,9 +45,6 @@ func (b *aliasExpansionBudget) spend(node *CandidateNode, counted map[*Candidate
 	if byteLimit < -1 {
 		return fmt.Errorf("expansion byte limit must be -1 or greater")
 	}
-	if limit == -1 {
-		byteLimit = -1
-	}
 	nodeCeiling := ^uint64(0)
 	if limit >= 0 {
 		nodeCeiling = uint64(limit) + 1
@@ -61,19 +58,11 @@ func (b *aliasExpansionBudget) spend(node *CandidateNode, counted map[*Candidate
 		return err
 	}
 	if limit >= 0 && b.usedNodes+size.expanded > uint64(limit) {
-		limitName := "limit"
-		if size.expanded <= uint64(limit) {
-			limitName = "total limit"
-		}
-		return fmt.Errorf("YAML alias expansion exceeds %s of %d nodes; use --max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)", limitName, limit)
+		return fmt.Errorf("YAML alias expansion exceeds limit of %d nodes; use --max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)", limit)
 	}
 	if byteLimit >= 0 && size.hasAliases &&
 		(size.scalarBytes > uint64(byteLimit) || b.usedBytes+size.expandedBytes > uint64(byteLimit)) {
-		limitName := "limit"
-		if size.scalarBytes <= uint64(byteLimit) {
-			limitName = "total limit"
-		}
-		return fmt.Errorf("YAML alias expansion exceeds estimated scalar data %s of %d bytes; use --max-expansion-bytes=-1 or --max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)", limitName, byteLimit)
+		return fmt.Errorf("YAML alias expansion exceeds estimated scalar data limit of %d bytes; use --max-expansion-bytes=-1 to disable the limit (unsafe for untrusted input)", byteLimit)
 	}
 	// without a limit the sizes are not capped, so adding them up could overflow
 	if limit >= 0 {

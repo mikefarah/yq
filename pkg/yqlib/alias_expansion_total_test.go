@@ -28,12 +28,8 @@ func aliasNodesError(limit int) string {
 	return fmt.Sprintf("YAML alias expansion exceeds limit of %d nodes; use --max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)", limit)
 }
 
-func aliasNodesTotalError(limit int) string {
-	return strings.Replace(aliasNodesError(limit), "limit", "total limit", 1)
-}
-
-func aliasBytesTotalError(limit int) string {
-	return fmt.Sprintf("YAML alias expansion exceeds estimated scalar data total limit of %d bytes; use --max-expansion-bytes=-1 or --max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)", limit)
+func aliasBytesError(limit int) string {
+	return fmt.Sprintf("YAML alias expansion exceeds estimated scalar data limit of %d bytes; use --max-expansion-bytes=-1 to disable the limit (unsafe for untrusted input)", limit)
 }
 
 func evaluateYamlString(expression string, document string, encoder Encoder) (string, error) {
@@ -73,7 +69,7 @@ func TestAliasExpansionTotalAcrossRoutes(t *testing.T) {
 			for _, limit := range []struct {
 				nodes int
 				err   string
-			}{{6, ""}, {5, aliasNodesTotalError(5)}} {
+			}{{6, ""}, {5, aliasNodesError(5)}} {
 				withAliasExpansionLimits(t, limit.nodes, -1)
 				_, err := evaluateYamlString(scenario.expression, aliasTotalDocument, NewYamlEncoder(ConfiguredYamlPreferences))
 				assertErrorMessage(t, limit.err, err, fmt.Sprintf("limit of %d", limit.nodes))
@@ -90,11 +86,33 @@ func TestAliasExpansionTotalScalarBytes(t *testing.T) {
 
 	withAliasExpansionLimits(t, DefaultMaxAliasExpansionNodes, 3)
 	_, err = evaluateYamlString("explode(.[])", aliasTotalDocument, NewYamlEncoder(ConfiguredYamlPreferences))
-	assertErrorMessage(t, aliasBytesTotalError(3), err, "over limit")
+	assertErrorMessage(t, aliasBytesError(3), err, "over limit")
+}
 
-	withAliasExpansionLimits(t, -1, 3)
-	_, err = evaluateYamlString("explode(.[])", aliasTotalDocument, NewYamlEncoder(ConfiguredYamlPreferences))
-	assertErrorMessage(t, "", err, "disabling the node limit disables the byte limit")
+func TestAliasExpansionLimitsAreIndependent(t *testing.T) {
+	const cycle = "a: &a [*a]\n"
+	for _, scenario := range []struct {
+		description string
+		nodes       int
+		scalarBytes int
+		err         string
+	}{
+		{"only node limit disabled, over byte limit", -1, 3, aliasBytesError(3)},
+		{"only node limit disabled, at byte limit", -1, 4, ""},
+		{"only byte limit disabled, over node limit", 5, -1, aliasNodesError(5)},
+		{"only byte limit disabled, at node limit", 6, -1, ""},
+		{"both limits disabled", -1, -1, ""},
+	} {
+		t.Run(scenario.description, func(t *testing.T) {
+			withAliasExpansionLimits(t, scenario.nodes, scenario.scalarBytes)
+			for _, expression := range []string{"explode(.[])", ".[] | explode(.)", "with(.[]; explode(.))"} {
+				_, err := evaluateYamlString(expression, aliasTotalDocument, NewYamlEncoder(ConfiguredYamlPreferences))
+				assertErrorMessage(t, scenario.err, err, expression)
+			}
+			_, err := evaluateYamlString("explode(.)", cycle, NewYamlEncoder(ConfiguredYamlPreferences))
+			assertErrorMessage(t, "cannot expand cyclic YAML alias", err, "cycle")
+		})
+	}
 }
 
 func TestAliasExpansionTotalScalarBytesOnlyCountsAliases(t *testing.T) {
@@ -121,6 +139,9 @@ func TestAliasExpansionTotalOverflow(t *testing.T) {
 		{DefaultMaxAliasExpansionNodes, -1, aliasNodesError(DefaultMaxAliasExpansionNodes)},
 		{math.MaxInt, -1, aliasNodesError(math.MaxInt)},
 		{math.MaxInt, DefaultMaxExpansionBytes, aliasNodesError(math.MaxInt)},
+		{-1, DefaultMaxExpansionBytes, aliasBytesError(DefaultMaxExpansionBytes)},
+		{-1, math.MaxInt, aliasBytesError(math.MaxInt)},
+		{-1, -1, ""},
 	} {
 		withAliasExpansionLimits(t, scenario.nodes, scenario.scalarBytes)
 		budget := &aliasExpansionBudget{}
@@ -144,7 +165,7 @@ func TestAliasExpansionTotalMergeKeys(t *testing.T) {
 
 		withAliasExpansionLimits(t, 5, -1)
 		_, err = evaluateYamlString("explode(.[])", aliasTotalMergeDocument, NewYamlEncoder(ConfiguredYamlPreferences))
-		assertErrorMessage(t, aliasNodesTotalError(5), err, context)
+		assertErrorMessage(t, aliasNodesError(5), err, context)
 	}
 }
 
@@ -167,7 +188,7 @@ func TestAliasExpansionTotalWhenPrinting(t *testing.T) {
 			assertErrorMessage(t, "", err, "at limit")
 			withAliasExpansionLimits(t, 5, -1)
 			result, err := evaluateYamlString(".[]", aliasTotalDocument, format.encoder)
-			assertErrorMessage(t, aliasNodesTotalError(5), err, "over limit")
+			assertErrorMessage(t, aliasNodesError(5), err, "over limit")
 			test.AssertResult(t, "", result)
 		})
 	}
@@ -199,7 +220,7 @@ func TestAliasExpansionTotalSplitExpression(t *testing.T) {
 			withAliasExpansionLimits(t, 6, -1)
 			assertErrorMessage(t, "", evaluate(5), "at limit for each document")
 			withAliasExpansionLimits(t, 5, -1)
-			assertErrorMessage(t, aliasNodesTotalError(5), evaluate(1), "over limit")
+			assertErrorMessage(t, aliasNodesError(5), evaluate(1), "over limit")
 		})
 	}
 }
@@ -244,24 +265,20 @@ func TestAliasExpansionCountsAliasesChangedByExpressions(t *testing.T) {
 	for _, scenario := range []struct {
 		expression string
 		supported  bool
-		err        string
+		limit      int
 	}{
-		{`.list[] as $i ireduce ({"t": null, "o": ""}; .t = $i | .o = (.t | to_json(0)))`, hasJSON, aliasNodesError(9)},
-		{".t = .list[0] | explode(.t) | .t = .list[1] | explode(.t)", true, aliasNodesError(9)},
-		{"explode(.d) | .s = .z | explode(.d)", true, aliasNodesError(9)},
-		{`.same[] as $i ireduce ({"t": null, "o": ""}; .t = $i | .o += (.t | to_json(0)))`, hasJSON, aliasNodesTotalError(20)},
+		{`.list[] as $i ireduce ({"t": null, "o": ""}; .t = $i | .o = (.t | to_json(0)))`, hasJSON, 9},
+		{".t = .list[0] | explode(.t) | .t = .list[1] | explode(.t)", true, 9},
+		{"explode(.d) | .s = .z | explode(.d)", true, 9},
+		{`.same[] as $i ireduce ({"t": null, "o": ""}; .t = $i | .o += (.t | to_json(0)))`, hasJSON, 20},
 	} {
 		t.Run(scenario.expression, func(t *testing.T) {
 			if !scenario.supported {
 				t.Skip("format not supported")
 			}
-			limit := 9
-			if scenario.err != aliasNodesError(limit) {
-				limit = 20
-			}
-			withAliasExpansionLimits(t, limit, -1)
+			withAliasExpansionLimits(t, scenario.limit, -1)
 			_, err := evaluateYamlString(scenario.expression, document, NewYamlEncoder(ConfiguredYamlPreferences))
-			assertErrorMessage(t, scenario.err, err, scenario.expression)
+			assertErrorMessage(t, aliasNodesError(scenario.limit), err, scenario.expression)
 		})
 	}
 }
@@ -280,7 +297,7 @@ func TestAliasExpansionTotalIsPerDocument(t *testing.T) {
 	twoDocuments := aliasTotalDocument + "---\n" + aliasTotalDocument
 	for _, expression := range []string{"explode(.)", "explode(.[])", ".[] | explode(.)"} {
 		_, err = NewStringEvaluator().EvaluateAll(expression, twoDocuments, NewYamlEncoder(ConfiguredYamlPreferences), NewYamlDecoder(ConfiguredYamlPreferences))
-		assertErrorMessage(t, aliasNodesTotalError(6), err, "evaluated together: "+expression)
+		assertErrorMessage(t, aliasNodesError(6), err, "evaluated together: "+expression)
 	}
 }
 

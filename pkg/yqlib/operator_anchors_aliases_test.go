@@ -711,13 +711,15 @@ func TestAliasExpansionScalarBytes(t *testing.T) {
 		root.Content[index] = &CandidateNode{Kind: AliasNode, Alias: largeScalar}
 	}
 	err := checkAliasExpansion(root)
-	expected := "YAML alias expansion exceeds estimated scalar data limit of 134217728 bytes; use --max-expansion-bytes=-1 or --max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"
+	expected := "YAML alias expansion exceeds estimated scalar data limit of 134217728 bytes; use --max-expansion-bytes=-1 to disable the limit (unsafe for untrusted input)"
 	if err == nil || err.Error() != expected {
 		t.Fatalf("expected scalar byte limit error %q, got %v", expected, err)
 	}
 
 	ConfiguredSecurityPreferences.MaxAliasExpansionNodes = -1
 	ConfiguredSecurityPreferences.MaxAliasExpansionNodesSet = true
+	ConfiguredSecurityPreferences.MaxExpansionBytes = -1
+	ConfiguredSecurityPreferences.MaxExpansionBytesSet = true
 	if err := checkAliasExpansion(root); err != nil {
 		t.Fatalf("disabled alias expansion limits should allow large scalar aliases: %v", err)
 	}
@@ -737,7 +739,7 @@ func TestConfigurableAliasExpansionByteLimit(t *testing.T) {
 		scalar,
 		{Kind: AliasNode, Alias: scalar},
 	}}
-	expected := "YAML alias expansion exceeds estimated scalar data limit of 1 bytes; use --max-expansion-bytes=-1 or --max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)"
+	expected := "YAML alias expansion exceeds estimated scalar data limit of 1 bytes; use --max-expansion-bytes=-1 to disable the limit (unsafe for untrusted input)"
 	if err := checkAliasExpansion(root); err == nil || err.Error() != expected {
 		t.Fatalf("expected byte limit error %q, got %v", expected, err)
 	}
