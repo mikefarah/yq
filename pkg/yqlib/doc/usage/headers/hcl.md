@@ -14,6 +14,10 @@ labels, brackets and interpolations each count as a level, as do chained operato
 within an expression. Set `--max-nesting-depth` to change the limit, which also applies to JSON and XML; `-1`
 disables it (unsafe for untrusted input).
 
+`yq` also returns an error when the `for` and splat (`[*]`) expressions in an HCL file loop more than 250,000 times in
+total. Set `--max-hcl-loop-iterations` to change the limit; `-1` disables it (unsafe for untrusted input). This only
+stops runaway loops: a file with few iterations can still create very large values.
+
 Expressions and templates read from HCL input are written back unchanged, unless their value is modified. All other
 strings, including those from other formats, values assigned in the yq expression and modified HCL expressions, are
 written as quoted string literals, with `${` and `%{` escaped. yq logs a warning (once per run) when it quotes a string

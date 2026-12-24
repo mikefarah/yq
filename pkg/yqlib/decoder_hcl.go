@@ -18,6 +18,7 @@ import (
 type hclDecoder struct {
 	file          *hcl.File
 	fileBytes     []byte
+	loopLimit     *hclLoopLimit
 	readAnything  bool
 	documentIndex uint
 }
@@ -116,12 +117,17 @@ func (dec *hclDecoder) Init(reader io.Reader) error {
 	if err := checkHclDepth(data, false); err != nil {
 		return err
 	}
+	maxLoopIterations, err := ConfiguredHclPreferences.effectiveMaxLoopIterations()
+	if err != nil {
+		return err
+	}
 	file, diags := hclsyntax.ParseConfig(data, "input.hcl", hcl.Pos{Line: 1, Column: 1})
 	if diags != nil && diags.HasErrors() {
 		return fmt.Errorf("hcl parse error: %w", diags)
 	}
 	dec.file = file
 	dec.fileBytes = data
+	dec.loopLimit = limitHclLoops(file.Body.(*hclsyntax.Body), maxLoopIterations)
 	dec.readAnything = false
 	dec.documentIndex = 0
 	return nil
@@ -172,6 +178,10 @@ func (dec *hclDecoder) Decode() (*CandidateNode, error) {
 
 	for _, block := range body.Blocks {
 		addBlockToMapping(root, block, dec.fileBytes, blocksByType[block.Type] > 1)
+	}
+
+	if dec.loopLimit.err != nil {
+		return nil, dec.loopLimit.err
 	}
 
 	dec.documentIndex++
