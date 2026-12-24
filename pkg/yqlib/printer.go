@@ -27,9 +27,14 @@ type resultsPrinter struct {
 	treeNavigator     DataTreeNavigator
 	appendixReader    io.Reader
 	nulSepOutput      bool
+	aliasExpansion    *aliasExpansionBudget // when nil, each call to PrintResults has its own
 }
 
 func NewPrinter(encoder Encoder, printerWriter PrinterWriter) Printer {
+	return newResultsPrinter(encoder, printerWriter)
+}
+
+func newResultsPrinter(encoder Encoder, printerWriter PrinterWriter) *resultsPrinter {
 	return &resultsPrinter{
 		encoder:           encoder,
 		printerWriter:     printerWriter,
@@ -84,11 +89,17 @@ func (p *resultsPrinter) PrintResults(matchingNodes *list.List) error {
 		return nil
 	}
 
+	aliasExpansion := p.aliasExpansion
+	if aliasExpansion == nil {
+		aliasExpansion = &aliasExpansionBudget{}
+	}
+	shareAliasExpansionWithWriter(aliasExpansion, p.printerWriter)
+
 	aliasExpansionChecked := !p.encoder.CanHandleAliases()
 	if aliasExpansionChecked {
 		explodeOp := Operation{OperationType: explodeOpType}
 		explodeNode := ExpressionNode{Operation: &explodeOp}
-		context, err := p.treeNavigator.GetMatchingNodes(Context{MatchingNodes: matchingNodes}, &explodeNode)
+		context, err := p.treeNavigator.GetMatchingNodes(Context{MatchingNodes: matchingNodes, aliasExpansion: aliasExpansion}, &explodeNode)
 		if err != nil {
 			return err
 		}

@@ -18,7 +18,7 @@ func encodeToYamlString(node *CandidateNode) (string, error) {
 		format: YamlFormat,
 		indent: ConfiguredYamlPreferences.Indent,
 	}
-	result, err := encodeToString(node, encoderPrefs)
+	result, err := encodeToString(node, encoderPrefs, nil)
 
 	if err != nil {
 		return "", err
