@@ -37,7 +37,7 @@ func (e *allAtOnceEvaluator) EvaluateCandidateNodes(expression string, inputCand
 	if err != nil {
 		return nil, err
 	}
-	context, err := e.treeNavigator.GetMatchingNodes(Context{MatchingNodes: inputCandidates, arrayPadding: newEvaluationArrayPaddingBudget()}, node)
+	context, err := e.treeNavigator.GetMatchingNodes(newEvaluationContext(inputCandidates), node)
 	if err != nil {
 		return nil, err
 	}

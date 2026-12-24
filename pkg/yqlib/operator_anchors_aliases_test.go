@@ -892,7 +892,7 @@ func TestAliasExpansionMemoisesNestedAliasSubtrees(t *testing.T) {
 			{Kind: AliasNode, Alias: root},
 		}}
 	}
-	_, measurements, err := measureAliasExpansion(root, ^uint64(0), ^uint64(0))
+	_, measurements, err := measureAliasExpansion(root, map[*CandidateNode]bool{}, ^uint64(0), ^uint64(0))
 	if err != nil {
 		t.Fatal(err)
 	}

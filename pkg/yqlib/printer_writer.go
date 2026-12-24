@@ -35,6 +35,15 @@ type multiPrintWriter struct {
 	nameExpression *ExpressionNode
 	extension      string
 	index          int
+	aliasExpansion *aliasExpansionBudget
+}
+
+// shareAliasExpansionWithWriter makes the expressions that name split files count towards the
+// given total. They run once per result, and what they expand stays in memory.
+func shareAliasExpansionWithWriter(aliasExpansion *aliasExpansionBudget, printerWriter PrinterWriter) {
+	if writer, ok := printerWriter.(*multiPrintWriter); ok {
+		writer.aliasExpansion = aliasExpansion
+	}
 }
 
 func NewMultiPrinterWriter(expression *ExpressionNode, format *Format) PrinterWriter {
@@ -60,7 +69,10 @@ func (sp *multiPrintWriter) GetWriter(node *CandidateNode) (*bufio.Writer, error
 
 	indexVariableNode := CandidateNode{Kind: ScalarNode, Tag: "!!int", Value: fmt.Sprintf("%v", sp.index)}
 
-	context := Context{MatchingNodes: node.AsList(), arrayPadding: newEvaluationArrayPaddingBudget()}
+	context := newEvaluationContext(node.AsList())
+	if sp.aliasExpansion != nil {
+		context.aliasExpansion = sp.aliasExpansion
+	}
 	context.SetVariable("index", indexVariableNode.AsList())
 	result, err := sp.treeNavigator.GetMatchingNodes(context, sp.nameExpression)
 	if err != nil {

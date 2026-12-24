@@ -12,7 +12,17 @@ type Context struct {
 	Variables      map[string]*list.List
 	DontAutoCreate bool
 	datetimeLayout string
-	arrayPadding   *arrayPaddingBudget // limits padding across a whole file or evaluation
+	arrayPadding   *arrayPaddingBudget   // limits padding across a whole file or evaluation
+	aliasExpansion *aliasExpansionBudget // limits alias expansion across a whole evaluation
+}
+
+// newEvaluationContext starts a new evaluation, with its own totals for the limits on resource use.
+func newEvaluationContext(matchingNodes *list.List) Context {
+	return Context{
+		MatchingNodes:  matchingNodes,
+		arrayPadding:   newEvaluationArrayPaddingBudget(),
+		aliasExpansion: &aliasExpansionBudget{},
+	}
 }
 
 func (n *Context) SingleReadonlyChildContext(candidate *CandidateNode) Context {
@@ -55,7 +65,7 @@ func (n *Context) SetVariable(name string, value *list.List) {
 }
 
 func (n *Context) ChildContext(results *list.List) Context {
-	clone := Context{DontAutoCreate: n.DontAutoCreate, datetimeLayout: n.datetimeLayout, arrayPadding: n.arrayPadding}
+	clone := Context{DontAutoCreate: n.DontAutoCreate, datetimeLayout: n.datetimeLayout, arrayPadding: n.arrayPadding, aliasExpansion: n.aliasExpansion}
 	clone.Variables = make(map[string]*list.List)
 	for variableKey, originalValueList := range n.Variables {
 
