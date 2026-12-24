@@ -490,7 +490,11 @@ func (he *hclEncoder) rawHclExpressionTokens(valueNode *CandidateNode) (hclwrite
 
 // terminateHeredoc adds the newline that must follow a heredoc's closing marker when an
 // expression ending in a heredoc is followed by more of a tuple or object.
-func terminateHeredoc(tokens hclwrite.Tokens) hclwrite.Tokens {
+func terminateHeredoc(node *CandidateNode, tokens hclwrite.Tokens) hclwrite.Tokens {
+	if node.Kind != ScalarNode {
+		// sequences and mappings end with a bracket, and checking them again at every level would be slow
+		return tokens
+	}
 	source := string(tokens.Bytes())
 	if !strings.Contains(source, "<<") {
 		return tokens
@@ -534,7 +538,7 @@ func (he *hclEncoder) hclValueTokens(node *CandidateNode) (hclwrite.Tokens, erro
 			if err != nil {
 				return nil, err
 			}
-			elems = append(elems, terminateHeredoc(tokens))
+			elems = append(elems, terminateHeredoc(child, tokens))
 		}
 		return hclwrite.TokensForTuple(elems), nil
 	case MappingNode:
@@ -563,7 +567,7 @@ func (he *hclEncoder) hclValueTokens(node *CandidateNode) (hclwrite.Tokens, erro
 			if err != nil {
 				return nil, err
 			}
-			attrs = append(attrs, hclwrite.ObjectAttrTokens{Name: nameTokens, Value: terminateHeredoc(valueTokens)})
+			attrs = append(attrs, hclwrite.ObjectAttrTokens{Name: nameTokens, Value: terminateHeredoc(value, valueTokens)})
 		}
 		return hclwrite.TokensForObject(attrs), nil
 	case AliasNode:

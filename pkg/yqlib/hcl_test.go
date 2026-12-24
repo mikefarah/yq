@@ -804,6 +804,13 @@ var hclFormatScenarios = []formatScenario{
 		scenarioType: "roundtrip",
 	},
 	{
+		description:  "Roundtrip: heredocs inside nested lists and objects",
+		skipDoc:      true,
+		input:        "a = [[<<EOT\nhi\nEOT\n, [{ k = [<<EOT\nyo\nEOT\n] }, 1]], 2]",
+		expected:     "a = [[<<EOT\nhi\nEOT\n  , [{\n    k = [<<EOT\nyo\nEOT\n    ]\n}, 1]], 2]\n",
+		scenarioType: "roundtrip",
+	},
+	{
 		description:   "Invalid key in a block of plain values read from HCL",
 		skipDoc:       true,
 		input:         "locals {\n  a = 1\n}",
@@ -1144,4 +1151,32 @@ func TestHclFormatScenarios(t *testing.T) {
 		genericScenarios[i] = s
 	}
 	documentScenarios(t, "usage", "hcl", genericScenarios, documentHclScenario)
+}
+
+func TestHclNestedOutputChecksHeredocOnce(t *testing.T) {
+	for name, brackets := range map[string][]string{"lists": {"[", "]"}, "objects": {"{ b = ", "}"}} {
+		t.Run(name, func(t *testing.T) {
+			allocations := func(depth int, value string) float64 {
+				decoder := NewHclDecoder()
+				source := "a = " + strings.Repeat(brackets[0], depth) + value + strings.Repeat(brackets[1], depth) + "\n"
+				test.AssertResult(t, nil, decoder.Init(strings.NewReader(source)))
+				root, err := decoder.Decode()
+				test.AssertResult(t, nil, err)
+				encoder := &hclEncoder{prefs: NewDefaultHclPreferences()}
+				return testing.AllocsPerRun(5, func() {
+					if _, err := encoder.hclValueTokens(root.Content[1]); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			// the extra work for a heredoc, compared with a number, should not depend on how deeply it is nested
+			heredocCost := func(depth int) float64 {
+				return allocations(depth, "<<EOT\nhi\nEOT\n") - allocations(depth, "1")
+			}
+			shallow, deep := heredocCost(50), heredocCost(200)
+			if deep > 2*shallow {
+				t.Errorf("a heredoc took %v extra allocations at 50 levels but %v at 200", shallow, deep)
+			}
+		})
+	}
 }
