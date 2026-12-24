@@ -372,10 +372,6 @@ func (t *mapTraversal) visitExplicitEntries(node *CandidateNode) {
 func (t *mapTraversal) visitEntry(key *CandidateNode, value *CandidateNode) {
 	//skip the 'merge' tag, find a direct match first
 	if key.Tag == "!!merge" && !t.prefs.DontFollowAlias && t.wantedKey != key.Value {
-		if showMergeAnchorToSpecWarning {
-			log.Warning("--yaml-fix-merge-anchor-to-spec is false; causing merge anchors to override the existing values which isn't to the yaml spec. This flag will default to true in late 2025. See https://mikefarah.gitbook.io/yq/operators/traverse-read for more details.")
-			showMergeAnchorToSpecWarning = false
-		}
 		t.visitMerge(value)
 	} else if t.splat || keyMatches(key, t.wantedKey, t.prefs.ExactKeyMatch) {
 		log.Debug("MATCHED")
@@ -419,10 +415,13 @@ func (t *mapTraversal) visitMergeSequence(sequence *CandidateNode) {
 			childValue = childValue.Alias
 		}
 		if childValue.Kind != MappingNode {
-			// nothing after this is merged, whichever direction we are going in
+			// without the flag nothing after this is merged, whichever direction we are going in
 			log.Debugf(
 				"can only use merge anchors with maps (!!map) or sequences (!!seq) of maps, but got sequence containing %v",
 				childValue.Tag)
+			if ConfiguredYamlPreferences.FixMergeAnchorToSpec {
+				continue
+			}
 			break
 		}
 		maps = append(maps, childValue)

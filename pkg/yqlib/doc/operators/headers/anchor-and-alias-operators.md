@@ -7,13 +7,9 @@ To prevent excessive memory use, `explode` and output formats that expand aliase
 `yq` supports merge keys (like `<<: *blah`) from YAML 1.1. These are no longer part of the YAML 1.2 standard, but remain common in practice. Plain `<<:` keys are recognised as merge keys and round-trip as `<<:` without an explicit `!!merge` tag. When the source uses an explicit `!!merge` tag, that is preserved on output. Internally, when `yq` synthesises a `<<` map key (for example during merge operations), it tags the key as `!!merge` rather than `!!str`.
 
 
-## NOTE --yaml-fix-merge-anchor-to-spec flag
-`yq` doesn't merge anchors `<<:` to spec, in some circumstances it incorrectly overrides existing keys when the spec documents not to do that.
+## Merge anchors and `--yaml-fix-merge-anchor-to-spec`
+Merge anchors (`<<:`) follow the [YAML merge key spec](https://yaml.org/type/merge.html): a map's own keys always take precedence over merged ones, wherever the `<<` is, and earlier maps in a merge list take precedence over later ones. A quoted `"<<"` is an ordinary key. Inline maps can be merged too, and exploding one path does not affect its neighbours.
 
-To minimise disruption while still fixing the issue, a flag has been added to toggle this behaviour. This will first default to false; and log warnings to users. Then it will default to true (and still allow users to specify false if needed).
+`yq` used to override a map's own keys with merged values when the `<<` came after them. Use `--yaml-fix-merge-anchor-to-spec=false` to restore that legacy behaviour.
 
-This flag also enables advanced merging, like inline maps, as well as fixes to ensure when exploding a particular path, neighbours are not affect ed.
-
-Long story short, you should be setting this flag to true.
-
-See examples of the flag differences below, where LEGACY is with the flag off; and FIXED is with the flag on.
+See the examples below, where those marked LEGACY are with the flag set to false.

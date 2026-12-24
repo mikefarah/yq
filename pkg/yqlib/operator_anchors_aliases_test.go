@@ -112,8 +112,8 @@ var fixedAnchorOperatorScenarios = []expressionScenario{
 		expected:       []string{explodeWhenKeysExistExpected},
 	},
 	{
-		description:    "FIXED: Explode with merge anchors",
-		subdescription: "Observe that foobarList.b property is still foobarList_b.",
+		description:    "Explode with merge anchors",
+		subdescription: "Merge anchors do not override the map's own keys: observe that foobarList.b property is still foobarList_b.",
 		document:       mergeDocSample,
 		expression:     `explode(.)`,
 		expected:       []string{explodeMergeAnchorsFixedExpected},
@@ -139,14 +139,14 @@ var fixedAnchorOperatorScenarios = []expressionScenario{
 		},
 	},
 	{
-		description:    "FIXED: Merge multiple maps",
+		description:    "Merge multiple maps",
 		subdescription: "Taken from https://yaml.org/type/merge.html. Same values as legacy, but with the correct key order.",
 		document:       specDocument + "- << : [ *CENTRE, *BIG ]\n",
 		expression:     ".[4] | explode(.)",
 		expected:       []string{"D0, P[4], (!!map)::x: 1\ny: 2\nr: 10\n"},
 	},
 	{
-		description:    "FIXED: Override",
+		description:    "Override",
 		subdescription: "Taken from https://yaml.org/type/merge.html. Same values as legacy, but with the correct key order.",
 		document:       specDocument + "- << : [ *BIG, *LEFT, *SMALL ]\n  x: 1\n",
 		expression:     ".[4] | explode(.)",
@@ -259,6 +259,47 @@ opensearch-client:
 			"D0, P[], (!!map)::opensearch:\n    ip2geo:\n        enabled: true\nopensearch-client:\n    ip2geo:\n        enabled: true\n    nodeGroup: client\n    opensearchJavaOpts: \"-Xmx1536m -Xms1536m\"\n",
 		},
 	},
+	{
+		skipDoc:       true,
+		skipForGoccy:  true, // goccy rejects merging anything but maps
+		description:   "empty merge value",
+		document:      "a:\n    <<: \n    k: 1\n",
+		expression:    `.a | explode(.)`,
+		expectedError: "can only use merge anchors with maps (!!map) or sequences (!!seq) of maps, but got !!null; use --yaml-fix-merge-anchor-to-spec=false to ignore it",
+	},
+	{
+		skipDoc:       true,
+		skipForGoccy:  true, // goccy rejects merging anything but maps
+		description:   "merge list with a null",
+		document:      "a:\n    <<: [null]\n    k: 1\n",
+		expression:    `.a | explode(.)`,
+		expectedError: "can only use merge anchors with maps (!!map) or sequences (!!seq) of maps, but got !!null; use --yaml-fix-merge-anchor-to-spec=false to ignore it",
+	},
+	{
+		skipDoc:     true,
+		description: "Alias to an anchor inside an inline merge that has its own merge",
+		document:    `{s: &s {y: 1}, a: {<<: {m: &m {<<: *s, z: 2}, n: *m}}}`,
+		expression:  `explode(.) | .a`,
+		expected: []string{
+			"D0, P[a], (!!map)::{m: {y: 1, z: 2}, n: {y: 1, z: 2}}\n",
+		},
+	},
+	{
+		skipDoc:     true,
+		description: "Exploding an inline merge does not share its values with aliases to it",
+		document:    `{a: {<<: &x {y: 1, z: [2]}}, b: *x}`,
+		expression:  `explode(.a) | .a.y = 5 | .a.z += 3 | [.a, .b] | explode(.)`,
+		expected: []string{
+			"D0, P[], (!!seq)::- {y: 5, z: [2, 3]}\n- {y: 1, z: [2]}\n",
+		},
+	},
+	{
+		skipDoc:     true,
+		description: "Quoted << is an ordinary key",
+		document:    `{b: &b {x: 1}, a: {"<<": *b, k: 1}}`,
+		expression:  `explode(.) | .a`,
+		expected:    []string{"D0, P[a], (!!map)::{\"<<\": {x: 1}, k: 1}\n"},
+	},
 }
 
 var badAnchorOperatorScenarios = []expressionScenario{
@@ -271,7 +312,7 @@ var badAnchorOperatorScenarios = []expressionScenario{
 	},
 	{
 		description:    "LEGACY: Explode with merge anchors", // incorrect overrides
-		subdescription: "Caution: this is for when --yaml-fix-merge-anchor-to-spec=false; it's not to YAML spec because the merge anchors incorrectly override the object values (foobarList.b is set to bar_b when it should still be foobarList_b). Flag will default to true in late 2025",
+		subdescription: "Caution: this is for when `--yaml-fix-merge-anchor-to-spec=false`; it's not to YAML spec because the merge anchors incorrectly override the object values (foobarList.b is set to bar_b when it should still be foobarList_b).",
 		document:       mergeDocSample,
 		expression:     `explode(.)`,
 		expected:       []string{explodeMergeAnchorsExpected},
@@ -298,18 +339,41 @@ var badAnchorOperatorScenarios = []expressionScenario{
 	},
 	{
 		description:    "LEGACY: Merge multiple maps",
-		subdescription: "see https://yaml.org/type/merge.html. This has the correct data, but the wrong key order; set --yaml-fix-merge-anchor-to-spec=true to fix the key order.",
+		subdescription: "see https://yaml.org/type/merge.html. This has the correct data, but the wrong key order; this is for when `--yaml-fix-merge-anchor-to-spec=false`.",
 		document:       specDocument + "- << : [ *CENTRE, *BIG ]\n",
 		expression:     ".[4] | explode(.)",
 		expected:       []string{"D0, P[4], (!!map)::r: 10\nx: 1\ny: 2\n"},
 	},
 	{
 		description:    "LEGACY: Override",
-		subdescription: "see https://yaml.org/type/merge.html. This has the correct data, but the wrong key order; set --yaml-fix-merge-anchor-to-spec=true to fix the key order.",
+		subdescription: "see https://yaml.org/type/merge.html. This has the correct data, but the wrong key order; this is for when `--yaml-fix-merge-anchor-to-spec=false`.",
 
 		document:   specDocument + "- << : [ *BIG, *LEFT, *SMALL ]\n  x: 1\n",
 		expression: ".[4] | explode(.)",
 		expected:   []string{"D0, P[4], (!!map)::r: 10\nx: 1\ny: 2\n"},
+	},
+	{
+		skipDoc:      true,
+		skipForGoccy: true, // goccy rejects merging anything but maps
+		description:  "LEGACY: empty merge value",
+		document:     "a:\n    <<: \n    k: 1\n",
+		expression:   `.a | explode(.)`,
+		expected:     []string{"D0, P[a], (!!map)::k: 1\n"},
+	},
+	{
+		skipDoc:      true,
+		skipForGoccy: true, // goccy rejects merging anything but maps
+		description:  "LEGACY: merge list with a null",
+		document:     "a:\n    <<: [null]\n    k: 1\n",
+		expression:   `.a | explode(.)`,
+		expected:     []string{"D0, P[a], (!!map)::k: 1\n"},
+	},
+	{
+		skipDoc:     true,
+		description: "LEGACY: Quoted << is a merge anchor",
+		document:    `{b: &b {x: 1}, a: {"<<": *b, k: 1}}`,
+		expression:  `explode(.) | .a`,
+		expected:    []string{"D0, P[a], (!!map)::{x: 1, k: 1}\n"},
 	},
 }
 
@@ -605,13 +669,41 @@ var anchorOperatorScenarios = []expressionScenario{
 			"D0, P[], (!!map)::{a: {b: *foo}}\n",
 		},
 	},
+	{
+		skipDoc:     true,
+		description: "explode ignores a merge alias that was only assigned by name",
+		document:    "b: &b {x: 1}\na: {k: 1}\n",
+		expression:  `.a.<< alias="b" | explode(.)`,
+		expected:    []string{"D0, P[], (!!map)::b: {x: 1}\na: {k: 1}\n"},
+	},
+	{
+		skipDoc:     true,
+		description: "explode ignores a merge list alias that was only assigned by name",
+		document:    "b: &b {x: 1}\na: {k: 1}\n",
+		expression:  `.a.<< = [1] | .a.<<[0] alias="b" | explode(.)`,
+		expected:    []string{"D0, P[], (!!map)::b: {x: 1}\na: {k: 1}\n"},
+	},
+	{
+		skipDoc:     true,
+		description: "rename a merged key after explode",
+		document:    "b: &b {x: 1}\na: {<<: *b, z: 3}\n",
+		expression:  `explode(.a) | (.a.x | key) = "new"`,
+		expected:    []string{"D0, P[], (!!map)::b: &b {x: 1}\na: {new: 1, z: 3}\n"},
+	},
+	{
+		skipDoc:     true,
+		description: "path of a merged key after explode",
+		document:    "b: &b {x: 1}\na: {<<: *b, z: 3}\n",
+		expression:  `explode(.a) | .a.x | key | path | join(".")`,
+		expected:    []string{"D0, P[a x], (!!str)::a.x\n"},
+	},
 }
 
 func TestAnchorAliasOperatorScenarios(t *testing.T) {
-	for _, tt := range append(anchorOperatorScenarios, badAnchorOperatorScenarios...) {
+	for _, tt := range append(anchorOperatorScenarios, fixedAnchorOperatorScenarios...) {
 		testScenario(t, &tt)
 	}
-	documentOperatorScenarios(t, "anchor-and-alias-operators", append(anchorOperatorScenarios, badAnchorOperatorScenarios...))
+	documentOperatorScenarios(t, "anchor-and-alias-operators", append(anchorOperatorScenarios, fixedAnchorOperatorScenarios...))
 }
 
 func TestExplodeRejectsAliasBomb(t *testing.T) {
@@ -930,15 +1022,31 @@ func TestAliasExpansionRaisedLimit(t *testing.T) {
 	}
 }
 
-func TestAnchorAliasOperatorAlignedToSpecScenarios(t *testing.T) {
-	ConfiguredYamlPreferences.FixMergeAnchorToSpec = true
-	for _, tt := range append(fixedAnchorOperatorScenarios, anchorOperatorScenarios...) {
+func TestAnchorAliasOperatorLegacyMergeScenarios(t *testing.T) {
+	setFixMergeAnchorToSpec(t, false)
+	for _, tt := range append(badAnchorOperatorScenarios, anchorOperatorScenarios...) {
 		testScenario(t, &tt)
 	}
+	appendOperatorDocumentScenario(t, "anchor-and-alias-operators", badAnchorOperatorScenarios)
+}
 
-	for i, tt := range fixedAnchorOperatorScenarios {
-		fixedAnchorOperatorScenarios[i].subdescription = "Set `--yaml-fix-merge-anchor-to-spec=true` to get this correct merge behaviour (flag will default to true in late 2025).\n" + tt.subdescription
+// Copying what is left at every level of nested inline merges takes quadratic time and memory.
+func TestExplodeNestedInlineMergesDoesNotCopyEachLevel(t *testing.T) {
+	setFixMergeAnchorToSpec(t, true)
+	explodeAllocations := func(levels int) float64 {
+		inputs, err := readDocument(strings.Repeat("{<<: ", levels)+"{x: 1}"+strings.Repeat("}", levels), "sample.yml", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		node := inputs.Front().Value.(*CandidateNode)
+		return testing.AllocsPerRun(1, func() {
+			if err := explodeNode(node.Copy(), Context{}); err != nil {
+				t.Error(err)
+			}
+		})
 	}
-	appendOperatorDocumentScenario(t, "anchor-and-alias-operators", fixedAnchorOperatorScenarios)
-	ConfiguredYamlPreferences.FixMergeAnchorToSpec = false
+	small, large := explodeAllocations(100), explodeAllocations(400)
+	if large > small*6 {
+		t.Errorf("4 times the levels made %v allocations instead of %v", large, small)
+	}
 }

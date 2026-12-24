@@ -19,7 +19,7 @@ func NewDefaultYamlPreferences() YamlPreferences {
 		PrintDocSeparators:          true,
 		UnwrapScalar:                true,
 		EvaluateTogether:            false,
-		FixMergeAnchorToSpec:        false,
+		FixMergeAnchorToSpec:        true,
 		CompactSequenceIndent:       false,
 	}
 }

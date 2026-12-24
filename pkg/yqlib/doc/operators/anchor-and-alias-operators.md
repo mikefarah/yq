@@ -7,16 +7,12 @@ To prevent excessive memory use, `explode` and output formats that expand aliase
 `yq` supports merge keys (like `<<: *blah`) from YAML 1.1. These are no longer part of the YAML 1.2 standard, but remain common in practice. Plain `<<:` keys are recognised as merge keys and round-trip as `<<:` without an explicit `!!merge` tag. When the source uses an explicit `!!merge` tag, that is preserved on output. Internally, when `yq` synthesises a `<<` map key (for example during merge operations), it tags the key as `!!merge` rather than `!!str`.
 
 
-## NOTE --yaml-fix-merge-anchor-to-spec flag
-`yq` doesn't merge anchors `<<:` to spec, in some circumstances it incorrectly overrides existing keys when the spec documents not to do that.
+## Merge anchors and `--yaml-fix-merge-anchor-to-spec`
+Merge anchors (`<<:`) follow the [YAML merge key spec](https://yaml.org/type/merge.html): a map's own keys always take precedence over merged ones, wherever the `<<` is, and earlier maps in a merge list take precedence over later ones. A quoted `"<<"` is an ordinary key. Inline maps can be merged too, and exploding one path does not affect its neighbours.
 
-To minimise disruption while still fixing the issue, a flag has been added to toggle this behaviour. This will first default to false; and log warnings to users. Then it will default to true (and still allow users to specify false if needed).
+`yq` used to override a map's own keys with merged values when the `<<` came after them. Use `--yaml-fix-merge-anchor-to-spec=false` to restore that legacy behaviour.
 
-This flag also enables advanced merging, like inline maps, as well as fixes to ensure when exploding a particular path, neighbours are not affect ed.
-
-Long story short, you should be setting this flag to true.
-
-See examples of the flag differences below, where LEGACY is with the flag off; and FIXED is with the flag on.
+See the examples below, where those marked LEGACY are with the flag set to false.
 
 ## Merge one map
 see https://yaml.org/type/merge.html
@@ -235,8 +231,138 @@ thingTwo:
   <<: *item_value
 ```
 
+## Explode with merge anchors
+Merge anchors do not override the map's own keys: observe that foobarList.b property is still foobarList_b.
+
+Given a sample.yml file of:
+```yaml
+foo: &foo
+  a: foo_a
+  thing: foo_thing
+  c: foo_c
+bar: &bar
+  b: bar_b
+  thing: bar_thing
+  c: bar_c
+foobarList:
+  b: foobarList_b
+  <<:
+    - *foo
+    - *bar
+  c: foobarList_c
+foobar:
+  c: foobar_c
+  <<: *foo
+  thing: foobar_thing
+```
+then
+```bash
+yq 'explode(.)' sample.yml
+```
+will output
+```yaml
+foo:
+  a: foo_a
+  thing: foo_thing
+  c: foo_c
+bar:
+  b: bar_b
+  thing: bar_thing
+  c: bar_c
+foobarList:
+  b: foobarList_b
+  a: foo_a
+  thing: foo_thing
+  c: foobarList_c
+foobar:
+  c: foobar_c
+  a: foo_a
+  thing: foobar_thing
+```
+
+## Merge multiple maps
+Taken from https://yaml.org/type/merge.html. Same values as legacy, but with the correct key order.
+
+Given a sample.yml file of:
+```yaml
+- &CENTRE
+  x: 1
+  y: 2
+- &LEFT
+  x: 0
+  y: 2
+- &BIG
+  r: 10
+- &SMALL
+  r: 1
+- <<:
+    - *CENTRE
+    - *BIG
+```
+then
+```bash
+yq '.[4] | explode(.)' sample.yml
+```
+will output
+```yaml
+x: 1
+y: 2
+r: 10
+```
+
+## Override
+Taken from https://yaml.org/type/merge.html. Same values as legacy, but with the correct key order.
+
+Given a sample.yml file of:
+```yaml
+- &CENTRE
+  x: 1
+  y: 2
+- &LEFT
+  x: 0
+  y: 2
+- &BIG
+  r: 10
+- &SMALL
+  r: 1
+- <<:
+    - *BIG
+    - *LEFT
+    - *SMALL
+  x: 1
+```
+then
+```bash
+yq '.[4] | explode(.)' sample.yml
+```
+will output
+```yaml
+r: 10
+y: 2
+x: 1
+```
+
+## Exploding inline merge anchor
+Given a sample.yml file of:
+```yaml
+a:
+  b: &b 42
+<<:
+  c: *b
+```
+then
+```bash
+yq 'explode(.) | sort_keys(.)' sample.yml
+```
+will output
+```yaml
+a:
+  b: 42
+c: 42
+```
+
 ## LEGACY: Explode with merge anchors
-Caution: this is for when --yaml-fix-merge-anchor-to-spec=false; it's not to YAML spec because the merge anchors incorrectly override the object values (foobarList.b is set to bar_b when it should still be foobarList_b). Flag will default to true in late 2025
+Caution: this is for when `--yaml-fix-merge-anchor-to-spec=false`; it's not to YAML spec because the merge anchors incorrectly override the object values (foobarList.b is set to bar_b when it should still be foobarList_b).
 
 Given a sample.yml file of:
 ```yaml
@@ -285,7 +411,7 @@ foobar:
 ```
 
 ## LEGACY: Merge multiple maps
-see https://yaml.org/type/merge.html. This has the correct data, but the wrong key order; set --yaml-fix-merge-anchor-to-spec=true to fix the key order.
+see https://yaml.org/type/merge.html. This has the correct data, but the wrong key order; this is for when `--yaml-fix-merge-anchor-to-spec=false`.
 
 Given a sample.yml file of:
 ```yaml
@@ -315,7 +441,7 @@ y: 2
 ```
 
 ## LEGACY: Override
-see https://yaml.org/type/merge.html. This has the correct data, but the wrong key order; set --yaml-fix-merge-anchor-to-spec=true to fix the key order.
+see https://yaml.org/type/merge.html. This has the correct data, but the wrong key order; this is for when `--yaml-fix-merge-anchor-to-spec=false`.
 
 Given a sample.yml file of:
 ```yaml
@@ -344,141 +470,5 @@ will output
 r: 10
 x: 1
 y: 2
-```
-
-## FIXED: Explode with merge anchors
-Set `--yaml-fix-merge-anchor-to-spec=true` to get this correct merge behaviour (flag will default to true in late 2025).
-Observe that foobarList.b property is still foobarList_b.
-
-Given a sample.yml file of:
-```yaml
-foo: &foo
-  a: foo_a
-  thing: foo_thing
-  c: foo_c
-bar: &bar
-  b: bar_b
-  thing: bar_thing
-  c: bar_c
-foobarList:
-  b: foobarList_b
-  <<:
-    - *foo
-    - *bar
-  c: foobarList_c
-foobar:
-  c: foobar_c
-  <<: *foo
-  thing: foobar_thing
-```
-then
-```bash
-yq 'explode(.)' sample.yml
-```
-will output
-```yaml
-foo:
-  a: foo_a
-  thing: foo_thing
-  c: foo_c
-bar:
-  b: bar_b
-  thing: bar_thing
-  c: bar_c
-foobarList:
-  b: foobarList_b
-  a: foo_a
-  thing: foo_thing
-  c: foobarList_c
-foobar:
-  c: foobar_c
-  a: foo_a
-  thing: foobar_thing
-```
-
-## FIXED: Merge multiple maps
-Set `--yaml-fix-merge-anchor-to-spec=true` to get this correct merge behaviour (flag will default to true in late 2025).
-Taken from https://yaml.org/type/merge.html. Same values as legacy, but with the correct key order.
-
-Given a sample.yml file of:
-```yaml
-- &CENTRE
-  x: 1
-  y: 2
-- &LEFT
-  x: 0
-  y: 2
-- &BIG
-  r: 10
-- &SMALL
-  r: 1
-- <<:
-    - *CENTRE
-    - *BIG
-```
-then
-```bash
-yq '.[4] | explode(.)' sample.yml
-```
-will output
-```yaml
-x: 1
-y: 2
-r: 10
-```
-
-## FIXED: Override
-Set `--yaml-fix-merge-anchor-to-spec=true` to get this correct merge behaviour (flag will default to true in late 2025).
-Taken from https://yaml.org/type/merge.html. Same values as legacy, but with the correct key order.
-
-Given a sample.yml file of:
-```yaml
-- &CENTRE
-  x: 1
-  y: 2
-- &LEFT
-  x: 0
-  y: 2
-- &BIG
-  r: 10
-- &SMALL
-  r: 1
-- <<:
-    - *BIG
-    - *LEFT
-    - *SMALL
-  x: 1
-```
-then
-```bash
-yq '.[4] | explode(.)' sample.yml
-```
-will output
-```yaml
-r: 10
-y: 2
-x: 1
-```
-
-## Exploding inline merge anchor
-Set `--yaml-fix-merge-anchor-to-spec=true` to get this correct merge behaviour (flag will default to true in late 2025).
-
-
-Given a sample.yml file of:
-```yaml
-a:
-  b: &b 42
-<<:
-  c: *b
-```
-then
-```bash
-yq 'explode(.) | sort_keys(.)' sample.yml
-```
-will output
-```yaml
-a:
-  b: 42
-c: 42
 ```
 

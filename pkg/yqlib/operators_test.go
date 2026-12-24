@@ -264,6 +264,14 @@ func documentScenarios(t *testing.T, folder string, title string, scenarios []in
 	w.Flush()
 }
 
+// setFixMergeAnchorToSpec changes --yaml-fix-merge-anchor-to-spec until the end of the test.
+func setFixMergeAnchorToSpec(t *testing.T, toSpec bool) {
+	t.Helper()
+	previous := ConfiguredYamlPreferences.FixMergeAnchorToSpec
+	t.Cleanup(func() { ConfiguredYamlPreferences.FixMergeAnchorToSpec = previous })
+	ConfiguredYamlPreferences.FixMergeAnchorToSpec = toSpec
+}
+
 func appendOperatorDocumentScenario(t *testing.T, title string, scenarios []expressionScenario) {
 	filename := filepath.Join(docDirectory, "operators", title+".md")
 	f, err := os.OpenFile(filename, os.O_CREATE|os.O_RDWR|os.O_APPEND, fs.ModeAppend)

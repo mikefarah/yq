@@ -29,8 +29,8 @@ foobar:
 
 var fixedTraversePathOperatorScenarios = []expressionScenario{
 	{
-		description:    "FIXED: Traversing merge anchors with override",
-		subdescription: "Set `--yaml-fix-merge-anchor-to-spec=true` to get this correct merge behaviour.",
+		description:    "Traversing merge anchors with override",
+		subdescription: "The map's own keys take precedence over merged ones, wherever the `<<` is.",
 		document:       mergeDocSample,
 		expression:     `.foobar.c`,
 		expected: []string{
@@ -38,8 +38,8 @@ var fixedTraversePathOperatorScenarios = []expressionScenario{
 		},
 	},
 	{
-		description:    "FIXED: Traversing merge anchor lists",
-		subdescription: "Set `--yaml-fix-merge-anchor-to-spec=true` to get this correct merge behaviour. Note that the keys earlier in the merge anchors sequence override later ones",
+		description:    "Traversing merge anchor lists",
+		subdescription: "Note that earlier maps in the merge anchor list override later ones.",
 		document:       mergeDocSample,
 		expression:     `.foobarList.thing`,
 		expected: []string{
@@ -47,8 +47,8 @@ var fixedTraversePathOperatorScenarios = []expressionScenario{
 		},
 	},
 	{
-		description:    "FIXED: Splatting merge anchors",
-		subdescription: "Set `--yaml-fix-merge-anchor-to-spec=true` to get this correct merge behaviour. Note that the keys earlier in the merge anchors sequence override later ones",
+		description:    "Splatting merge anchors",
+		subdescription: "The map's own keys take precedence over merged ones, wherever the `<<` is.",
 		document:       mergeDocSample,
 		expression:     `.foobar[]`,
 		expected: []string{
@@ -58,8 +58,8 @@ var fixedTraversePathOperatorScenarios = []expressionScenario{
 		},
 	},
 	{
-		description:    "FIXED: Splatting merge anchor lists",
-		subdescription: "Set `--yaml-fix-merge-anchor-to-spec=true` to get this correct merge behaviour. Note that the keys earlier in the merge anchors sequence override later ones",
+		description:    "Splatting merge anchor lists",
+		subdescription: "Note that earlier maps in the merge anchor list override later ones.",
 		document:       mergeDocSample,
 		expression:     `.foobarList[]`,
 		expected: []string{
@@ -77,12 +77,28 @@ var fixedTraversePathOperatorScenarios = []expressionScenario{
 			"D0, P[foobarList b], (!!str)::foobarList_b\n",
 		},
 	},
+	{
+		skipDoc:      true,
+		skipForGoccy: true, // goccy rejects merging anything but maps
+		description:  "Traversing a merge list with a null first",
+		document:     "b: &b {x: 1}\na: {<<: [null, *b]}\n",
+		expression:   `.a.x`,
+		expected:     []string{"D0, P[b x], (!!int)::1\n"},
+	},
+	{
+		skipDoc:      true,
+		skipForGoccy: true, // goccy rejects merging anything but maps
+		description:  "Traversing a merge list with a null last",
+		document:     "b: &b {x: 1}\na: {<<: [*b, null]}\n",
+		expression:   `.a.x`,
+		expected:     []string{"D0, P[b x], (!!int)::1\n"},
+	},
 }
 
 var badTraversePathOperatorScenarios = []expressionScenario{
 	{
 		description:    "LEGACY: Traversing merge anchors with override",
-		subdescription: "This is legacy behaviour, see --yaml-fix-merge-anchor-to-spec",
+		subdescription: "This is legacy behaviour, with `--yaml-fix-merge-anchor-to-spec=false`",
 		document:       mergeDocSample,
 		expression:     `.foobar.c`,
 		expected: []string{
@@ -92,7 +108,7 @@ var badTraversePathOperatorScenarios = []expressionScenario{
 	{
 		description: "LEGACY: Traversing merge anchor lists",
 		subdescription: "Note that the later merge anchors override previous, " +
-			"but this is legacy behaviour, see --yaml-fix-merge-anchor-to-spec",
+			"but this is legacy behaviour, with `--yaml-fix-merge-anchor-to-spec=false`",
 		document:   mergeDocSample,
 		expression: `.foobarList.thing`,
 		expected: []string{
@@ -101,7 +117,7 @@ var badTraversePathOperatorScenarios = []expressionScenario{
 	},
 	{
 		description:    "LEGACY: Splatting merge anchors",
-		subdescription: "With legacy override behaviour, see --yaml-fix-merge-anchor-to-spec",
+		subdescription: "With legacy override behaviour, `--yaml-fix-merge-anchor-to-spec=false`",
 		document:       mergeDocSample,
 		expression:     `.foobar[]`,
 		expected: []string{
@@ -112,7 +128,7 @@ var badTraversePathOperatorScenarios = []expressionScenario{
 	},
 	{
 		description:    "LEGACY: Splatting merge anchor lists",
-		subdescription: "With legacy override behaviour, see --yaml-fix-merge-anchor-to-spec",
+		subdescription: "With legacy override behaviour, `--yaml-fix-merge-anchor-to-spec=false`",
 		document:       mergeDocSample,
 		expression:     `.foobarList[]`,
 		expected: []string{
@@ -124,12 +140,28 @@ var badTraversePathOperatorScenarios = []expressionScenario{
 	},
 	{
 		skipDoc:        true,
-		subdescription: "This is legacy behaviour, see --yaml-fix-merge-anchor-to-spec",
+		subdescription: "This is legacy behaviour, with `--yaml-fix-merge-anchor-to-spec=false`",
 		document:       mergeDocSample,
 		expression:     `.foobarList.b`,
 		expected: []string{
 			"D0, P[bar b], (!!str)::bar_b\n",
 		},
+	},
+	{
+		skipDoc:      true,
+		skipForGoccy: true, // goccy rejects merging anything but maps
+		description:  "LEGACY: Traversing a merge list with a null first",
+		document:     "b: &b {x: 1}\na: {<<: [null, *b]}\n",
+		expression:   `.a.x`,
+		expected:     []string{"D0, P[a x], (!!null)::null\n"},
+	},
+	{
+		skipDoc:      true,
+		skipForGoccy: true, // goccy rejects merging anything but maps
+		description:  "LEGACY: Traversing a merge list with a null last",
+		document:     "b: &b {x: 1}\na: {<<: [*b, null]}\n",
+		expression:   `.a.x`,
+		expected:     []string{"D0, P[b x], (!!int)::1\n"},
 	},
 }
 
@@ -680,19 +712,18 @@ var traversePathOperatorScenarios = []expressionScenario{
 }
 
 func TestTraversePathOperatorScenarios(t *testing.T) {
-	for _, tt := range append(traversePathOperatorScenarios, badTraversePathOperatorScenarios...) {
+	for _, tt := range append(traversePathOperatorScenarios, fixedTraversePathOperatorScenarios...) {
 		testScenario(t, &tt)
 	}
-	documentOperatorScenarios(t, "traverse-read", append(traversePathOperatorScenarios, badTraversePathOperatorScenarios...))
+	documentOperatorScenarios(t, "traverse-read", append(traversePathOperatorScenarios, fixedTraversePathOperatorScenarios...))
 }
 
-func TestTraversePathOperatorAlignedToSpecScenarios(t *testing.T) {
-	ConfiguredYamlPreferences.FixMergeAnchorToSpec = true
-	for _, tt := range append(fixedTraversePathOperatorScenarios, traversePathOperatorScenarios...) {
+func TestTraversePathOperatorLegacyMergeScenarios(t *testing.T) {
+	setFixMergeAnchorToSpec(t, false)
+	for _, tt := range append(badTraversePathOperatorScenarios, traversePathOperatorScenarios...) {
 		testScenario(t, &tt)
 	}
-	appendOperatorDocumentScenario(t, "traverse-read", fixedTraversePathOperatorScenarios)
-	ConfiguredYamlPreferences.FixMergeAnchorToSpec = false
+	appendOperatorDocumentScenario(t, "traverse-read", badTraversePathOperatorScenarios)
 }
 
 // Regression test for https://issues.oss-fuzz.com/issues/390467412
@@ -931,10 +962,9 @@ func TestTraverseRepeatedMerges(t *testing.T) {
 			},
 		},
 	}
-	defer func() { ConfiguredYamlPreferences.FixMergeAnchorToSpec = false }()
 	for _, tt := range scenarios {
 		for _, toSpec := range []bool{false, true} {
-			ConfiguredYamlPreferences.FixMergeAnchorToSpec = toSpec
+			setFixMergeAnchorToSpec(t, toSpec)
 			expected := tt.overriding
 			if toSpec {
 				expected = tt.toSpec
@@ -954,9 +984,8 @@ func TestTraverseCyclicMerges(t *testing.T) {
 		t.Skip("goccy rejects cyclic aliases")
 	}
 	document := "a: &a\n  x: 1\n  <<: *a\n"
-	defer func() { ConfiguredYamlPreferences.FixMergeAnchorToSpec = false }()
 	for _, toSpec := range []bool{false, true} {
-		ConfiguredYamlPreferences.FixMergeAnchorToSpec = toSpec
+		setFixMergeAnchorToSpec(t, toSpec)
 		for expression, expected := range map[string]string{
 			`.a.x`:    "D0, P[a x], (!!int)::1\n",
 			`.a[]`:    "D0, P[a x], (!!int)::1\n",
@@ -998,10 +1027,9 @@ func TestTraverseNestedMergesVisitsMapsOnce(t *testing.T) {
 		delete(documents, "separate merge")
 	}
 
-	defer func() { ConfiguredYamlPreferences.FixMergeAnchorToSpec = false }()
 	for name, document := range documents {
 		for _, toSpec := range []bool{false, true} {
-			ConfiguredYamlPreferences.FixMergeAnchorToSpec = toSpec
+			setFixMergeAnchorToSpec(t, toSpec)
 			for _, expression := range []string{".m7.x", ".m7.nope", ".m7.*", ".m7[]", ".m7.x = 2", "del(.m7.x)"} {
 				t.Run(fmt.Sprintf("%v/%v/to spec %v", name, expression, toSpec), func(t *testing.T) {
 					node, err := getExpressionParser().ParseExpression(expression)

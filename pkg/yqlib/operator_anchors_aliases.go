@@ -5,8 +5,6 @@ import (
 	"fmt"
 )
 
-var showMergeAnchorToSpecWarning = true
-
 type aliasExpansionSize struct {
 	nodes         uint64
 	expanded      uint64
@@ -317,18 +315,32 @@ func fixedReconstructAliasedMap(node *CandidateNode) error {
 			if sequence.Kind == AliasNode {
 				sequence = sequence.Alias
 			}
+			if sequence == nil {
+				// an alias that was assigned by name only
+				continue
+			}
 			if sequence.Kind != SequenceNode {
 				sequence = &CandidateNode{Content: []*CandidateNode{sequence}}
 			}
 			for index := 0; index < len(sequence.Content); index = index + 1 {
 				// for merge anchors, we only set them if the key is not already in node or the newContent
 				mergeNodeSeq := sequence.Content[index]
+				usesAlias := valueNode.Kind == AliasNode || mergeNodeSeq.Kind == AliasNode
 				if mergeNodeSeq.Kind == AliasNode {
 					mergeNodeSeq = mergeNodeSeq.Alias
 				}
-				mergeNodeSeq = mergeNodeSeq.Copy()
+				if mergeNodeSeq == nil {
+					continue
+				}
+				if usesAlias {
+					// leave the original as it is
+					mergeNodeSeq = mergeNodeSeq.Copy()
+				}
 				if err := explodeNode(mergeNodeSeq, Context{}); err != nil {
 					return err
+				}
+				if mergeNodeSeq.Kind != MappingNode && !usesAlias {
+					return fmt.Errorf("can only use merge anchors with maps (!!map) or sequences (!!seq) of maps, but got %v; use --yaml-fix-merge-anchor-to-spec=false to ignore it", mergeNodeSeq.Tag)
 				}
 				if mergeNodeSeq.Kind != MappingNode {
 					return fmt.Errorf("can only use merge anchors with maps (!!map) or sequences (!!seq) of maps, but got sequence containing %v", mergeNodeSeq.Tag)
@@ -338,10 +350,16 @@ func fixedReconstructAliasedMap(node *CandidateNode) error {
 						getContentValueByKey(newContent, keyNode.Value) == nil
 				})
 
-				for _, item := range itemsToAdd {
-					copied := item.Copy()
-					copied.Parent = node
-					newContent = append(newContent, copied)
+				for index := 0; index < len(itemsToAdd); index = index + 2 {
+					key, value := itemsToAdd[index], itemsToAdd[index+1]
+					if !usesAlias {
+						// an inline map can have an anchor that is used elsewhere
+						key, value = key.Copy(), value.Copy()
+					}
+					key.Parent = node
+					value.Parent = node
+					value.Key = key
+					newContent = append(newContent, key, value)
 				}
 			}
 		}
@@ -433,10 +451,6 @@ func explodeNode(node *CandidateNode, context Context) error {
 		if hasAlias {
 			if ConfiguredYamlPreferences.FixMergeAnchorToSpec {
 				return fixedReconstructAliasedMap(node)
-			}
-			if showMergeAnchorToSpecWarning {
-				log.Warning("--yaml-fix-merge-anchor-to-spec is false; causing merge anchors to override the existing values which isn't to the yaml spec. This flag will default to true in late 2025.")
-				showMergeAnchorToSpecWarning = false
 			}
 			// this is a slow op, which is why we want to check before running it.
 			return reconstructAliasedMap(node, context)
