@@ -292,7 +292,7 @@ func (n *CandidateNode) AddKeyValueChild(rawKey *CandidateNode, rawValue *Candid
 	key.SetParent(n)
 	key.IsMapKey = true
 
-	value := rawValue.Copy()
+	value := rawValue.copyWithoutKey()
 	value.SetParent(n)
 	value.IsMapKey = false // force this, incase we are creating a value from a key
 	value.Key = key
@@ -302,7 +302,7 @@ func (n *CandidateNode) AddKeyValueChild(rawKey *CandidateNode, rawValue *Candid
 }
 
 func (n *CandidateNode) AddChild(rawChild *CandidateNode) {
-	value := rawChild.Copy()
+	value := rawChild.copyWithoutKey()
 	value.SetParent(n)
 	value.IsMapKey = false
 
@@ -379,7 +379,7 @@ func (n *CandidateNode) CreateReplacement(kind Kind, tag string, value string) *
 }
 
 func (n *CandidateNode) CopyAsReplacement(replacement *CandidateNode) *CandidateNode {
-	newCopy := replacement.Copy()
+	newCopy := replacement.copyWithoutKey()
 	newCopy.Parent = n.Parent
 
 	if n.IsMapKey {
@@ -402,18 +402,24 @@ func (n *CandidateNode) CreateReplacementWithComments(kind Kind, tag string, sty
 }
 
 func (n *CandidateNode) Copy() *CandidateNode {
-	return n.doCopy(true)
+	return n.doCopy(true, true)
 }
 
 func (n *CandidateNode) CopyWithoutContent() *CandidateNode {
-	return n.doCopy(false)
+	return n.doCopy(false, true)
 }
 
-func (n *CandidateNode) doCopy(cloneContent bool) *CandidateNode {
+// copyWithoutKey is for callers that set their own Key on the copy. Copying the old Key only
+// to replace it takes exponential time when maps are nested inside map keys.
+func (n *CandidateNode) copyWithoutKey() *CandidateNode {
+	return n.doCopy(true, false)
+}
+
+func (n *CandidateNode) doCopy(cloneContent bool, cloneKey bool) *CandidateNode {
 	var content []*CandidateNode
 
 	var copyKey *CandidateNode
-	if n.Key != nil {
+	if cloneKey && n.Key != nil {
 		copyKey = n.Key.Copy()
 	}
 

@@ -2,6 +2,7 @@ package yqlib
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/mikefarah/yq/v4/test"
@@ -416,4 +417,108 @@ func TestCandidateNodeAddChildren(t *testing.T) {
 	test.AssertResult(t, false, mapParent.Content[1].IsMapKey) // value1
 	test.AssertResult(t, true, mapParent.Content[2].IsMapKey)  // key2
 	test.AssertResult(t, false, mapParent.Content[3].IsMapKey) // value2
+}
+
+func TestCandidateNodeCopiesReplaceKey(t *testing.T) {
+	if goccyTesting {
+		t.Skip("goccy cannot decode maps nested in map keys")
+	}
+	document := "? {? {z: 1} : old}\n: &x {b: 1} # comment\n"
+	inputs, err := readDocument(document, "sample.yml", 0)
+	test.AssertResult(t, nil, err)
+	source := inputs.Front().Value.(*CandidateNode)
+	oldKey, value := source.Content[0], source.Content[1]
+
+	mapParent := &CandidateNode{Kind: MappingNode}
+	newKey, mapValue := mapParent.AddKeyValueChild(createStringScalarNode("new"), value)
+	seqParent := &CandidateNode{Kind: SequenceNode}
+	seqParent.AddChild(value)
+	replaced := &CandidateNode{Key: newKey, Parent: mapParent}
+
+	for _, s := range []struct {
+		description string
+		actual      *CandidateNode
+		parent      *CandidateNode
+		path        string
+	}{
+		{"map value", mapValue, mapParent, "[new]"},
+		{"sequence item", seqParent.Content[0], seqParent, "[0]"},
+		{"replacement", replaced.CopyAsReplacement(value), mapParent, "[new]"},
+		{"plain copy", value.Copy(), source, "[]"},
+	} {
+		t.Run(s.description, func(t *testing.T) {
+			test.AssertResult(t, s.path, fmt.Sprintf("%v", s.actual.GetPath()))
+			test.AssertResult(t, true, s.actual.Parent == s.parent)
+			test.AssertResult(t, "x", s.actual.Anchor)
+			test.AssertResult(t, value.LineComment, s.actual.LineComment)
+			test.AssertResult(t, value.Style, s.actual.Style)
+			test.AssertResult(t, true, s.actual.Content[1] != value.Content[1])
+			test.AssertResult(t, true, s.actual.Content[1].Parent == s.actual)
+			test.AssertResult(t, true, s.actual.Content[1].Key == s.actual.Content[0])
+		})
+	}
+
+	copied := value.Copy()
+	test.AssertResult(t, true, copied.Key != oldKey)
+	test.AssertResult(t, len(oldKey.Content), len(copied.Key.Content))
+	test.AssertResult(t, true, value.Key == oldKey)
+	test.AssertResult(t, true, value.Parent == source)
+}
+
+var mapsAsKeysDocument = "a: &a\n  ? {? {z: v} : w} # key\n  : {c: d} # value\nb: *a\n"
+
+var mapsAsKeysScenarios = []expressionScenario{
+	{
+		description:  "explode maps nested in map keys",
+		skipDoc:      true,
+		document:     mapsAsKeysDocument,
+		skipForGoccy: true,
+		expression:   `explode(.)`,
+		expected: []string{
+			"D0, P[], (!!map)::a:\n    ? {? {z: v} : w} # key\n    : {c: d} # value\nb:\n    ? {? {z: v} : w} # key\n    : {c: d} # value\n",
+		},
+	},
+	{
+		description:  "paths after exploding maps nested in map keys",
+		skipDoc:      true,
+		document:     mapsAsKeysDocument,
+		skipForGoccy: true,
+		expression:   `explode(.) | .b.[].c | (., path, key)`,
+		expected: []string{
+			"D0, P[b  c], (!!str)::d\n",
+			"D0, P[b  c], (!!seq)::- b\n- \"\"\n- c\n",
+			"D0, P[b  c], (!!str)::c\n",
+		},
+	},
+	{
+		description:  "keys after exploding maps nested in map keys",
+		skipDoc:      true,
+		document:     mapsAsKeysDocument,
+		skipForGoccy: true,
+		expression:   `explode(.) | .b | keys | .[0] | keys | .[0]`,
+		expected: []string{
+			"D0, P[0], (!!map)::{z: v}\n",
+		},
+	},
+}
+
+func TestMapsAsKeysScenarios(t *testing.T) {
+	for _, tt := range mapsAsKeysScenarios {
+		testScenario(t, &tt)
+	}
+}
+
+func TestNestedKeysAllocationGrowth(t *testing.T) {
+	if goccyTesting {
+		t.Skip("goccy cannot decode maps nested in map keys")
+	}
+	document := func(depth int) string {
+		return "a: &a " + strings.Repeat("{? ", depth) + "z" + strings.Repeat(" : v}", depth) + "\nb: *a\n"
+	}
+	for _, expression := range []string{`explode(.)`, `. * {"c": 1}`, `[.a]`, `with_entries(.)`} {
+		growth := allocationGrowth(t, 7, func(int) string { return expression }, document)
+		if growth > 3 {
+			t.Errorf("%v: allocations grew %.1f times when the depth doubled, expected at most 3", expression, growth)
+		}
+	}
 }
