@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -762,5 +763,63 @@ func TestExpansionBytesFlagCoversAliasesAndINI(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestHclLoopLimitFlag(t *testing.T) {
+	if yqlib.NewHclDecoder() == nil {
+		t.Skip("no support for HCL input")
+	}
+	previousHcl := yqlib.ConfiguredHclPreferences
+	previousInputFormat, previousOutputFormat := inputFormat, outputFormat
+	defer func() {
+		yqlib.ConfiguredHclPreferences = previousHcl
+		inputFormat, outputFormat = previousInputFormat, previousOutputFormat
+	}()
+	const flagError = "--max-hcl-loop-iterations must be positive, or -1 to disable the limit"
+	const limitError = "HCL loop on line 1 exceeds the limit of %d loop iterations in a file; use --max-hcl-loop-iterations=-1 to disable the limit (unsafe for untrusted input)"
+	nested := func(levels int) string {
+		return "a = " + strings.Repeat("[for x in [1, 2] : ", levels) + "1" + strings.Repeat("]", levels) + "\n"
+	}
+
+	for _, scenario := range []struct {
+		name     string
+		args     []string
+		input    string
+		expected string
+		err      string
+	}{
+		{"default", nil, nested(10), "2\n", ""},
+		{"over default", nil, nested(60), "", fmt.Sprintf(limitError, yqlib.DefaultMaxHclLoopIterations)},
+		{"exact limit", []string{"--max-hcl-loop-iterations=14"}, nested(3), "2\n", ""},
+		{"over limit", []string{"--max-hcl-loop-iterations=13"}, nested(3), "", fmt.Sprintf(limitError, 13)},
+		{"disabled", []string{"--max-hcl-loop-iterations=-1"}, nested(17), "2\n", ""},
+		{"invalid limit", []string{"--max-hcl-loop-iterations=-2"}, "a = 1\n", "", flagError},
+		{"zero", []string{"--max-hcl-loop-iterations=0"}, "a = 1\n", "", flagError},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "input.hcl")
+			if err := os.WriteFile(file, []byte(scenario.input), 0600); err != nil {
+				t.Fatal(err)
+			}
+			// flags write to the preferences, so each scenario needs to start from the defaults
+			yqlib.ConfiguredHclPreferences = previousHcl
+			command := New()
+			command.SilenceErrors = true
+			command.SilenceUsage = true
+			var output bytes.Buffer
+			command.SetOut(&output)
+			command.SetArgs(append([]string{"eval", "-p=hcl", "-o=yaml", ".a | length", file}, scenario.args...))
+			err := command.Execute()
+			if scenario.err == "" && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if scenario.err != "" && (err == nil || !strings.HasSuffix(err.Error(), scenario.err)) {
+				t.Fatalf("expected error %q, got %v", scenario.err, err)
+			}
+			if output.String() != scenario.expected {
+				t.Fatalf("expected output %q, got %q", scenario.expected, output.String())
+			}
+		})
 	}
 }

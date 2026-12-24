@@ -88,6 +88,9 @@ yq -P -oy sample.json
 			if maxDepth := yqlib.ConfiguredSecurityPreferences.MaxNestingDepth; maxDepth < -1 || (maxDepth == 0 && cmd.Flags().Changed("max-nesting-depth")) {
 				return fmt.Errorf("--max-nesting-depth must be positive, or -1 to disable the limit")
 			}
+			if maxIterations := yqlib.ConfiguredHclPreferences.MaxLoopIterations; maxIterations < -1 || (maxIterations == 0 && cmd.Flags().Changed("max-hcl-loop-iterations")) {
+				return fmt.Errorf("--max-hcl-loop-iterations must be positive, or -1 to disable the limit")
+			}
 			cmd.SetOut(cmd.OutOrStdout())
 
 			// when NO_COLOR environment variable presents and not an empty string the coloured output should be disabled;
@@ -250,6 +253,11 @@ yq -P -oy sample.json
 
 	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxNestingDepth, "max-nesting-depth", yqlib.DefaultMaxNestingDepth, "Maximum nesting depth when decoding or encoding JSON, decoding XML, or parsing HCL (other formats are not limited); -1 disables the limit for all three (unsafe for untrusted input).")
 	if err = rootCmd.RegisterFlagCompletionFunc("max-nesting-depth", cobra.NoFileCompletions); err != nil {
+		panic(err)
+	}
+
+	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredHclPreferences.MaxLoopIterations, "max-hcl-loop-iterations", yqlib.DefaultMaxHclLoopIterations, "Maximum iterations of for and splat expressions in an HCL file; -1 disables the limit (unsafe for untrusted input).")
+	if err = rootCmd.RegisterFlagCompletionFunc("max-hcl-loop-iterations", cobra.NoFileCompletions); err != nil {
 		panic(err)
 	}
 
