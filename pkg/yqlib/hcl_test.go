@@ -86,8 +86,6 @@ message: "Hello, ${name}!"
 shouty_message: upper(message)
 `
 
-const nestedHclExpressions = "zones = [var.a, \"us-east-1a\", \"x-${var.b}\"]\ntags = {\n  ref = var.x\n  l = [upper(var.y)]\n}\n"
-
 var hclFormatScenarios = []formatScenario{
 	{
 		description:  "Parse HCL",
@@ -560,34 +558,6 @@ var hclFormatScenarios = []formatScenario{
 		input:          "shouty: upper(var.name)\ngreeting: \"Hello, ${var.name}!\"\nliteral: 'not an expression'\n",
 		expected:       "shouty = upper(var.name)\ngreeting = \"Hello, ${var.name}!\"\nliteral = \"not an expression\"\n",
 		scenarioType:   "encode-unquoted",
-	},
-	{
-		description:  "Strings inside lists and inline objects are quoted with unquoted expressions",
-		skipDoc:      true,
-		input:        "zones: [us-east-1a, \"${a}\"]\nlist:\n  - prod\n  - k: var.x\ntags: {env: prod, ref: var.x, l: [upper(x)]}\nplain: prod\nblk:\n  inner: var.x\n  l: [prod]\n",
-		expected:     "zones = [\"us-east-1a\", \"$${a}\"]\nlist = [\"prod\", {\n  k = \"var.x\"\n}]\ntags = {\n  env = \"prod\"\n  ref = \"var.x\"\n  l = [\"upper(x)\"]\n}\nplain = prod\nblk {\n  inner = var.x\n  l = [\"prod\"]\n}\n",
-		scenarioType: "encode-unquoted",
-	},
-	{
-		description:  "Block mapping written as an object keeps unquoted expressions",
-		skipDoc:      true,
-		input:        "labels:\n  app: var.x\n  a/b: var.y\n  l: [var.z]\n  o: {k: var.z}\n",
-		expected:     "labels = {\n  app = var.x\n  \"a/b\" = var.y\n  l = [\"var.z\"]\n  o = {\n    k = \"var.z\"\n  }\n}\n",
-		scenarioType: "encode-unquoted",
-	},
-	{
-		description:  "Roundtrip: nested expressions stay raw",
-		skipDoc:      true,
-		input:        nestedHclExpressions,
-		expected:     nestedHclExpressions,
-		scenarioType: "roundtrip",
-	},
-	{
-		description:  "Roundtrip: nested expressions stay raw with unquoted expressions",
-		skipDoc:      true,
-		input:        nestedHclExpressions,
-		expected:     nestedHclExpressions,
-		scenarioType: "roundtrip-unquoted",
 	},
 	{
 		description:  "Roundtrip: quoted for as the first object key stays quoted",
@@ -1082,17 +1052,6 @@ func TestHclEncoderDoesNotWarnForBareIdentifiersOrHclLiterals(t *testing.T) {
 	test.AssertResult(t, true, showHclQuotedExpressionWarning)
 }
 
-func TestHclEncoderDoesNotWarnForStringsTheFlagKeepsQuoted(t *testing.T) {
-	defer func() { showHclQuotedExpressionWarning = true }()
-
-	showHclQuotedExpressionWarning = true
-	encodeHclForWarningTest(t, ConfiguredHclPreferences, "l: [upper(x), \"${y}\"]\no: {k: var.x}\n")
-	test.AssertResult(t, true, showHclQuotedExpressionWarning)
-
-	encodeHclForWarningTest(t, ConfiguredHclPreferences, "l: [upper(x)]\nb:\n  k: var.x\n")
-	test.AssertResult(t, false, showHclQuotedExpressionWarning)
-}
-
 func TestHclObjectKeysNamedForCanBeReadBack(t *testing.T) {
 	jsonPrefs := NewDefaultJsonPreferences()
 	jsonPrefs.Indent = 0
@@ -1113,6 +1072,28 @@ func TestHclObjectKeysNamedForCanBeReadBack(t *testing.T) {
 		readBack, err := processFormatScenario(formatScenario{input: encoded}, NewHclDecoder(), NewJSONEncoder(jsonPrefs))
 		test.AssertResult(t, nil, err)
 		test.AssertResult(t, s.readBack+"\n", readBack)
+	}
+}
+
+// The YAML quoting style records which strings were text and which were expressions, so
+// with the flag both must survive HCL -> YAML -> HCL wherever they are.
+func TestHclRoundTripViaYamlWithUnquotedExpressions(t *testing.T) {
+	for _, s := range []struct{ name, input string }{
+		{"top level", "a = var.a\nb = \"us-east-1a\"\nc = \"x-${var.c}\"\n"},
+		{"block", "resource \"aws_instance\" \"web\" {\n  a = data.x.id\n  b = \"t2\"\n  c = \"x-${var.c}\"\n}\n"},
+		{"list", "zones = [var.a, \"us-east-1a\", \"x-${var.c}\", upper(var.d)]\n"},
+		{"inline object", "tags = {\n  a = var.a\n  b = \"prod\"\n  c = \"x-${var.c}\"\n}\n"},
+		{"list in block", "web {\n  sgs = [aws_sg.main.id, \"sg\", \"x-${var.c}\"]\n}\n"},
+		{"inline object in block", "web {\n  tags = {\n    a = var.a\n    b = \"prod\"\n  }\n}\n"},
+	} {
+		t.Run(s.name, func(t *testing.T) {
+			yaml, err := processFormatScenario(formatScenario{input: s.input}, NewHclDecoder(), NewYamlEncoder(ConfiguredYamlPreferences))
+			test.AssertResult(t, nil, err)
+
+			result, err := processFormatScenario(formatScenario{input: yaml}, NewYamlDecoder(ConfiguredYamlPreferences), NewHclEncoder(unquotedExpressionsHclPreferences()))
+			test.AssertResult(t, nil, err)
+			test.AssertResult(t, s.input, result)
+		})
 	}
 }
 
@@ -1235,7 +1216,7 @@ func TestHclNestedOutputChecksHeredocOnce(t *testing.T) {
 				test.AssertResult(t, nil, err)
 				encoder := &hclEncoder{prefs: NewDefaultHclPreferences()}
 				return testing.AllocsPerRun(5, func() {
-					if _, err := encoder.hclValueTokens(root.Content[1], false); err != nil {
+					if _, err := encoder.hclValueTokens(root.Content[1]); err != nil {
 						t.Error(err)
 					}
 				})

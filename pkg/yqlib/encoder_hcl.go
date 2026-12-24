@@ -452,15 +452,12 @@ func hclCandidateExpressionSource(valueNode *CandidateNode) (string, bool) {
 // rawHclExpressionTokens returns the tokens to write unquoted for a string scalar, or
 // false if it must be written as a quoted string literal. Expressions read by the HCL
 // decoder are written raw while their value and style are unchanged. Other strings are
-// only written raw when SecurityAllowUnquotedExpressions is set, they are valid HCL
-// expressions or templates, and they are not inline (in a list or inline object).
-func (he *hclEncoder) rawHclExpressionTokens(valueNode *CandidateNode, inline bool) (hclwrite.Tokens, bool, error) {
+// only written raw when SecurityAllowUnquotedExpressions is set and they are valid HCL
+// expressions or templates.
+func (he *hclEncoder) rawHclExpressionTokens(valueNode *CandidateNode) (hclwrite.Tokens, bool, error) {
 	if raw := valueNode.RawExpression; raw != nil && raw.Value == valueNode.Value && raw.Style == valueNode.Style {
 		tokens, err := hclExpressionTokens(raw.Source, true)
 		return tokens, err == nil, err
-	}
-	if inline {
-		return nil, false, nil
 	}
 
 	// Without the flag, expression parsing is only needed to decide whether to warn. Bare
@@ -517,12 +514,11 @@ func terminateHeredoc(node *CandidateNode, tokens hclwrite.Tokens) hclwrite.Toke
 
 // hclValueTokens encodes a node as an HCL attribute value, writing nested mappings and
 // sequences as objects and tuples so that raw expressions and key order are kept.
-// inline is true for anything inside a list or inline (flow) mapping.
-func (he *hclEncoder) hclValueTokens(node *CandidateNode, inline bool) (hclwrite.Tokens, error) {
+func (he *hclEncoder) hclValueTokens(node *CandidateNode) (hclwrite.Tokens, error) {
 	switch node.Kind {
 	case ScalarNode:
 		if node.Tag == "!!str" {
-			tokens, raw, err := he.rawHclExpressionTokens(node, inline)
+			tokens, raw, err := he.rawHclExpressionTokens(node)
 			if err != nil {
 				return nil, err
 			}
@@ -538,7 +534,7 @@ func (he *hclEncoder) hclValueTokens(node *CandidateNode, inline bool) (hclwrite
 	case SequenceNode:
 		elems := make([]hclwrite.Tokens, 0, len(node.Content))
 		for _, child := range node.Content {
-			tokens, err := he.hclValueTokens(child, true)
+			tokens, err := he.hclValueTokens(child)
 			if err != nil {
 				return nil, err
 			}
@@ -568,8 +564,7 @@ func (he *hclEncoder) hclValueTokens(node *CandidateNode, inline bool) (hclwrite
 			if hclsyntax.ValidIdentifier(key) && (key != "for" || len(attrs) > 0) {
 				nameTokens = hclwrite.TokensForIdentifier(key)
 			}
-			// a block mapping only gets here when its keys stop it being written as a block
-			valueTokens, err := he.hclValueTokens(value, inline || node.Style == FlowStyle)
+			valueTokens, err := he.hclValueTokens(value)
 			if err != nil {
 				return nil, err
 			}
@@ -588,7 +583,7 @@ func (he *hclEncoder) encodeAttribute(body *hclwrite.Body, key string, valueNode
 	if err := validateHclIdentifier(key); err != nil {
 		return err
 	}
-	tokens, err := he.hclValueTokens(valueNode, false)
+	tokens, err := he.hclValueTokens(valueNode)
 	if err != nil {
 		return err
 	}
