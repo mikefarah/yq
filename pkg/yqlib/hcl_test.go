@@ -531,6 +531,14 @@ var hclFormatScenarios = []formatScenario{
 		scenarioType: "roundtrip",
 	},
 	{
+		description:  "A copied expression also keeps its style in YAML",
+		skipDoc:      true,
+		input:        "a = \"x-${v}\"\nb = foo.bar",
+		expression:   `.a = .b`,
+		expected:     "a: foo.bar\nb: foo.bar\n",
+		scenarioType: "decode",
+	},
+	{
 		description:  "Roundtrip: assigned strings are quoted",
 		skipDoc:      true,
 		input:        simpleSample,
@@ -558,6 +566,13 @@ var hclFormatScenarios = []formatScenario{
 		input:          "shouty: upper(var.name)\ngreeting: \"Hello, ${var.name}!\"\nliteral: 'not an expression'\n",
 		expected:       "shouty = upper(var.name)\ngreeting = \"Hello, ${var.name}!\"\nliteral = \"not an expression\"\n",
 		scenarioType:   "encode-unquoted",
+	},
+	{
+		description:  "Roundtrip: quoted for as the first object key stays quoted",
+		skipDoc:      true,
+		input:        "o = {\n  \"for\" = 1\n  b = var.x\n}\n",
+		expected:     "o = {\n  \"for\" = 1\n  b = var.x\n}\n",
+		scenarioType: "roundtrip",
 	},
 	{
 		description:  "HCL roundtrip via YAML needs unquoted expressions",
@@ -1043,6 +1058,51 @@ func TestHclEncoderDoesNotWarnForBareIdentifiersOrHclLiterals(t *testing.T) {
 	test.AssertResult(t, nil, err)
 	test.AssertResult(t, "a = \"$${x}\"\n", result)
 	test.AssertResult(t, true, showHclQuotedExpressionWarning)
+}
+
+func TestHclObjectKeysNamedForCanBeReadBack(t *testing.T) {
+	jsonPrefs := NewDefaultJsonPreferences()
+	jsonPrefs.Indent = 0
+	jsonPrefs.ColorsEnabled = false
+
+	for _, s := range []struct{ input, expected, readBack string }{
+		{`{"o":[{"for":1,"b":2}]}`, "o = [{\n  \"for\" = 1\n  b = 2\n}]\n", `{"o":[{"for":1,"b":2}]}`},
+		{`{"o":[{"b":1,"for":2}]}`, "o = [{\n  b = 1\n  for = 2\n}]\n", `{"o":[{"b":1,"for":2}]}`},
+		{`{"o":[{"for":1,"b":2,"for":3}]}`, "o = [{\n  \"for\" = 3\n  b = 2\n}]\n", `{"o":[{"for":3,"b":2}]}`},
+		{`{"o":[{"a":{"for":{"for":1}}}]}`, "o = [{\n  a = {\n    \"for\" = {\n      \"for\" = 1\n    }\n  }\n}]\n", `{"o":[{"a":{"for":{"for":1}}}]}`},
+		{`{"o":{"for":1,"x/y":2}}`, "o = {\n  \"for\" = 1\n  \"x/y\" = 2\n}\n", `{"o":{"for":1,"x/y":2}}`},
+		{`{"o":{"for":1,"b":2}}`, "o {\n  for = 1\n  b = 2\n}\n", `{"o":{"for":1,"b":2}}`},
+	} {
+		encoded, err := processFormatScenario(formatScenario{input: s.input}, NewJSONDecoder(), NewHclEncoder(ConfiguredHclPreferences))
+		test.AssertResult(t, nil, err)
+		test.AssertResult(t, s.expected, encoded)
+
+		readBack, err := processFormatScenario(formatScenario{input: encoded}, NewHclDecoder(), NewJSONEncoder(jsonPrefs))
+		test.AssertResult(t, nil, err)
+		test.AssertResult(t, s.readBack+"\n", readBack)
+	}
+}
+
+// The YAML quoting style records which strings were text and which were expressions, so
+// with the flag both must survive HCL -> YAML -> HCL wherever they are.
+func TestHclRoundTripViaYamlWithUnquotedExpressions(t *testing.T) {
+	for _, s := range []struct{ name, input string }{
+		{"top level", "a = var.a\nb = \"us-east-1a\"\nc = \"x-${var.c}\"\n"},
+		{"block", "resource \"aws_instance\" \"web\" {\n  a = data.x.id\n  b = \"t2\"\n  c = \"x-${var.c}\"\n}\n"},
+		{"list", "zones = [var.a, \"us-east-1a\", \"x-${var.c}\", upper(var.d)]\n"},
+		{"inline object", "tags = {\n  a = var.a\n  b = \"prod\"\n  c = \"x-${var.c}\"\n}\n"},
+		{"list in block", "web {\n  sgs = [aws_sg.main.id, \"sg\", \"x-${var.c}\"]\n}\n"},
+		{"inline object in block", "web {\n  tags = {\n    a = var.a\n    b = \"prod\"\n  }\n}\n"},
+	} {
+		t.Run(s.name, func(t *testing.T) {
+			yaml, err := processFormatScenario(formatScenario{input: s.input}, NewHclDecoder(), NewYamlEncoder(ConfiguredYamlPreferences))
+			test.AssertResult(t, nil, err)
+
+			result, err := processFormatScenario(formatScenario{input: yaml}, NewYamlDecoder(ConfiguredYamlPreferences), NewHclEncoder(unquotedExpressionsHclPreferences()))
+			test.AssertResult(t, nil, err)
+			test.AssertResult(t, s.input, result)
+		})
+	}
 }
 
 func TestHclEncoderLargeTemplateCandidates(t *testing.T) {

@@ -24,10 +24,11 @@ written as quoted string literals, with `${` and `%{` escaped. yq logs a warning
 that would otherwise be written as an HCL expression, other than a bare word such as `prod`.
 
 For trusted input, `--security-allow-unquoted-hcl-expressions` also writes plain strings that are valid HCL expressions
-unquoted, and double-quoted strings containing `${...}` or `%{...}` as templates. Other strings are still quoted. Tools
-such as Terraform evaluate these expressions, so never use it with untrusted input. This can help when converting HCL to
-another format and back, but other formats cannot record HCL escapes: an escaped `$${...}` in the original HCL comes back
-as a live `${...}` interpolation.
+unquoted, and double-quoted strings containing `${...}` or `%{...}` as templates. Other strings are still quoted. To
+keep a string as text, use single quotes in the YAML, e.g. `zones: ['us-east-1a']`, as an unquoted `us-east-1a` is a
+valid HCL expression. Tools such as Terraform evaluate these expressions, so never use it with untrusted input. This can
+help when converting HCL to another format and back, but other formats cannot record HCL escapes: an escaped `$${...}` in
+the original HCL comes back as a live `${...}` interpolation.
 
 Flow (inline) mappings and mappings inside sequences are written as HCL objects, keeping their key order; a repeated key
 keeps its first position and last value. Other mappings are written as blocks, where a chain of single-key mappings

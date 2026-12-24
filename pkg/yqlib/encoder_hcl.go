@@ -560,7 +560,8 @@ func (he *hclEncoder) hclValueTokens(node *CandidateNode) (hclwrite.Tokens, erro
 			}
 			delete(lastValue, key)
 			nameTokens := hclwrite.TokensForValue(cty.StringVal(key))
-			if hclsyntax.ValidIdentifier(key) {
+			// an unquoted "for" as the first key would start a for expression
+			if hclsyntax.ValidIdentifier(key) && (key != "for" || len(attrs) > 0) {
 				nameTokens = hclwrite.TokensForIdentifier(key)
 			}
 			valueTokens, err := he.hclValueTokens(value)
