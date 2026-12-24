@@ -1,6 +1,8 @@
 package yqlib
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -745,5 +747,282 @@ func TestTraverseAliasCycleChain(t *testing.T) {
 	}
 	if err.Error() != "alias cycle detected" {
 		t.Fatalf("expected 'alias cycle detected', got %q", err.Error())
+	}
+}
+
+// Maps that are merged more than once, directly and through other merges.
+var repeatedMergeDocSample = `base: &base {x: base_x, y: base_y}
+one: &one {x: one_x, <<: *base, z: one_z}
+two: &two {<<: [*base, *one, *base], y: two_y}
+list: &list [*one, *two, *one]
+three: &three {<<: *list}
+top:
+  z: top_z
+  <<: [*two, *base, *three, *one, *base]
+invalid: {<<: [*base, *one, 3, *base, *two]}
+`
+
+func TestTraverseRepeatedMerges(t *testing.T) {
+	if goccyTesting {
+		t.Skip("goccy rejects merging anything but maps")
+	}
+	scenarios := []struct {
+		expression string
+		overriding []string // --yaml-fix-merge-anchor-to-spec=false
+		toSpec     []string // --yaml-fix-merge-anchor-to-spec=true
+	}{
+		{
+			expression: `.top.x`,
+			overriding: []string{
+				"D0, P[base x], (!!str)::base_x\n",
+			},
+			toSpec: []string{
+				"D0, P[base x], (!!str)::base_x\n",
+			},
+		},
+		{
+			expression: `.top.y`,
+			overriding: []string{
+				"D0, P[base y], (!!str)::base_y\n",
+			},
+			toSpec: []string{
+				"D0, P[two y], (!!str)::two_y\n",
+			},
+		},
+		{
+			expression: `.top.z`,
+			overriding: []string{
+				"D0, P[one z], (!!str)::one_z\n",
+			},
+			toSpec: []string{
+				"D0, P[top z], (!!str)::top_z\n",
+			},
+		},
+		{
+			expression: `.top.nope`,
+			overriding: []string{
+				"D0, P[top nope], (!!null)::null\n",
+			},
+			toSpec: []string{
+				"D0, P[top nope], (!!null)::null\n",
+			},
+		},
+		{
+			expression: `.top.*`,
+			overriding: []string{
+				"D0, P[one z], (!!str)::one_z\n",
+				"D0, P[base x], (!!str)::base_x\n",
+				"D0, P[base y], (!!str)::base_y\n",
+			},
+			toSpec: []string{
+				"D0, P[base x], (!!str)::base_x\n",
+				"D0, P[two y], (!!str)::two_y\n",
+				"D0, P[top z], (!!str)::top_z\n",
+			},
+		},
+		{
+			expression: `.top[]`,
+			overriding: []string{
+				"D0, P[one z], (!!str)::one_z\n",
+				"D0, P[base x], (!!str)::base_x\n",
+				"D0, P[base y], (!!str)::base_y\n",
+			},
+			toSpec: []string{
+				"D0, P[base x], (!!str)::base_x\n",
+				"D0, P[two y], (!!str)::two_y\n",
+				"D0, P[top z], (!!str)::top_z\n",
+			},
+		},
+		{
+			expression: `.top["z", "x"]`,
+			overriding: []string{
+				"D0, P[one z], (!!str)::one_z\n",
+				"D0, P[base x], (!!str)::base_x\n",
+			},
+			toSpec: []string{
+				"D0, P[top z], (!!str)::top_z\n",
+				"D0, P[base x], (!!str)::base_x\n",
+			},
+		},
+		{
+			expression: `.two[]`,
+			overriding: []string{
+				"D0, P[base x], (!!str)::base_x\n",
+				"D0, P[two y], (!!str)::two_y\n",
+				"D0, P[one z], (!!str)::one_z\n",
+			},
+			toSpec: []string{
+				"D0, P[base x], (!!str)::base_x\n",
+				"D0, P[two y], (!!str)::two_y\n",
+				"D0, P[one z], (!!str)::one_z\n",
+			},
+		},
+		{
+			expression: `.invalid[]`,
+			overriding: []string{
+				"D0, P[base x], (!!str)::base_x\n",
+				"D0, P[base y], (!!str)::base_y\n",
+				"D0, P[one z], (!!str)::one_z\n",
+			},
+			toSpec: []string{
+				"D0, P[base x], (!!str)::base_x\n",
+				"D0, P[base y], (!!str)::base_y\n",
+				"D0, P[one z], (!!str)::one_z\n",
+			},
+		},
+		{
+			expression: `.top.x = "new" | .base, .one, .two, .top`,
+			overriding: []string{
+				"D0, P[base], (!!map)::&base {x: new, y: base_y}\n",
+				"D0, P[one], (!!map)::&one {x: one_x, <<: *base, z: one_z}\n",
+				"D0, P[two], (!!map)::&two {<<: [*base, *one, *base], y: two_y}\n",
+				"D0, P[top], (!!map)::z: top_z\n<<: [*two, *base, *three, *one, *base]\n",
+			},
+			toSpec: []string{
+				"D0, P[base], (!!map)::&base {x: new, y: base_y}\n",
+				"D0, P[one], (!!map)::&one {x: one_x, <<: *base, z: one_z}\n",
+				"D0, P[two], (!!map)::&two {<<: [*base, *one, *base], y: two_y}\n",
+				"D0, P[top], (!!map)::z: top_z\n<<: [*two, *base, *three, *one, *base]\n",
+			},
+		},
+		{
+			expression: `.top[] = "new" | .base, .one, .two, .top`,
+			overriding: []string{
+				"D0, P[base], (!!map)::&base {x: new, y: new}\n",
+				"D0, P[one], (!!map)::&one {x: one_x, <<: *base, z: new}\n",
+				"D0, P[two], (!!map)::&two {<<: [*base, *one, *base], y: two_y}\n",
+				"D0, P[top], (!!map)::z: top_z\n<<: [*two, *base, *three, *one, *base]\n",
+			},
+			toSpec: []string{
+				"D0, P[base], (!!map)::&base {x: new, y: base_y}\n",
+				"D0, P[one], (!!map)::&one {x: one_x, <<: *base, z: one_z}\n",
+				"D0, P[two], (!!map)::&two {<<: [*base, *one, *base], y: new}\n",
+				"D0, P[top], (!!map)::z: new\n<<: [*two, *base, *three, *one, *base]\n",
+			},
+		},
+		{
+			expression: `del(.top.x) | .base, .one, .two, .top`,
+			overriding: []string{
+				"D0, P[base], (!!map)::&base {y: base_y}\n",
+				"D0, P[one], (!!map)::&one {x: one_x, <<: *base, z: one_z}\n",
+				"D0, P[two], (!!map)::&two {<<: [*base, *one, *base], y: two_y}\n",
+				"D0, P[top], (!!map)::z: top_z\n<<: [*two, *base, *three, *one, *base]\n",
+			},
+			toSpec: []string{
+				"D0, P[base], (!!map)::&base {y: base_y}\n",
+				"D0, P[one], (!!map)::&one {x: one_x, <<: *base, z: one_z}\n",
+				"D0, P[two], (!!map)::&two {<<: [*base, *one, *base], y: two_y}\n",
+				"D0, P[top], (!!map)::z: top_z\n<<: [*two, *base, *three, *one, *base]\n",
+			},
+		},
+		{
+			expression: `.top.nope = "new" | .base, .one, .two, .top`,
+			overriding: []string{
+				"D0, P[base], (!!map)::&base {x: base_x, y: base_y}\n",
+				"D0, P[one], (!!map)::&one {x: one_x, <<: *base, z: one_z}\n",
+				"D0, P[two], (!!map)::&two {<<: [*base, *one, *base], y: two_y}\n",
+				"D0, P[top], (!!map)::z: top_z\n<<: [*two, *base, *three, *one, *base]\nnope: new\n",
+			},
+			toSpec: []string{
+				"D0, P[base], (!!map)::&base {x: base_x, y: base_y}\n",
+				"D0, P[one], (!!map)::&one {x: one_x, <<: *base, z: one_z}\n",
+				"D0, P[two], (!!map)::&two {<<: [*base, *one, *base], y: two_y}\n",
+				"D0, P[top], (!!map)::z: top_z\n<<: [*two, *base, *three, *one, *base]\nnope: new\n",
+			},
+		},
+	}
+	defer func() { ConfiguredYamlPreferences.FixMergeAnchorToSpec = false }()
+	for _, tt := range scenarios {
+		for _, toSpec := range []bool{false, true} {
+			ConfiguredYamlPreferences.FixMergeAnchorToSpec = toSpec
+			expected := tt.overriding
+			if toSpec {
+				expected = tt.toSpec
+			}
+			testScenario(t, &expressionScenario{
+				description: fmt.Sprintf("repeated merges, to spec: %v", toSpec),
+				document:    repeatedMergeDocSample,
+				expression:  tt.expression,
+				expected:    expected,
+			})
+		}
+	}
+}
+
+func TestTraverseCyclicMerges(t *testing.T) {
+	if goccyTesting {
+		t.Skip("goccy rejects cyclic aliases")
+	}
+	document := "a: &a\n  x: 1\n  <<: *a\n"
+	defer func() { ConfiguredYamlPreferences.FixMergeAnchorToSpec = false }()
+	for _, toSpec := range []bool{false, true} {
+		ConfiguredYamlPreferences.FixMergeAnchorToSpec = toSpec
+		for expression, expected := range map[string]string{
+			`.a.x`:    "D0, P[a x], (!!int)::1\n",
+			`.a[]`:    "D0, P[a x], (!!int)::1\n",
+			`.a.nope`: "D0, P[a nope], (!!null)::null\n",
+		} {
+			testScenario(t, &expressionScenario{
+				description: "cyclic merge",
+				document:    document,
+				expression:  expression,
+				expected:    []string{expected},
+			})
+		}
+	}
+}
+
+// Merging each map several times into the next must not multiply the work at
+// every level. Matching allocates, so allocations show how often maps are visited.
+func TestTraverseNestedMergesVisitsMapsOnce(t *testing.T) {
+	const levels, repeats = 7, 6
+
+	documents := map[string]string{}
+	for name, format := range map[string]string{
+		"inline lists":   "m%[1]d: &m%[1]d {<<: [%[2]s], k%[1]d: 1}\n",
+		"aliased lists":  "s%[1]d: &s%[1]d [%[2]s]\nm%[1]d: &m%[1]d {<<: *s%[1]d}\n",
+		"separate merge": "m%[1]d: &m%[1]d {%[3]s}\n",
+	} {
+		var document strings.Builder
+		document.WriteString("m0: &m0 {x: 1}\n")
+		for level := 1; level <= levels; level++ {
+			alias := fmt.Sprintf("*m%d", level-1)
+			fmt.Fprintf(&document, format, level,
+				strings.TrimSuffix(strings.Repeat(alias+", ", repeats), ", "),
+				strings.TrimSuffix(strings.Repeat("<<: "+alias+", ", repeats), ", "))
+		}
+		documents[name] = document.String()
+	}
+	if goccyTesting {
+		// goccy rejects maps with more than one '<<'
+		delete(documents, "separate merge")
+	}
+
+	defer func() { ConfiguredYamlPreferences.FixMergeAnchorToSpec = false }()
+	for name, document := range documents {
+		for _, toSpec := range []bool{false, true} {
+			ConfiguredYamlPreferences.FixMergeAnchorToSpec = toSpec
+			for _, expression := range []string{".m7.x", ".m7.nope", ".m7.*", ".m7[]", ".m7.x = 2", "del(.m7.x)"} {
+				t.Run(fmt.Sprintf("%v/%v/to spec %v", name, expression, toSpec), func(t *testing.T) {
+					node, err := getExpressionParser().ParseExpression(expression)
+					if err != nil {
+						t.Fatal(err)
+					}
+					inputs, err := readDocument(document, "sample.yml", 0)
+					if err != nil {
+						t.Fatal(err)
+					}
+					allocations := testing.AllocsPerRun(1, func() {
+						if _, err := NewDataTreeNavigator().GetMatchingNodes(Context{MatchingNodes: inputs}, node); err != nil {
+							t.Error(err)
+						}
+					})
+					// visiting every path would take over 6^7 = 279,936
+					if allocations > 2000 {
+						t.Errorf("expected each merged map to be visited once, but made %v allocations", allocations)
+					}
+				})
+			}
+		}
 	}
 }

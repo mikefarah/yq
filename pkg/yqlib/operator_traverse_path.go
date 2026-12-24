@@ -3,7 +3,6 @@ package yqlib
 import (
 	"container/list"
 	"fmt"
-	"slices"
 
 	"github.com/elliotchance/orderedmap"
 )
@@ -257,11 +256,7 @@ func keyMatches(key *CandidateNode, wantedKey string, exactKeyMatch bool) bool {
 
 func traverseMap(context Context, matchingNode *CandidateNode, keyNode *CandidateNode, prefs traversePreferences, splat bool) (*list.List, error) {
 	var newMatches = orderedmap.NewOrderedMap()
-	err := doTraverseMap(newMatches, matchingNode, keyNode.Value, prefs, splat)
-
-	if err != nil {
-		return nil, err
-	}
+	doTraverseMap(newMatches, matchingNode, keyNode.Value, prefs, splat)
 
 	if !splat && !prefs.DontAutoCreate && !context.DontAutoCreate && newMatches.Len() == 0 {
 		log.Debugf("no matches, creating one for %v", NodeToString(keyNode))
@@ -294,105 +289,185 @@ func traverseMap(context Context, matchingNode *CandidateNode, keyNode *Candidat
 	return results, nil
 }
 
-func doTraverseMap(newMatches *orderedmap.OrderedMap, node *CandidateNode, wantedKey string, prefs traversePreferences, splat bool) error {
-	// value.Content is a concatenated array of key, value,
-	// so keys are in the even indices, values in odd.
-	// merge aliases are defined first, but we only want to traverse them
-	// if we don't find a match directly on this node first.
+// mapTraversal finds the entries of a map that match a key, including those it
+// gets through merge anchors.
+//
+// Matches are recorded in the order they are visited: a key is listed where it
+// was first found, with the value that was found last. What a map contributes
+// does not depend on how it was reached, so when it is reached again its first
+// visit has already settled the order, and only its last visit can settle the
+// values. Following every path to it instead takes exponential time when merges
+// are nested, so each map is visited once going forwards and, only if one was
+// reached again, once more going backwards to find the values.
+type mapTraversal struct {
+	wantedKey string
+	prefs     traversePreferences
+	splat     bool
 
-	var contents = node.Content
-
-	if !prefs.DontFollowAlias {
-		if ConfiguredYamlPreferences.FixMergeAnchorToSpec {
-			// First evaluate merge keys to make explicit keys take precedence, following spec
-			// We also iterate in reverse to make earlier merge keys take precedence,
-			// although normally there's just one '<<'
-			for index := len(node.Content) - 2; index >= 0; index -= 2 {
-				keyNode := node.Content[index]
-				valueNode := node.Content[index+1]
-				if keyNode.Tag == "!!merge" {
-					log.Debug("Merge anchor")
-					err := traverseMergeAnchor(newMatches, valueNode, wantedKey, prefs, splat)
-					if err != nil {
-						return err
-					}
-				}
-			}
-		}
-	}
-
-	for index := 0; index+1 < len(contents); index = index + 2 {
-		key := contents[index]
-		value := contents[index+1]
-
-		//skip the 'merge' tag, find a direct match first
-		if key.Tag == "!!merge" && !prefs.DontFollowAlias && wantedKey != key.Value {
-			if !ConfiguredYamlPreferences.FixMergeAnchorToSpec {
-				log.Debug("Merge anchor")
-				if showMergeAnchorToSpecWarning {
-					log.Warning("--yaml-fix-merge-anchor-to-spec is false; causing merge anchors to override the existing values which isn't to the yaml spec. This flag will default to true in late 2025. See https://mikefarah.gitbook.io/yq/operators/traverse-read for more details.")
-					showMergeAnchorToSpecWarning = false
-				}
-				err := traverseMergeAnchor(newMatches, value, wantedKey, prefs, splat)
-				if err != nil {
-					return err
-				}
-			}
-		} else if splat || keyMatches(key, wantedKey, prefs.ExactKeyMatch) {
-			log.Debug("MATCHED")
-			if prefs.IncludeMapKeys {
-				log.Debug("including key")
-				keyName := key.GetKey()
-				if !newMatches.Set(keyName, key) {
-					log.Debug("overwriting existing key")
-				}
-			}
-			if !prefs.DontIncludeMapValues {
-				log.Debug("including value")
-				valueName := value.GetKey()
-				if !newMatches.Set(valueName, value) {
-					log.Debug("overwriting existing value")
-				}
-			}
-		}
-	}
-
-	return nil
+	// the merged maps and sequences visited so far in this direction
+	visited        map[*CandidateNode]bool
+	reachedAgain   bool
+	backwards      bool
+	matches        *orderedmap.OrderedMap
+	settledMatches map[string]bool
 }
 
-func traverseMergeAnchor(newMatches *orderedmap.OrderedMap, merge *CandidateNode, wantedKey string, prefs traversePreferences, splat bool) error {
+func doTraverseMap(newMatches *orderedmap.OrderedMap, node *CandidateNode, wantedKey string, prefs traversePreferences, splat bool) {
+	traversal := mapTraversal{wantedKey: wantedKey, prefs: prefs, splat: splat, matches: newMatches}
+	traversal.visitMap(node)
+
+	if traversal.reachedAgain && newMatches.Len() > 0 {
+		traversal.visited = nil
+		traversal.backwards = true
+		traversal.settledMatches = map[string]bool{}
+		traversal.visitMap(node)
+	}
+}
+
+func (t *mapTraversal) visitMap(node *CandidateNode) {
+	// value.Content is a concatenated array of key, value,
+	// so keys are in the even indices, values in odd.
+	entries := len(node.Content) / 2
+	if t.prefs.DontFollowAlias || !ConfiguredYamlPreferences.FixMergeAnchorToSpec {
+		for i := range entries {
+			index := t.position(i, entries, false)
+			t.visitEntry(node.Content[index*2], node.Content[index*2+1])
+		}
+		return
+	}
+
+	// First evaluate merge keys to make explicit keys take precedence, following spec
+	if t.backwards {
+		t.visitExplicitEntries(node)
+		t.visitMergeEntriesToSpec(node)
+	} else {
+		t.visitMergeEntriesToSpec(node)
+		t.visitExplicitEntries(node)
+	}
+}
+
+func (t *mapTraversal) visitMergeEntriesToSpec(node *CandidateNode) {
+	// We iterate in reverse to make earlier merge keys take precedence,
+	// although normally there's just one '<<'
+	entries := len(node.Content) / 2
+	for i := range entries {
+		index := t.position(i, entries, true)
+		if node.Content[index*2].Tag == "!!merge" {
+			t.visitMerge(node.Content[index*2+1])
+		}
+	}
+}
+
+func (t *mapTraversal) visitExplicitEntries(node *CandidateNode) {
+	entries := len(node.Content) / 2
+	for i := range entries {
+		index := t.position(i, entries, false)
+		key := node.Content[index*2]
+		if key.Tag != "!!merge" || t.wantedKey == key.Value {
+			t.visitEntry(key, node.Content[index*2+1])
+		}
+	}
+}
+
+func (t *mapTraversal) visitEntry(key *CandidateNode, value *CandidateNode) {
+	//skip the 'merge' tag, find a direct match first
+	if key.Tag == "!!merge" && !t.prefs.DontFollowAlias && t.wantedKey != key.Value {
+		if showMergeAnchorToSpecWarning {
+			log.Warning("--yaml-fix-merge-anchor-to-spec is false; causing merge anchors to override the existing values which isn't to the yaml spec. This flag will default to true in late 2025. See https://mikefarah.gitbook.io/yq/operators/traverse-read for more details.")
+			showMergeAnchorToSpecWarning = false
+		}
+		t.visitMerge(value)
+	} else if t.splat || keyMatches(key, t.wantedKey, t.prefs.ExactKeyMatch) {
+		log.Debug("MATCHED")
+		if t.prefs.IncludeMapKeys {
+			t.addMatch(key)
+		}
+		if !t.prefs.DontIncludeMapValues {
+			t.addMatch(value)
+		}
+	}
+}
+
+func (t *mapTraversal) visitMerge(merge *CandidateNode) {
+	log.Debug("Merge anchor")
 	if merge.Kind == AliasNode {
 		merge = merge.Alias
 	}
 	switch merge.Kind {
 	case MappingNode:
-		return doTraverseMap(newMatches, merge, wantedKey, prefs, splat)
+		if t.firstVisit(merge) {
+			t.visitMap(merge)
+		}
 	case SequenceNode:
-		content := slices.All(merge.Content)
-		if ConfiguredYamlPreferences.FixMergeAnchorToSpec {
-			// Reverse to make earlier values take precedence, following spec
-			content = slices.Backward(merge.Content)
+		if t.firstVisit(merge) {
+			t.visitMergeSequence(merge)
 		}
-		for _, childValue := range content {
-			if childValue.Kind == AliasNode {
-				childValue = childValue.Alias
-			}
-			if childValue.Kind != MappingNode {
-				log.Debugf(
-					"can only use merge anchors with maps (!!map) or sequences (!!seq) of maps, but got sequence containing %v",
-					childValue.Tag)
-				return nil
-			}
-			err := doTraverseMap(newMatches, childValue, wantedKey, prefs, splat)
-			if err != nil {
-				return err
-			}
-		}
-		return nil
 	default:
 		log.Debugf("can only use merge anchors with maps (!!map) or sequences (!!seq) of maps, but got %v", merge.Tag)
-		return nil
 	}
+}
+
+func (t *mapTraversal) visitMergeSequence(sequence *CandidateNode) {
+	maps := make([]*CandidateNode, 0, len(sequence.Content))
+	for i := range sequence.Content {
+		if ConfiguredYamlPreferences.FixMergeAnchorToSpec {
+			// Reverse to make earlier values take precedence, following spec
+			i = len(sequence.Content) - 1 - i
+		}
+		childValue := sequence.Content[i]
+		if childValue.Kind == AliasNode {
+			childValue = childValue.Alias
+		}
+		if childValue.Kind != MappingNode {
+			// nothing after this is merged, whichever direction we are going in
+			log.Debugf(
+				"can only use merge anchors with maps (!!map) or sequences (!!seq) of maps, but got sequence containing %v",
+				childValue.Tag)
+			break
+		}
+		maps = append(maps, childValue)
+	}
+
+	for i := range maps {
+		mergedMap := maps[t.position(i, len(maps), false)]
+		if t.firstVisit(mergedMap) {
+			t.visitMap(mergedMap)
+		}
+	}
+}
+
+func (t *mapTraversal) firstVisit(node *CandidateNode) bool {
+	if t.visited[node] {
+		t.reachedAgain = true
+		return false
+	}
+	if t.visited == nil {
+		t.visited = map[*CandidateNode]bool{}
+	}
+	t.visited[node] = true
+	return true
+}
+
+func (t *mapTraversal) addMatch(node *CandidateNode) {
+	key := node.GetKey()
+	if t.backwards {
+		// the last value wins, which is the first one when going backwards
+		if t.settledMatches[key] {
+			return
+		}
+		t.settledMatches[key] = true
+	}
+	t.matches.Set(key, node)
+}
+
+// position returns the index of the item to visit after i others: they are
+// visited in order or, when reverse is set, in reverse. Going backwards visits
+// them the other way round.
+func (t *mapTraversal) position(i int, length int, reverse bool) int {
+	if reverse != t.backwards {
+		return length - 1 - i
+	}
+	return i
 }
 
 func traverseArray(context Context, candidate *CandidateNode, operation *Operation, prefs traversePreferences) (*list.List, error) {
