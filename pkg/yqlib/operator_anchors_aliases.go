@@ -58,7 +58,7 @@ func (b *aliasExpansionBudget) spend(node *CandidateNode, counted map[*Candidate
 		return err
 	}
 	if limit >= 0 && b.usedNodes+size.expanded > uint64(limit) {
-		return fmt.Errorf("YAML alias expansion exceeds limit of %d nodes; use --max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)", limit)
+		return fmt.Errorf("YAML alias expansion exceeds limit of %d nodes; use --max-alias-expansion-nodes=-1 to disable the limit (unsafe for untrusted input)", limit)
 	}
 	if byteLimit >= 0 && size.hasAliases &&
 		(size.scalarBytes > uint64(byteLimit) || b.usedBytes+size.expandedBytes > uint64(byteLimit)) {

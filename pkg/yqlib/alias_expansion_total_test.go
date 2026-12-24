@@ -25,7 +25,7 @@ func withAliasExpansionLimits(t *testing.T, nodes int, scalarBytes int) {
 }
 
 func aliasNodesError(limit int) string {
-	return fmt.Sprintf("YAML alias expansion exceeds limit of %d nodes; use --max-alias-expansion-nodes=-1 to disable alias expansion limits (unsafe for untrusted input)", limit)
+	return fmt.Sprintf("YAML alias expansion exceeds limit of %d nodes; use --max-alias-expansion-nodes=-1 to disable the limit (unsafe for untrusted input)", limit)
 }
 
 func aliasBytesError(limit int) string {
