@@ -46,8 +46,8 @@ jobs:
             promote=true
           fi
 
-          # Scheduled runs don't ask while an earlier request for this version is unanswered, or
-          # once it has been rejected. If promoting failed after approval, they do ask again
+          # Scheduled runs don't ask if the most recent request for this version is unanswered or
+          # was rejected. If promoting failed after approval, they do ask again
           if [ "${promote}" == "true" ] && [ "${GITHUB_EVENT_NAME}" == "schedule" ]; then
             runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/snap-release.yml/runs?per_page=60" \
               --jq '.workflow_runs[].id')
@@ -55,6 +55,9 @@ jobs:
               [ "${run}" != "${GITHUB_RUN_ID}" ] || continue
               conclusion=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run}/jobs" \
                 --jq ".jobs[] | select(.name == \"Promote ${version}\") | .conclusion // \"unanswered\"")
+              if [ -z "${conclusion}" ] || [ "${conclusion}" == "skipped" ]; then
+                continue
+              fi
               if [ "${conclusion}" == "failure" ]; then
                 conclusion=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run}/approvals" \
                   --jq 'if any(.[]; .state == "rejected") then "rejected" else "failure" end')
@@ -62,8 +65,8 @@ jobs:
               if [ "${conclusion}" == "unanswered" ] || [ "${conclusion}" == "rejected" ]; then
                 echo "Run ${run} already asked to promote ${version}: ${conclusion}" | tee -a "${GITHUB_STEP_SUMMARY}"
                 promote=false
-                break
               fi
+              break
             done
           fi
 

@@ -32,6 +32,9 @@
   - the "Release Snap" workflow checks twice a day whether the new version is on edge for every
     architecture, tests it, then waits for you to approve it for latest/stable and v4/stable
   - to check sooner, or to ask again after rejecting it, run the workflow manually
+  - setup: the snap-stable environment needs a required reviewer, and a SNAP_STABLE_LOGIN secret made with
+      snapcraft export-login --snaps yq --acls package_release --channels latest/stable,v4/stable --expires <date> <file>
+    (renew it before it expires)
   - if that's broken, use the UI (https://snapcraft.io/yq/release). Update v4/stable as well as latest
 
 - brew
