@@ -1,7 +1,8 @@
 name: Release Docker GitHub Action
 
-# Builds the image that action.yml uses, then opens a PR that pins it.
-# Release Docker calls this after each release. Run it by hand to redo that.
+# Builds the image that action.yml uses and tests it, then pins it on master and moves the v4 tag,
+# so that mikefarah/yq@v4 uses it. Release Docker calls this after each release. Run it by hand to
+# redo that.
 on:
   workflow_call:
     inputs:
@@ -13,8 +14,15 @@ on:
 
 permissions: {}
 
+# Overlapping runs could pin a different image from the one that 4-githubaction points to
+concurrency:
+  group: github-action-image
+  cancel-in-progress: false
+
 jobs:
   publishGithubActionDocker:
+    # a manual run on another branch would use that branch's version of this workflow
+    if: github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v4.')
     environment: dockerhub
     env:
       IMAGE_NAME: mikefarah/yq
@@ -27,7 +35,10 @@ jobs:
       yq-digest: ${{ steps.base.outputs.digest }}
       action-digest: ${{ steps.build.outputs.digest }}
     steps:
+      # always master, so that the image matches the action.yml that will use it
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -43,23 +54,13 @@ jobs:
       - name: Use the published yq image as the base
         id: base
         env:
-          # empty when run by hand: use whatever yq:4 is now
+          GH_TOKEN: ${{ github.token }}
+          # empty when run by hand: use the latest release
           YQ_DIGEST: ${{ inputs.yq-digest }}
         run: |
-          if [ -z "${YQ_DIGEST}" ]; then
-            YQ_DIGEST=$(docker buildx imagetools inspect "${IMAGE_NAME}:4" --format '{{printf "%s" .Manifest.Digest}}')
-          fi
-          ./scripts/pin-action-digests.sh "${YQ_DIGEST}"
-
-          IMAGE_VERSION=$(docker run --rm "${IMAGE_NAME}@${YQ_DIGEST}" --version | awk '{print $NF}' | sed 's/^v//')
-          if [[ ! "${IMAGE_VERSION}" =~ ^4\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Could not determine yq version from ${IMAGE_NAME}@${YQ_DIGEST}"
-            exit 1
-          fi
-          echo "Building on yq ${IMAGE_VERSION} (${YQ_DIGEST})"
-          echo "IMAGE_VERSION=${IMAGE_VERSION}" >> "${GITHUB_ENV}"
-          echo "version=${IMAGE_VERSION}" >> "${GITHUB_OUTPUT}"
-          echo "digest=${YQ_DIGEST}" >> "${GITHUB_OUTPUT}"
+          ./scripts/check-release-image.sh "${YQ_DIGEST}" > "${RUNNER_TEMP}/base"
+          tee -a "${GITHUB_OUTPUT}" < "${RUNNER_TEMP}/base"
+          ./scripts/pin-action-digests.sh "$(sed -n 's/^digest=//p' "${RUNNER_TEMP}/base")"
 
       - name: Login to Docker Hub
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
@@ -77,6 +78,8 @@ jobs:
       - name: Build and push github-action image
         id: build
         working-directory: github-action
+        env:
+          IMAGE_VERSION: ${{ steps.base.outputs.version }}
         run: |
           PLATFORMS="linux/amd64,linux/ppc64le,linux/arm64,linux/arm/v7,linux/s390x"
 
@@ -108,22 +111,25 @@ jobs:
           echo "Published ${IMAGE_NAME}:4-githubaction at ${DIGEST}"
           echo "digest=${DIGEST}" >> "${GITHUB_OUTPUT}"
 
-  openPullRequest:
+  updateAction:
     needs: publishGithubActionDocker
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      pull-requests: write
+    env:
+      VERSION: ${{ needs.publishGithubActionDocker.outputs.version }}
+      YQ_DIGEST: ${{ needs.publishGithubActionDocker.outputs.yq-digest }}
+      ACTION_DIGEST: ${{ needs.publishGithubActionDocker.outputs.action-digest }}
     steps:
-      # master, not the release tag, so that the PR only changes the digests
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: master
+          fetch-depth: 0
 
-      - name: Open a PR that pins the new images
+      - name: Test the new image
+        run: ./scripts/test-action-image.sh "mikefarah/yq:4-githubaction@${ACTION_DIGEST}" "${VERSION}"
+
+      - name: Move the action to the new image
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.publishGithubActionDocker.outputs.version }}
-          YQ_DIGEST: ${{ needs.publishGithubActionDocker.outputs.yq-digest }}
-          ACTION_DIGEST: ${{ needs.publishGithubActionDocker.outputs.action-digest }}
-        run: ./scripts/open-action-image-pr.sh
+        run: ./scripts/update-action.sh

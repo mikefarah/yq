@@ -96,7 +96,6 @@ jobs:
     permissions:
       contents: write
       packages: write
-      pull-requests: write
     uses: ./.github/workflows/docker-githubaction.yml
     with:
       yq-digest: ${{ needs.publishDocker.outputs.digest }}
