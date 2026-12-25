@@ -49,6 +49,7 @@ Use the smallest relevant test command, then broaden validation if needed:
 | Single test | `go test ./pkg/yqlib -run TestTraversePathOperatorScenarios` |
 | Unit tests | `bash scripts/test.sh` or `make local test` |
 | Build | `go build -o yq .` |
+| Build with each `yq_no*` tag | `bash scripts/build-variations.sh` |
 | Acceptance tests | Build `./yq`, then run `bash scripts/acceptance.sh` |
 | Single acceptance script | Build `./yq`, then run `./acceptance_tests/flags.sh` |
 | Format | `./scripts/format.sh` |
