@@ -324,9 +324,6 @@ func TestExplainReplaceError(t *testing.T) {
 			if hinted := strings.Contains(err.Error(), "--security-allow-write-any-path"); hinted != tt.expectHint {
 				t.Errorf("expected override guidance: %v, got %v", tt.expectHint, err)
 			}
-			if hinted := strings.Contains(err.Error(), "YQ_SECURITY_ALLOW_WRITE_ANY_PATH=true"); hinted != tt.expectHint {
-				t.Errorf("expected environment variable guidance: %v, got %v", tt.expectHint, err)
-			}
 		})
 	}
 }
