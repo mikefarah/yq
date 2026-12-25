@@ -214,7 +214,7 @@ func explainReplaceError(name string, couldWriteDirectly bool, err error) error 
 	if !couldWriteDirectly || !blocked {
 		return err
 	}
-	return fmt.Errorf("split-exp could not replace existing file %q: %w; use --security-allow-write-any-path to write to it directly (only with trusted input, as this also allows writing outside the current directory)", name, err)
+	return fmt.Errorf("split-exp could not replace existing file %q: %w; use --security-allow-write-any-path or YQ_SECURITY_ALLOW_WRITE_ANY_PATH=true to write to it directly (only with trusted input, as this also allows writing outside the current directory)", name, err)
 }
 
 func replaceSplitFile(root *os.Root, file *os.File, temporaryName, name string, mode os.FileMode, preservePermissions bool) error {
