@@ -1,5 +1,3 @@
-//go:build !yq_nokyaml
-
 package yqlib
 
 type KYamlPreferences struct {
