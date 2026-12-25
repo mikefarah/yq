@@ -4,12 +4,14 @@ import (
 	"bufio"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 )
 
 type PrinterWriter interface {
@@ -151,6 +153,12 @@ func (sp *multiPrintWriter) createLocalFile(name string) (*os.File, error) {
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
+	// Without the restriction, yq writes to an existing file directly, following symbolic links.
+	couldWriteDirectly := preservePermissions
+	if err == nil && !preservePermissions {
+		_, statErr := os.Stat(name)
+		couldWriteDirectly = statErr == nil
+	}
 	var source *os.File
 	if preservePermissions {
 		source, err = openSplitSource(root, name)
@@ -180,7 +188,7 @@ func (sp *multiPrintWriter) createLocalFile(name string) (*os.File, error) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, explainReplaceError(name, couldWriteDirectly, err)
 		}
 		if source != nil {
 			if err := copySplitAccessControl(source, file); err != nil {
@@ -192,11 +200,21 @@ func (sp *multiPrintWriter) createLocalFile(name string) (*os.File, error) {
 		if err := replaceSplitFile(root, file, temporaryName, name, mode, preservePermissions); err != nil {
 			_ = file.Close()
 			_ = root.Remove(temporaryName)
-			return nil, err
+			return nil, explainReplaceError(name, couldWriteDirectly, err)
 		}
 		return file, nil
 	}
 	return nil, fmt.Errorf("could not create a temporary split-exp output file")
+}
+
+// explainReplaceError names the override flag when an existing file can't be replaced but could still be written
+// directly, e.g. when its directory is read-only or it is a container mount point.
+func explainReplaceError(name string, couldWriteDirectly bool, err error) error {
+	blocked := errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EBUSY) || errors.Is(err, syscall.EROFS)
+	if !couldWriteDirectly || !blocked {
+		return err
+	}
+	return fmt.Errorf("split-exp could not replace existing file %q: %w; use --security-allow-write-any-path to write to it directly (only with trusted input, as this also allows writing outside the current directory)", name, err)
 }
 
 func replaceSplitFile(root *os.Root, file *os.File, temporaryName, name string, mode os.FileMode, preservePermissions bool) error {
