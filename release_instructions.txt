@@ -1,11 +1,15 @@
+// the "release" skill (.claude/skills/release) does the preparation and checks the steps after publishing
+// ./scripts/release-status.sh shows what each channel currently ships
+
 - update release notes
+- update README.md if needed (the flag list is a copy of yq --help)
 - make sure local build passes
-- run ./scripts/copy-docs.sh (and commit the changed in the yq-book branch)
-- run ./scripts/bump-version.sh
-- git push
-// to move the v4 branch
-- git push origin -d v4
-- git push --tags
+- run ./scripts/bump-version.sh <version> (only edits files)
+- commit, git push origin master, and wait for the build to pass
+- run ./scripts/tag-release.sh <version> (checks everything, then tags locally)
+- git push origin <version>
+// this starts the release build. Don't use git push --tags, it pushes every local tag
+- once the release is published, run ./scripts/copy-docs.sh (and commit the changes in the gitbook branch)
 - use github actions to publish docker and make github release
 - check github updated yq action in marketplace
 - update github-action/Dockerfile to pin the newly published docker image digest (must match the mikefarah/yq:4 manifest digest):
@@ -19,6 +23,9 @@
   then update the image line in action.yml with the new digest:
     image: 'docker://mikefarah/yq:4-githubaction@<digest-from-above>'
 - commit the action.yml change and push
+- move the v4 tag to that commit, so that mikefarah/yq@v4 uses the new image:
+    git tag -f v4 -m "releasing <version>" <action.yml commit>
+    git push -f origin v4
 
 // release artifacts are signed with cosign keyless signing (Sigstore)
 // users can verify with:
