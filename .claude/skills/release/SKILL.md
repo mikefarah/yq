@@ -313,32 +313,15 @@ gh release edit v4.NN.N --notes-file <file> --draft=false --latest
 Publishing starts the Release Docker workflow. Homebrew updates itself within a
 few hours.
 
-**c. GitHub Action.** `mikefarah/yq@v4` runs a separate image, pinned by digest,
-so it stays on the old yq until all of this is done. CI doesn't notice if it's
-skipped.
+**c. GitHub Action.** This is automatic, but check that it worked, as
+`mikefarah/yq@v4` stays on the old yq if it didn't. After publishing yq, the
+Release Docker workflow builds and tests the action image, pins it on master, and
+moves the `v4` tag to that commit. Never move `v4` earlier than this.
 
-1. Wait for the Release Docker workflow. It publishes yq, builds the action image
-   on top of it, then opens a PR from `automated/action-image` that pins both
-   digests. If only the action part failed, the maintainer can redo it with
-   `gh workflow run docker-githubaction.yml --ref master`.
-2. Check that the PR only changes the digests in `action.yml` and
-   `github-action/Dockerfile`, and that they match what is published:
-   ```bash
-   for tag in 4 4-githubaction; do
-     docker buildx imagetools inspect docker.io/mikefarah/yq:$tag --format '{{printf "%s" .Manifest.Digest}}'
-   done
-   ```
-   GitHub may hold back its checks until the maintainer approves them, or closes
-   and reopens the PR. Until it's merged, the "Verify action.yml image digest"
-   check fails on master and other PRs. That's expected.
-3. The maintainer merges it, then moves `v4` to the merged commit. If it stayed on
-   the release commit, `mikefarah/yq@v4` would use the previous image:
-   ```bash
-   git fetch origin master
-   git tag -f v4 -m "releasing v4.NN.N" <merged commit>
-   git push -f origin v4
-   ```
-4. Check that the Test Yq Action workflow passed on master.
+1. Wait for the workflow: `gh run list --workflow docker-release.yml --limit 3`.
+2. Check that the status script shows the new version for `action.yml at v4`.
+3. If the action part failed, read its log. The maintainer can redo it with
+   `gh workflow run docker-githubaction.yml --ref master`, which is safe to repeat.
 
 `mikefarah/yq@v4.NN.N` still uses the previous image, because that tag can't be
 moved.

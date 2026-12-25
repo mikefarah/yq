@@ -11,13 +11,10 @@
 // this starts the release build. Don't use git push --tags, it pushes every local tag
 - check the draft GitHub release it creates, add the release notes and publish it
 - once the release is published, run ./scripts/copy-docs.sh (and commit the changes in the gitbook branch)
-- publishing the release runs the "Release Docker" workflow, which also builds the GitHub Action image
+- publishing the release runs the "Release Docker" workflow. It publishes yq, then updates the GitHub Action:
+  builds and tests its image, pins the digests on master, and moves the v4 tag to that commit
+    to redo only the action part, run the "Release Docker GitHub Action" workflow manually
 - check github updated yq action in marketplace
-- merge the PR that workflow opens (it pins the new image digests in action.yml and github-action/Dockerfile)
-    to redo only this part, run the "Release Docker GitHub Action" workflow manually
-- move the v4 tag to the merged commit, so that mikefarah/yq@v4 uses the new image:
-    git tag -f v4 -m "releasing <version>" <merged commit>
-    git push -f origin v4
 
 // release artifacts are signed with cosign keyless signing (Sigstore)
 // users can verify with:
