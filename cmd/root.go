@@ -67,6 +67,9 @@ yq -P -oy sample.json
 
 		},
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			if err := applyEnvFlags(cmd); err != nil {
+				return err
+			}
 			if cmd.Flags().Changed("max-alias-expansion-nodes") {
 				yqlib.ConfiguredSecurityPreferences.MaxAliasExpansionNodesSet = true
 			}
@@ -77,19 +80,19 @@ yq -P -oy sample.json
 				yqlib.ConfiguredSecurityPreferences.MaxArrayPaddingNodesSet = true
 			}
 			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxAliasExpansionNodes() < -1 {
-				return fmt.Errorf("--max-alias-expansion-nodes must be -1 or greater")
+				return fmt.Errorf("%v must be -1 or greater", settingName("max-alias-expansion-nodes"))
 			}
 			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxExpansionBytes() < -1 {
-				return fmt.Errorf("--max-expansion-bytes must be -1 or greater")
+				return fmt.Errorf("%v must be -1 or greater", settingName("max-expansion-bytes"))
 			}
 			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxArrayPaddingNodes() < -1 {
-				return fmt.Errorf("--max-array-padding-nodes must be -1 or greater")
+				return fmt.Errorf("%v must be -1 or greater", settingName("max-array-padding-nodes"))
 			}
 			if maxDepth := yqlib.ConfiguredSecurityPreferences.MaxNestingDepth; maxDepth < -1 || (maxDepth == 0 && cmd.Flags().Changed("max-nesting-depth")) {
-				return fmt.Errorf("--max-nesting-depth must be positive, or -1 to disable the limit")
+				return fmt.Errorf("%v must be positive, or -1 to disable the limit", settingName("max-nesting-depth"))
 			}
 			if maxIterations := yqlib.ConfiguredHclPreferences.MaxLoopIterations; maxIterations < -1 || (maxIterations == 0 && cmd.Flags().Changed("max-hcl-loop-iterations")) {
-				return fmt.Errorf("--max-hcl-loop-iterations must be positive, or -1 to disable the limit")
+				return fmt.Errorf("%v must be positive, or -1 to disable the limit", settingName("max-hcl-loop-iterations"))
 			}
 			cmd.SetOut(cmd.OutOrStdout())
 
@@ -103,9 +106,10 @@ yq -P -oy sample.json
 			}
 
 			yqlib.GetLogger().SetLevel(level)
-			opts := &slog.HandlerOptions{Level: level, AddSource: verbose}
+			opts := &slog.HandlerOptions{Level: level, AddSource: verbose, ReplaceAttr: addEnvNotesToLog(cmd.Root())}
 			handler := slog.NewTextHandler(os.Stderr, opts)
 			yqlib.GetLogger().SetSlogger(slog.New(handler))
+			logEnvFlags()
 
 			yqlib.InitExpressionParser()
 
@@ -260,6 +264,8 @@ yq -P -oy sample.json
 	if err = rootCmd.RegisterFlagCompletionFunc("max-hcl-loop-iterations", cobra.NoFileCompletions); err != nil {
 		panic(err)
 	}
+
+	rootCmd.SetUsageTemplate(rootCmd.UsageTemplate() + envFlagsHelp)
 
 	rootCmd.AddCommand(
 		createEvaluateSequenceCommand(),

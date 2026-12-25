@@ -33,7 +33,7 @@ func initCommand(cmd *cobra.Command, args []string) (string, []string, error) {
 	handleBackwardsCompatibility()
 
 	if err := validateCommandFlags(args); err != nil {
-		return "", nil, err
+		return "", nil, nameEnvFlags(err, "inplace", "split-exp", "split-exp-file", "null-input", "front-matter", "indent")
 	}
 
 	if err := configureFormats(args); err != nil {
@@ -280,6 +280,7 @@ func processStdInArgs(args []string) []string {
 }
 
 func processArgs(originalArgs []string) (string, []string, error) {
+	ignoreEnvExpression(originalArgs)
 	expression := forceExpression
 	args := processStdInArgs(originalArgs)
 	maybeFirstArgIsAFile := len(args) > 0 && maybeFile(args[0])
