@@ -1,31 +1,184 @@
 name: Release Snap
 
-on:
-  release:
-    types: [released]
+# snapcraft.io builds the snap from master about once a day, and puts it on latest/edge.
+# This checks whether the latest release has arrived there, tests it, and moves those exact
+# revisions to stable once a reviewer of the snap-stable environment approves.
 
-  # Allows you to run this workflow manually from the Actions tab
+on:
+  schedule:
+    - cron: '17 8,20 * * *'
+
+  # Asks for approval again, even if an earlier run already did
   workflow_dispatch:
 
 permissions: {}
 
 jobs:
-    buildSnap:
-      environment: snap
-      runs-on: ubuntu-latest
-      permissions:
-        contents: read
-      steps:
-        - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        - uses: snapcore/action-build@3bdaa03e1ba6bf59a65f84a751d943d549a54e79 # v1.3.0
-          id: build
-          env:
-            SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.STORE_LOGIN }}
-          with:
-            snapcraft-args: "remote-build --launchpad-accept-public-upload"
-        - uses: snapcore/action-publish@214b86e5ca036ead1668c79afb81e550e6c54d40 # v1.2.0
-          env:
-            SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.STORE_LOGIN }}
-          with:
-            snap: ${{ steps.build.outputs.snap }}
-            release: stable
+  check:
+    name: Check edge
+    if: github.repository == 'mikefarah/yq' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.decide.outputs.version }}
+      promote: ${{ steps.decide.outputs.promote }}
+      revisions: ${{ steps.decide.outputs.revisions }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compare the latest release with the snap store
+        id: decide
+        run: |
+          # never a draft or prerelease
+          version=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)
+          echo "Latest release: ${version}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          result=$(./scripts/snap-promotion.sh "${version}")
+          echo "${result}" | tee -a "${GITHUB_STEP_SUMMARY}"
+
+          promote=false
+          if grep -qx 'state=ready' <<< "${result}"; then
+            promote=true
+          fi
+
+          # Scheduled runs don't ask while an earlier request for this version is unanswered, or
+          # once it has been rejected. If promoting failed after approval, they do ask again
+          if [ "${promote}" == "true" ] && [ "${GITHUB_EVENT_NAME}" == "schedule" ]; then
+            runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/snap-release.yml/runs?per_page=60" \
+              --jq '.workflow_runs[].id')
+            for run in ${runs}; do
+              [ "${run}" != "${GITHUB_RUN_ID}" ] || continue
+              conclusion=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run}/jobs" \
+                --jq ".jobs[] | select(.name == \"Promote ${version}\") | .conclusion // \"unanswered\"")
+              if [ "${conclusion}" == "failure" ]; then
+                conclusion=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run}/approvals" \
+                  --jq 'if any(.[]; .state == "rejected") then "rejected" else "failure" end')
+              fi
+              if [ "${conclusion}" == "unanswered" ] || [ "${conclusion}" == "rejected" ]; then
+                echo "Run ${run} already asked to promote ${version}: ${conclusion}" | tee -a "${GITHUB_STEP_SUMMARY}"
+                promote=false
+                break
+              fi
+            done
+          fi
+
+          {
+            echo "version=${version}"
+            echo "promote=${promote}"
+            grep '^revisions=' <<< "${result}" || true
+          } >> "${GITHUB_OUTPUT}"
+
+      # A job that names an environment without reviewers, or one that doesn't exist, starts
+      # without asking anyone
+      - name: Check that promoting needs approval
+        if: steps.decide.outputs.promote == 'true'
+        run: |
+          reviewers=$(gh api "repos/${GITHUB_REPOSITORY}/environments/snap-stable" \
+            --jq '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]] | length')
+          if ! [ "${reviewers}" -gt 0 ]; then
+            echo "::error::The snap-stable environment needs a required reviewer"
+            exit 1
+          fi
+
+  test:
+    name: Test edge
+    needs: check
+    if: needs.check.outputs.promote == 'true'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      REVISIONS: ${{ needs.check.outputs.revisions }}
+    steps:
+      - name: Install from edge
+        run: |
+          sudo snap install yq --channel=latest/edge
+          installed=$(snap list yq | awk '$1 == "yq" { print $3 }')
+          if [[ " ${REVISIONS} " != *" amd64:${installed} "* ]]; then
+            echo "::error::Installed revision ${installed}, but checked ${REVISIONS}. Edge has changed: run this again"
+            exit 1
+          fi
+
+      - name: Try it out
+        run: |
+          # the snap is strictly confined, and can only read files in the home directory
+          dir=$(mktemp -d "${HOME}/yq-snap-test.XXXXXX")
+          cd "${dir}"
+          yq=/snap/bin/yq
+
+          expect() {
+            if [ "$1" != "$2" ]; then
+              echo "::error::Expected '$1' but got '$2'"
+              exit 1
+            fi
+          }
+
+          expect "yq (https://github.com/mikefarah/yq/) version ${VERSION}" "$("${yq}" --version)"
+          printf 'a:\n  b: cat\n' > test.yml
+          expect cat "$("${yq}" '.a.b' test.yml)"
+          expect '{"a":{"b":"cat"}}' "$("${yq}" -o json -I 0 test.yml)"
+          expect cat "$("${yq}" '.a.b' < test.yml)"
+          "${yq}" -i '.a.b = "dog"' test.yml
+          expect dog "$("${yq}" '.a.b' test.yml)"
+
+  promote:
+    name: Promote ${{ needs.check.outputs.version }}
+    needs: [check, test]
+    # waits for approval
+    environment: snap-stable
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      REVISIONS: ${{ needs.check.outputs.revisions }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # approval can come much later than the check
+      - name: Check that this is still the version to promote
+        id: recheck
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)
+          if [ "${latest}" != "${VERSION}" ]; then
+            echo "::error::${latest} has been released since. Not promoting ${VERSION}"
+            exit 1
+          fi
+          result=$(./scripts/snap-promotion.sh "${VERSION}")
+          echo "${result}"
+          if grep -qx 'state=newer' <<< "${result}"; then
+            echo "::error::Stable already has a newer version than ${VERSION}"
+            exit 1
+          fi
+          # another run may have promoted a later build of the same version
+          if grep -qx 'state=done' <<< "${result}"; then
+            echo "::notice::${VERSION} is already on stable"
+          else
+            echo "needed=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Install snapcraft
+        if: steps.recheck.outputs.needed == 'true'
+        run: sudo snap install snapcraft --classic
+
+      - name: Release to stable
+        if: steps.recheck.outputs.needed == 'true'
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAP_STABLE_LOGIN }}
+        run: |
+          if [ -z "${SNAPCRAFT_STORE_CREDENTIALS}" ]; then
+            echo "::error::The snap-stable environment needs a SNAP_STABLE_LOGIN secret"
+            exit 1
+          fi
+          for entry in ${REVISIONS}; do
+            echo "Releasing ${entry%%:*} revision ${entry##*:}"
+            snapcraft release yq "${entry##*:}" latest/stable,v4/stable
+          done
