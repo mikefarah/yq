@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"bytes"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -140,6 +142,7 @@ func TestFlagEnvName(t *testing.T) {
 		"output-format":                   "YQ_OUTPUT_FORMAT",
 		"prettyPrint":                     "YQ_PRETTY_PRINT",
 		"unwrapScalar":                    "YQ_UNWRAP_SCALAR",
+		"security-allow-load-dir":         "YQ_SECURITY_ALLOW_LOAD_DIR",
 		"security-enable-system-operator": "YQ_SECURITY_ENABLE_SYSTEM_OPERATOR",
 	} {
 		if actual := flagEnvName(flagName); actual != expected {
@@ -177,6 +180,8 @@ func TestFlagsOverrideRelatedEnv(t *testing.T) {
 		{"--xml-proc-inst-prefix=x", "xml-skip-proc-inst", "true", "false"},
 		{"--xml-directive-name=x", "xml-skip-directives", "true", "false"},
 		{"--expression=.a", "from-file", "exp.yq", ""},
+		{"--security-allow-load-dir=/shared", "security-allow-load-any-path", "true", "false"},
+		{"--security-allow-load-dir=", "security-allow-load-any-path", "true", "false"},
 	} {
 		t.Run(scenario.flag+" "+scenario.envFlag, func(t *testing.T) {
 			command, err := runWithEnvFlags(t, map[string]string{flagEnvName(scenario.envFlag): scenario.envValue}, scenario.flag)
@@ -187,5 +192,53 @@ func TestFlagsOverrideRelatedEnv(t *testing.T) {
 				t.Fatalf("expected --%v to be %q, got %q", scenario.envFlag, scenario.unset, actual)
 			}
 		})
+	}
+}
+
+func TestAllowLoadDirFlag(t *testing.T) {
+	const flag = "--security-allow-load-dir="
+	list := func(dirs ...string) string { return strings.Join(dirs, string(os.PathListSeparator)) }
+	for _, scenario := range []struct {
+		description string
+		env         string
+		args        []string
+		expected    []string
+	}{
+		{"default", "", nil, nil},
+		{"one", "", []string{flag + "/shared"}, []string{"/shared"}},
+		{"repeated", "", []string{flag + "/shared", flag + ".."}, []string{"/shared", ".."}},
+		{"separate value", "", []string{"--security-allow-load-dir", "/shared"}, []string{"/shared"}},
+		{"list in flag", "", []string{flag + list("/shared", "/etc/config"), flag + "/more"}, []string{"/shared", "/etc/config", "/more"}},
+		{"comma is part of the name", "", []string{flag + "/a,b"}, []string{"/a,b"}},
+		{"one from env", "/shared", nil, []string{"/shared"}},
+		{"several from env", list("/shared", "/etc/config"), nil, []string{"/shared", "/etc/config"}},
+		{"comma from env", list("/a,b", "/c"), nil, []string{"/a,b", "/c"}},
+		{"empty entries from env", list("", "/shared", "", "/etc/config", ""), nil, []string{"/shared", "/etc/config"}},
+		{"only separators from env", list("", "", ""), nil, nil},
+		{"flag replaces env", list("/shared", "/etc/config"), []string{flag + "/other", flag + "/more"}, []string{"/other", "/more"}},
+		{"empty flag clears env", "/shared", []string{flag}, nil},
+	} {
+		t.Run(scenario.description, func(t *testing.T) {
+			command, err := runWithEnvFlags(t, map[string]string{"YQ_SECURITY_ALLOW_LOAD_DIR": scenario.env}, scenario.args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if actual := yqlib.ConfiguredSecurityPreferences.AllowLoadDirs; !slices.Equal(actual, scenario.expected) {
+				t.Errorf("expected %q, got %q", scenario.expected, actual)
+			}
+			if actual := command.Flag("security-allow-load-dir").Value.String(); actual != list(scenario.expected...) {
+				t.Errorf("expected the flag to print as %q, got %q", list(scenario.expected...), actual)
+			}
+		})
+	}
+}
+
+func TestAllowLoadDirIsResetByNew(t *testing.T) {
+	if _, err := runWithEnvFlags(t, nil, "--security-allow-load-dir=/shared"); err != nil {
+		t.Fatal(err)
+	}
+	New()
+	if actual := yqlib.ConfiguredSecurityPreferences.AllowLoadDirs; len(actual) != 0 {
+		t.Errorf("expected no directories, got %q", actual)
 	}
 }
