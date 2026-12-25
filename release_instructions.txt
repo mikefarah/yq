@@ -9,6 +9,7 @@
 - run ./scripts/tag-release.sh <version> (checks everything, then tags locally)
 - git push origin <version>
 // this starts the release build. Don't use git push --tags, it pushes every local tag
+- check the draft GitHub release it creates, add the release notes and publish it
 - once the release is published, run ./scripts/copy-docs.sh (and commit the changes in the gitbook branch)
 - publishing the release runs the "Release Docker" workflow, which also builds the GitHub Action image
 - check github updated yq action in marketplace
