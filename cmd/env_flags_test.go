@@ -1,0 +1,191 @@
+package cmd
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+
+	"github.com/mikefarah/yq/v4/pkg/yqlib"
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+)
+
+// runWithEnvFlags runs a command that does nothing, so that only the flag handling is tested
+func runWithEnvFlags(t *testing.T, env map[string]string, args ...string) (*cobra.Command, error) {
+	t.Helper()
+	previousSecurity, previousHcl := yqlib.ConfiguredSecurityPreferences, yqlib.ConfiguredHclPreferences
+	previousLua, previousINI := yqlib.ConfiguredLuaPreferences, yqlib.ConfiguredINIPreferences
+	previousShell := yqlib.ConfiguredShellVariablesPreferences
+	t.Cleanup(func() {
+		yqlib.ConfiguredSecurityPreferences, yqlib.ConfiguredHclPreferences = previousSecurity, previousHcl
+		yqlib.ConfiguredLuaPreferences, yqlib.ConfiguredINIPreferences = previousLua, previousINI
+		yqlib.ConfiguredShellVariablesPreferences = previousShell
+	})
+	command := New()
+	unwrapFlag := *unwrapScalarFlag.(*unwrapScalarFlagStrc)
+	t.Cleanup(func() { *unwrapScalarFlag.(*unwrapScalarFlagStrc) = unwrapFlag })
+	command.PersistentFlags().VisitAll(func(flag *pflag.Flag) {
+		t.Setenv(flagEnvName(flag.Name), env[flagEnvName(flag.Name)])
+		previous := flag.Value.String()
+		t.Cleanup(func() {
+			if err := flag.Value.Set(previous); err != nil {
+				t.Errorf("could not restore %v: %v", flag.Name, err)
+			}
+		})
+	})
+	command.SilenceErrors = true
+	command.SilenceUsage = true
+	command.SetOut(&bytes.Buffer{})
+	noop := &cobra.Command{Use: "noop", RunE: func(_ *cobra.Command, _ []string) error { return nil }}
+	command.AddCommand(noop)
+	command.SetArgs(append([]string{"noop"}, args...))
+	return noop, command.Execute()
+}
+
+func TestEnvFlags(t *testing.T) {
+	for flagName, envName := range map[string]string{
+		"max-alias-expansion-nodes":                "YQ_MAX_ALIAS_EXPANSION_NODES",
+		"max-expansion-bytes":                      "YQ_MAX_EXPANSION_BYTES",
+		"max-array-padding-nodes":                  "YQ_MAX_ARRAY_PADDING_NODES",
+		"max-nesting-depth":                        "YQ_MAX_NESTING_DEPTH",
+		"max-hcl-loop-iterations":                  "YQ_MAX_HCL_LOOP_ITERATIONS",
+		"security-allow-load-any-path":             "YQ_SECURITY_ALLOW_LOAD_ANY_PATH",
+		"security-allow-write-any-path":            "YQ_SECURITY_ALLOW_WRITE_ANY_PATH",
+		"security-allow-unsafe-lua-scalars":        "YQ_SECURITY_ALLOW_UNSAFE_LUA_SCALARS",
+		"security-allow-unquoted-hcl-expressions":  "YQ_SECURITY_ALLOW_UNQUOTED_HCL_EXPRESSIONS",
+		"security-allow-unsafe-ini-encoding":       "YQ_SECURITY_ALLOW_UNSAFE_INI_ENCODING",
+		"security-force-never-escape-shell-output": "YQ_SECURITY_FORCE_NEVER_ESCAPE_SHELL_OUTPUT",
+	} {
+		envValue, flagValue, invalidValue := "true", "false", "maybe"
+		if strings.HasPrefix(flagName, "max-") {
+			envValue, flagValue, invalidValue = "7", "8", "lots"
+		}
+		check := func(name string, env string, expected string, args ...string) {
+			t.Run(flagName+" "+name, func(t *testing.T) {
+				command, err := runWithEnvFlags(t, map[string]string{envName: env}, args...)
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				flag := command.Flag(flagName)
+				if expected == "" {
+					expected = flag.DefValue
+				}
+				if actual := flag.Value.String(); actual != expected {
+					t.Fatalf("expected %v, got %v", expected, actual)
+				}
+			})
+		}
+		check("from env", envValue, envValue)
+		check("empty env", "", "")
+		check("flag wins over env", envValue, flagValue, "--"+flagName+"="+flagValue)
+		check("flag wins over invalid env", invalidValue, flagValue, "--"+flagName+"="+flagValue)
+
+		t.Run(flagName+" invalid env", func(t *testing.T) {
+			_, err := runWithEnvFlags(t, map[string]string{envName: invalidValue})
+			if err == nil || !strings.HasPrefix(err.Error(), "environment variable "+envName+": ") {
+				t.Fatalf("expected an error naming %v, got %v", envName, err)
+			}
+		})
+	}
+}
+
+func TestEnvFlagsOutOfRange(t *testing.T) {
+	for envName, expected := range map[string]string{
+		"YQ_MAX_ALIAS_EXPANSION_NODES": "YQ_MAX_ALIAS_EXPANSION_NODES must be -1 or greater",
+		"YQ_MAX_EXPANSION_BYTES":       "YQ_MAX_EXPANSION_BYTES must be -1 or greater",
+		"YQ_MAX_ARRAY_PADDING_NODES":   "YQ_MAX_ARRAY_PADDING_NODES must be -1 or greater",
+		"YQ_MAX_NESTING_DEPTH":         "YQ_MAX_NESTING_DEPTH must be positive, or -1 to disable the limit",
+		"YQ_MAX_HCL_LOOP_ITERATIONS":   "YQ_MAX_HCL_LOOP_ITERATIONS must be positive, or -1 to disable the limit",
+	} {
+		t.Run(envName, func(t *testing.T) {
+			_, err := runWithEnvFlags(t, map[string]string{envName: "-2"})
+			if err == nil || err.Error() != expected {
+				t.Fatalf("expected error %q, got %v", expected, err)
+			}
+		})
+	}
+}
+
+func TestEveryFlagCanBeSetFromEnv(t *testing.T) {
+	New().PersistentFlags().VisitAll(func(flag *pflag.Flag) {
+		var value string
+		switch flag.Value.Type() {
+		case "bool":
+			value = "true"
+			if flag.DefValue == "true" {
+				value = "false"
+			}
+		case "int":
+			value = "7"
+		case "char":
+			value = ";"
+		default:
+			value = "xyz"
+		}
+		t.Run(flag.Name, func(t *testing.T) {
+			command, err := runWithEnvFlags(t, map[string]string{flagEnvName(flag.Name): value})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if actual := command.Flag(flag.Name).Value.String(); actual != value {
+				t.Fatalf("expected %v, got %v", value, actual)
+			}
+		})
+	})
+}
+
+func TestFlagEnvName(t *testing.T) {
+	for flagName, expected := range map[string]string{
+		"indent":                          "YQ_INDENT",
+		"output-format":                   "YQ_OUTPUT_FORMAT",
+		"prettyPrint":                     "YQ_PRETTY_PRINT",
+		"unwrapScalar":                    "YQ_UNWRAP_SCALAR",
+		"security-enable-system-operator": "YQ_SECURITY_ENABLE_SYSTEM_OPERATOR",
+	} {
+		if actual := flagEnvName(flagName); actual != expected {
+			t.Errorf("expected %v, got %v", expected, actual)
+		}
+	}
+}
+
+func TestFlagsOverrideRelatedEnv(t *testing.T) {
+	for _, scenario := range []struct{ flag, envFlag, envValue, unset string }{
+		{"--no-colors", "colors", "true", "false"},
+		{"--output-format=yaml", "tojson", "true", "false"},
+		{"--split-exp=.a", "split-exp-file", "exp.yq", ""},
+		{"--split-exp=.a", "inplace", "true", "false"},
+		{"--split-exp-file=exp.yq", "inplace", "true", "false"},
+		{"--split-exp=.a", "colors", "true", "false"},
+		{"--split-exp=.a", "nul-output", "true", "false"},
+		{"--split-exp=.a", "output-format", "json", "json"},
+		{"--inplace", "split-exp", ".a", ""},
+		{"--inplace", "split-exp-file", "exp.yq", ""},
+		{"--inplace", "null-input", "true", "false"},
+		{"--inplace", "colors", "true", "false"},
+		{"--inplace", "nul-output", "true", "false"},
+		{"--inplace", "debug-node-info", "true", "false"},
+		{"--inplace", "output-format", "json", "auto"},
+		{"--inplace", "tojson", "true", "false"},
+		{"--inplace=false", "output-format", "json", "json"},
+		{"--null-input", "inplace", "true", "false"},
+		{"--null-input", "front-matter", "extract", ""},
+		{"--front-matter=extract", "null-input", "true", "false"},
+		{"--output-format=yaml", "debug-node-info", "true", "false"},
+		{"--tojson", "debug-node-info", "true", "false"},
+		{"--lua-prefix=x", "lua-globals", "true", "false"},
+		{"--lua-suffix=x", "lua-globals", "true", "false"},
+		{"--xml-proc-inst-prefix=x", "xml-skip-proc-inst", "true", "false"},
+		{"--xml-directive-name=x", "xml-skip-directives", "true", "false"},
+		{"--expression=.a", "from-file", "exp.yq", ""},
+	} {
+		t.Run(scenario.flag+" "+scenario.envFlag, func(t *testing.T) {
+			command, err := runWithEnvFlags(t, map[string]string{flagEnvName(scenario.envFlag): scenario.envValue}, scenario.flag)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if actual := command.Flag(scenario.envFlag).Value.String(); actual != scenario.unset {
+				t.Fatalf("expected --%v to be %q, got %q", scenario.envFlag, scenario.unset, actual)
+			}
+		})
+	}
+}
