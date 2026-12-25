@@ -10,21 +10,12 @@
 - git push origin <version>
 // this starts the release build. Don't use git push --tags, it pushes every local tag
 - once the release is published, run ./scripts/copy-docs.sh (and commit the changes in the gitbook branch)
-- use github actions to publish docker and make github release
+- publishing the release runs the "Release Docker" workflow, which also builds the GitHub Action image
 - check github updated yq action in marketplace
-- update github-action/Dockerfile to pin the newly published docker image digest (must match the mikefarah/yq:4 manifest digest):
-    docker buildx imagetools inspect docker.io/mikefarah/yq:4 --format '{{printf "%s" .Manifest.Digest}}'
-  then update the FROM line in github-action/Dockerfile with the new digest:
-    FROM mikefarah/yq:4@<digest-from-above>
-- commit the Dockerfile change, then manually run the "Release Docker GitHub Action" workflow
-  (Actions -> Release Docker GitHub Action -> Run workflow)
-- update action.yml to pin the newly published github-action image digest (must match the mikefarah/yq:4-githubaction manifest digest):
-    docker buildx imagetools inspect docker.io/mikefarah/yq:4-githubaction --format '{{printf "%s" .Manifest.Digest}}'
-  then update the image line in action.yml with the new digest:
-    image: 'docker://mikefarah/yq:4-githubaction@<digest-from-above>'
-- commit the action.yml change and push
-- move the v4 tag to that commit, so that mikefarah/yq@v4 uses the new image:
-    git tag -f v4 -m "releasing <version>" <action.yml commit>
+- merge the PR that workflow opens (it pins the new image digests in action.yml and github-action/Dockerfile)
+    to redo only this part, run the "Release Docker GitHub Action" workflow manually
+- move the v4 tag to the merged commit, so that mikefarah/yq@v4 uses the new image:
+    git tag -f v4 -m "releasing <version>" <merged commit>
     git push -f origin v4
 
 // release artifacts are signed with cosign keyless signing (Sigstore)

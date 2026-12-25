@@ -1,6 +1,6 @@
 ---
 name: release
-description: Make a yq release with the maintainer in the loop. Before the tag, write the release notes with contributor credits, update the README if needed, bump the version and report. After publishing, update the GitHub Action image pins, docs, snap and v4 tag, and check what each channel ships. Use when asked to prepare, cut, draft, finish or check a yq release, write release notes, bump the yq version, or update the yq GitHub Action. Only edits files; never commits, tags, pushes or publishes.
+description: Make a yq release with the maintainer in the loop. Before the tag, write the release notes with contributor credits, update the README if needed, bump the version and report. After publishing, see through the GitHub Action image, v4 tag, docs and snap, and check what each channel ships. Use when asked to prepare, cut, draft, finish or check a yq release, write release notes, bump the yq version, or update the yq GitHub Action. Only edits files; never commits, tags, pushes or publishes.
 argument-hint: "[prepare | finish | status] [version, e.g. v4.56.1]"
 ---
 
@@ -27,9 +27,9 @@ they want.
 - Don't run `scripts/tag-release.sh`: it creates the tag. It is the
   maintainer's step.
 - When preparing, only change `release_notes.txt`, `README.md`,
-  `cmd/version.go` and `snap/snapcraft.yaml`. When finishing, only change
-  `github-action/Dockerfile` and `action.yml`, plus the `yq-gitbook` checkout as
-  described in step 9. Report any other problem you find; don't fix it.
+  `cmd/version.go` and `snap/snapcraft.yaml`. When finishing, only change the
+  `yq-gitbook` checkout, as described in step 9. Report any other problem you
+  find; don't fix it.
 
 ## 1. Check the starting point
 
@@ -310,33 +310,35 @@ heading, to a temporary file. Show it, then give the maintainer:
 gh release edit v4.NN.N --notes-file <file> --draft=false --latest
 ```
 
-Publishing starts the Docker and snap workflows. Homebrew updates itself within a
+Publishing starts the Release Docker workflow. Homebrew updates itself within a
 few hours.
 
 **c. GitHub Action.** `mikefarah/yq@v4` runs a separate image, pinned by digest,
 so it stays on the old yq until all of this is done. CI doesn't notice if it's
 skipped.
 
-1. Wait for the Release Docker workflow (about 25 minutes). Check that
-   the status script shows the new version for `mikefarah/yq:4`.
-2. Get the digest and put it in the `FROM` line of `github-action/Dockerfile`:
+1. Wait for the Release Docker workflow. It publishes yq, builds the action image
+   on top of it, then opens a PR from `automated/action-image` that pins both
+   digests. If only the action part failed, the maintainer can redo it with
+   `gh workflow run docker-githubaction.yml --ref master`.
+2. Check that the PR only changes the digests in `action.yml` and
+   `github-action/Dockerfile`, and that they match what is published:
    ```bash
-   docker buildx imagetools inspect docker.io/mikefarah/yq:4 --format '{{printf "%s" .Manifest.Digest}}'
+   for tag in 4 4-githubaction; do
+     docker buildx imagetools inspect docker.io/mikefarah/yq:$tag --format '{{printf "%s" .Manifest.Digest}}'
+   done
    ```
-   The maintainer commits and pushes it to master.
-3. The maintainer builds the action image:
-   `gh workflow run docker-githubaction.yml --ref master`. Wait for it to pass.
-   From here until step 4 is pushed, the "Verify action.yml image digest" check
-   fails on every push and PR. That's expected.
-4. Get the digest of `docker.io/mikefarah/yq:4-githubaction` in the same way, and
-   put it in the `image` line of `action.yml`. The maintainer commits and pushes it.
-5. The maintainer moves `v4` to the `action.yml` commit. If it stayed on the
-   release commit, `mikefarah/yq@v4` would use the previous image:
+   GitHub may hold back its checks until the maintainer approves them, or closes
+   and reopens the PR. Until it's merged, the "Verify action.yml image digest"
+   check fails on master and other PRs. That's expected.
+3. The maintainer merges it, then moves `v4` to the merged commit. If it stayed on
+   the release commit, `mikefarah/yq@v4` would use the previous image:
    ```bash
-   git tag -f v4 -m "releasing v4.NN.N" <action.yml commit>
+   git fetch origin master
+   git tag -f v4 -m "releasing v4.NN.N" <merged commit>
    git push -f origin v4
    ```
-6. Check that the Test Yq Action workflow passed on master.
+4. Check that the Test Yq Action workflow passed on master.
 
 `mikefarah/yq@v4.NN.N` still uses the previous image, because that tag can't be
 moved.
@@ -352,26 +354,17 @@ out at `../yq-gitbook` beside the main checkout. Pushing it publishes the docs.
    release, and report any that are out of date.
 4. The maintainer commits it as `v4.NN.N` and pushes.
 
-**e. Snap** (any time after b). There are two routes. snapcraft.io builds the snap
-into `latest/edge`, where it stays until it's promoted. The Release Snap workflow
-publishes straight to `latest/stable`, untested, but has been timing out after 6
-hours. Mention this when publishing, so that the maintainer can cancel that
-workflow if they want to test first.
+**e. Snap** (any time after b). snapcraft.io builds master about once a day,
+around 05:30 UTC if it has changed, and puts it on `latest/edge`. Some
+architectures can take hours longer than others. To avoid the wait, the maintainer
+can start a build at https://snapcraft.io/yq/builds.
 
-snapcraft.io appears to build on each push to master, from the tag named in
-`snap/snapcraft.yaml`. The build for the version bump is likely to fail, as the
-tag doesn't exist yet; the push in step c.2 should start another. If edge stays
-behind, the maintainer can start a build at https://snapcraft.io/yq/builds.
-
-When every
-architecture in the status script shows the new version on edge, the maintainer
-tests it and promotes it to both tracks:
-
-```bash
-sudo snap refresh yq --edge    # or: sudo snap install yq --edge
-snapcraft promote yq --from-channel latest/edge --to-channel latest/stable
-snapcraft promote yq --from-channel latest/edge --to-channel v4/stable
-```
+The Release Snap workflow checks twice a day whether every architecture has the new
+version, tests it, then waits for the maintainer to approve it for `latest/stable`
+and `v4/stable`. To check sooner, or to ask again after a rejection, they run
+`gh workflow run snap-release.yml --ref master`. If promoting fails, check whether
+the `SNAP_STABLE_LOGIN` secret has expired; `release_instructions.txt` says how to
+renew it.
 
 **f. Advisories.** List the draft advisories this release fixes, so that the
 maintainer can set the patched version and publish them. Keep them out of
