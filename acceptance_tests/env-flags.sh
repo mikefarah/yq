@@ -138,6 +138,8 @@ testOperatorSettings() {
   assertEnvMatchesFlag security-disable-file-ops true -n "load(\"$dir/in.yml\")"
   assertEnvMatchesFlag security-enable-system-operator true -n 'system("echo"; "hi")'
   assertEnvMatchesFlag security-allow-load-any-path true -n "load(\"$outsideDir/in.yml\")"
+  assertEnvMatchesFlag security-allow-load-dir "$outsideDir" -n "load(\"$outsideDir/in.yml\")"
+  assertEnvMatchesFlag security-allow-load-dir "/missing:$outsideDir:" -n "load(\"$outsideDir/in.yml\")"
   rm -rf "$outsideDir"
 }
 
