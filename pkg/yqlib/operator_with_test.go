@@ -38,6 +38,15 @@ var withOperatorScenarios = []expressionScenario{
 		},
 	},
 	{
+		description:    "Update selected array elements",
+		subdescription: "Use `select` in the first expression to choose which elements to update. Elements that do not match are left unchanged in the output.",
+		document:       `myArray: [{a: apple},{a: banana}]`,
+		expression:     `with(.myArray[] | select(.a == "apple"); .b = .a + " yum")`,
+		expected: []string{
+			"D0, P[], (!!map)::myArray: [{a: apple, b: apple yum}, {a: banana}]\n",
+		},
+	},
+	{
 		description:    "Update array elements relatively +=",
 		skipDoc:        true,
 		subdescription: "The second expression runs with each element of the array as it's contextual root. This allows you to make updates relative to the element.",
