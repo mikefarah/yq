@@ -859,6 +859,58 @@ var hclFormatScenarios = []formatScenario{
 		scenarioType: "roundtrip",
 	},
 	{
+		description:  "Roundtrip: expression split over lines in a list is put in parentheses",
+		skipDoc:      true,
+		input:        "a = 1\nl = [\n  var.a\n    ? 1 : 2,\n]",
+		expression:   ".a = 2",
+		expected:     "a = 2\nl = [(var.a\n    ? 1 : 2)]\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: split expression moved out of a list",
+		skipDoc:      true,
+		input:        "l = [\n  var.a # why\n    || var.b, # trailing\n]",
+		expression:   ".b = .l[0]",
+		expected:     "l = [(var.a # why\n    || var.b)]\nb = (var.a # why\n    || var.b)\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: split expression ending in a heredoc",
+		skipDoc:      true,
+		input:        "l = [\n  var.a\n    ? 1 : <<EOT\nhi\nEOT\n  , 2,\n]",
+		expected:     "l = [(\nvar.a\n    ? 1 : <<EOT\nhi\nEOT\n), 2]\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: expression that is valid over several lines gets no parentheses",
+		skipDoc:      true,
+		input:        "a = (var.a # why\n  == var.b)\nl = [f(\n  var.a\n  || var.b\n)]",
+		expected:     "a = (var.a # why\n  == var.b)\nl = [f(\n  var.a\n  || var.b\n)]\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: line starting with == is not joined on to the previous line",
+		skipDoc:      true,
+		input:        "a = (var.a\n  == var.b)\nb = (<<EOT\nhi\nEOT\n  == var.b)\nc = { k   = 1 }",
+		expected:     "a = (var.a\n  == var.b)\nb = (<<EOT\nhi\nEOT\n  == var.b)\nc = {\n  k = 1\n}\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: changed split expression is quoted",
+		skipDoc:      true,
+		input:        "l = [\n  var.a\n    || var.b,\n]",
+		expression:   `.l[0] |= sub("var.b"; "var.c")`,
+		expected:     "l = [\"var.a\\n    || var.c\"]\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Split strings from other formats are quoted with unquoted expressions",
+		skipDoc:      true,
+		input:        "l:\n  - |-\n    var.a\n      || var.b\n",
+		expected:     "l = [\"var.a\\n  || var.b\"]\n",
+		scenarioType: "encode-unquoted",
+	},
+	{
 		description:  "Roundtrip: heredocs inside nested lists and objects",
 		skipDoc:      true,
 		input:        "a = [[<<EOT\nhi\nEOT\n, [{ k = [<<EOT\nyo\nEOT\n] }, 1]], 2]",
@@ -1251,6 +1303,65 @@ func TestHclFormatScenarios(t *testing.T) {
 		genericScenarios[i] = s
 	}
 	documentScenarios(t, "usage", "hcl", genericScenarios, documentHclScenario)
+}
+
+func TestHclSplitListExpressionsRoundTrip(t *testing.T) {
+	for _, expression := range []string{
+		"var.a\n  ? 1 : 2",
+		"var.a\n  || var.b",
+		"var.a ||\n  var.b",
+		"var.a !=\n  var.b",
+		"var.a\n  == var.b",
+		"var.a # why\n  == var.b",
+		"<<EOT\nhi\nEOT\n  == var.b",
+		"var.a // why\n  || var.b",
+		"var.a /* why\n  */ || var.b",
+		"var.a\n  .c",
+		"var.a\n  [0]",
+		"var.a\n  [*].id",
+		"f(1)\n  .c",
+		"-\n  var.a",
+		"var.a\r\n  || var.b",
+		"var.a\n  ? 1 : <<EOT\n  hi\nEOT\n",
+	} {
+		for _, format := range []string{"l = [%v]", "l = [[%v], { k = [%v] }]", "l = [f(%v), (%v)]"} {
+			input := strings.ReplaceAll(format, "%v", expression)
+			for _, clearStyle := range []string{".", `... style=""`} {
+				s := formatScenario{input: input, expression: clearStyle}
+				once, err := processFormatScenario(s, NewHclDecoder(), NewHclEncoder(ConfiguredHclPreferences))
+				if err != nil {
+					t.Errorf("%q: %v", input, err)
+					continue
+				}
+				if strings.Count(once, expression) != strings.Count(input, expression) {
+					t.Errorf("%q: expression changed in %q", input, once)
+				}
+				s.input = once
+				twice, err := processFormatScenario(s, NewHclDecoder(), NewHclEncoder(ConfiguredHclPreferences))
+				if err != nil {
+					t.Errorf("%q: cannot read back %q: %v", input, once, err)
+				}
+				test.AssertResultWithContext(t, once, twice, input)
+			}
+		}
+	}
+}
+
+func TestHclExpressionTokensOnlyAcceptsOneExpression(t *testing.T) {
+	for _, source := range []string{
+		"a) || (b",
+		"a)\nb = (c",
+		"a\nb = c",
+		"a\nb {\n}",
+		"a\nb",
+		"a, b",
+		"a /*",
+		"",
+	} {
+		if tokens, err := hclExpressionTokens(source, true); err == nil {
+			t.Errorf("expected %q to be rejected, got %q", source, tokens.Bytes())
+		}
+	}
 }
 
 func TestHclNestedOutputChecksHeredocOnce(t *testing.T) {

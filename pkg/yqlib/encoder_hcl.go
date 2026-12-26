@@ -78,8 +78,9 @@ func (he *hclEncoder) Encode(writer io.Writer, node *CandidateNode) error {
 
 // compactSpacing removes extra whitespace before '=' in attribute assignments
 func (he *hclEncoder) compactSpacing(input []byte) []byte {
-	// Use regex to replace multiple spaces before = with single space
-	re := regexp.MustCompile(`(\S)\s{2,}=`)
+	// Use regex to replace multiple spaces before = with single space. Newlines are kept, as an
+	// expression can need the one before == to end a comment or heredoc.
+	re := regexp.MustCompile(`(\S)[ \t]{2,}=`)
 	return []byte(transformOutsideHclStrings(string(input), func(segment string) string {
 		return re.ReplaceAllString(segment, "$1 =")
 	}))
@@ -351,9 +352,10 @@ func appendHclBlock(body *hclwrite.Body, blockType string, labels []string) (*hc
 
 // hclExpressionTokens checks that src is exactly one valid HCL expression and returns it
 // as a single token, so it is written verbatim and can never add attributes or blocks.
-// Comments are only allowed in source read from HCL; elsewhere they would silently
-// change the value.
-func hclExpressionTokens(src string, allowComments bool) (hclwrite.Tokens, error) {
+// Only source read from HCL can contain comments, which would silently change the value
+// elsewhere, or be put in parentheses, which it needs if a newline would now end it early
+// (e.g. a list element split before an operator).
+func hclExpressionTokens(src string, readFromHcl bool) (hclwrite.Tokens, error) {
 	src = strings.TrimSpace(src)
 	// a trailing newline is needed to close heredocs
 	terminated := []byte(src + "\n")
@@ -363,7 +365,7 @@ func hclExpressionTokens(src string, allowComments bool) (hclwrite.Tokens, error
 	if _, diags := hclsyntax.ParseExpression(terminated, "", hcl.InitialPos); diags.HasErrors() {
 		return nil, fmt.Errorf("cannot encode %q as an HCL expression: %w", src, diags)
 	}
-	if !allowComments {
+	if !readFromHcl {
 		lexed, _ := hclsyntax.LexExpression(terminated, "", hcl.InitialPos)
 		for _, token := range lexed {
 			if token.Type == hclsyntax.TokenComment {
@@ -371,11 +373,24 @@ func hclExpressionTokens(src string, allowComments bool) (hclwrite.Tokens, error
 			}
 		}
 	}
-	file, diags := hclwrite.ParseConfig(append([]byte("expr = "), terminated...), "", hcl.InitialPos)
-	if diags.HasErrors() || file.Body().GetAttribute("expr") == nil || len(file.Body().Attributes()) != 1 || len(file.Body().Blocks()) != 0 {
-		return nil, fmt.Errorf("cannot encode %q as a single HCL expression", src)
+	sources := []string{src}
+	if readFromHcl {
+		// a heredoc or line comment at the end needs the closing parenthesis on its own line
+		sources = append(sources, "("+src+")", "(\n"+src+"\n)")
 	}
-	return hclwrite.Tokens{{Type: hclsyntax.TokenIdent, Bytes: []byte(src), SpacesBefore: 1}}, nil
+	for _, source := range sources {
+		if isHclAttributeValue(source) {
+			return hclwrite.Tokens{{Type: hclsyntax.TokenIdent, Bytes: []byte(source), SpacesBefore: 1}}, nil
+		}
+	}
+	return nil, fmt.Errorf("cannot encode %q as a single HCL expression", src)
+}
+
+// isHclAttributeValue reports whether src can be written after "name = " without its
+// newlines ending the attribute early or adding anything after it.
+func isHclAttributeValue(src string) bool {
+	file, diags := hclwrite.ParseConfig([]byte("expr = "+src+"\n"), "", hcl.InitialPos)
+	return !diags.HasErrors() && file.Body().GetAttribute("expr") != nil && len(file.Body().Attributes()) == 1 && len(file.Body().Blocks()) == 0
 }
 
 // hclTemplateSource converts a string containing ${...} interpolations or %{...} directives
