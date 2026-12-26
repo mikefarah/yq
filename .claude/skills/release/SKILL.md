@@ -337,17 +337,17 @@ out at `../yq-gitbook` beside the main checkout. Pushing it publishes the docs.
    release, and report any that are out of date.
 4. The maintainer commits it as `v4.NN.N` and pushes.
 
-**e. Snap** (any time after b). snapcraft.io builds master about once a day,
-around 05:30 UTC if it has changed, and puts it on `latest/edge`. Some
-architectures can take hours longer than others. To avoid the wait, the maintainer
-can start a build at https://snapcraft.io/yq/builds.
+**e. Snap.** This is automatic. snapcraft.io builds master about once a day, around
+05:30 UTC if it has changed, and puts it on `latest/edge`. The Release Snap
+workflow waits 36 hours after publishing, checks that every architecture is there,
+tests the snap, and moves it to `latest/stable` and `v4/stable`. Tell the maintainer
+when it's due, and don't wait for it.
 
-The Release Snap workflow checks twice a day whether every architecture has the new
-version, tests it, then waits for the maintainer to approve it for `latest/stable`
-and `v4/stable`. To check sooner, or to ask again after a rejection, they run
-`gh workflow run snap-release.yml --ref master`. If promoting fails, check whether
-the `SNAP_STABLE_LOGIN` secret has expired; `release_instructions.txt` says how to
-renew it.
+If it fails, read its log. If a build is late or failed, see
+https://snapcraft.io/yq/builds. If the store refused the login, the
+`SNAP_STABLE_LOGIN` secret may have expired; `release_instructions.txt` says how to
+renew it. To try again, or to skip the wait once edge is ready, the maintainer runs
+`gh workflow run snap-release.yml --ref master`.
 
 **f. Advisories.** List the draft advisories this release fixes, so that the
 maintainer can set the patched version and publish them. Keep them out of
@@ -355,5 +355,5 @@ anything public until then. If their IDs should be in the notes, suggest the
 edit to `release_notes.txt` and the GitHub release afterwards.
 
 **g. Final check.** Run `./scripts/release-status.sh v4.NN.N`. The release is
-finished when every row is `ok`. List any that aren't, with the next command for
+finished when every row is `ok`; the stable snap rows take about two days. List any that aren't, with the next command for
 each.
