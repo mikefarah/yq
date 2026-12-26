@@ -1,6 +1,7 @@
 #!/bin/bash
 
-# Every flag can also be set with an environment variable, e.g. YQ_INDENT for --indent.
+# Flags can also be set with an environment variable, e.g. YQ_INDENT for --indent.
+# --inplace and --expression can only be given on the command line.
 
 # the variables checked so far, see testEverySettingIsCovered
 covered=""
@@ -51,7 +52,6 @@ testGeneralSettings() {
   assertEnvMatchesFlag colors true .
   assertEnvMatchesFlag exit-status true .missing
   assertEnvMatchesFlag unwrapScalar false '.a.b[1]'
-  assertEnvMatchesFlag expression .a.b
   assertEnvMatchesFlag string-interpolation false '"\(1 + 1)"'
   assertEnvMatchesFlag null-input true '.z = 1'
   assertEnvMatchesFlag debug-node-info true .
@@ -149,12 +149,6 @@ testFileSettings() {
   echo '.a = 5' > "$dir/expression"
   assertEnvMatchesFlag front-matter extract '.a = 2' "$dir/front.md"
   assertEnvMatchesFlag from-file "$dir/expression" -n
-
-  covered="$covered YQ_INPLACE "
-  echo 'a: 1' > "$dir/in.yml"
-  X=$(YQ_INPLACE=true ./yq '.a = 2' "$dir/in.yml")
-  assertEquals "" "$X"
-  assertEquals "a: 2" "$(cat "$dir/in.yml")"
 }
 
 testSplitSettings() {
@@ -228,14 +222,41 @@ newFile() {
   printf 'a: 1\n' > "$dir/in.yml"
 }
 
+testInPlaceEnvIsIgnored() {
+  covered="$covered YQ_INPLACE "
+  for value in true maybe; do
+    newFile
+    X=$(YQ_INPLACE=$value ./yq '.a = 2' "$dir/in.yml" 2>&1)
+    assertEquals "$value: exit code" 0 $?
+    assertEquals "$value: should print" "a: 2" "$X"
+    assertEquals "$value: file" "a: 1" "$(cat "$dir/in.yml")"
+  done
+  YQ_INPLACE=false ./yq -i '.a = 2' "$dir/in.yml"
+  assertEquals "the flag still applies" "a: 2" "$(cat "$dir/in.yml")"
+}
+
+testExpressionEnvIsIgnored() {
+  covered="$covered YQ_EXPRESSION "
+  newFile
+  echo '.a' > "$dir/script.yq"
+  assertEquals "a: 1" "$(YQ_EXPRESSION=.b ./yq "$dir/in.yml" 2>&1)"
+  assertEquals "1" "$(YQ_EXPRESSION=.b ./yq .a "$dir/in.yml" 2>&1)"
+  assertEquals "1" "$(YQ_EXPRESSION=.b ./yq ea .a "$dir/in.yml" 2>&1)"
+  assertEquals "1" "$(YQ_EXPRESSION=.b ./yq .a < "$dir/in.yml" 2>&1)"
+  assertEquals "1" "$(YQ_EXPRESSION=.b ./yq "$dir/script.yq" "$dir/in.yml" 2>&1)"
+  assertEquals "1" "$(YQ_EXPRESSION=.b ./yq --expression=.a "$dir/in.yml" 2>&1)"
+  YQ_EXPRESSION='.a = 7' ./yq -i . "$dir/in.yml"
+  assertEquals "a: 1" "$(cat "$dir/in.yml")"
+}
+
 testPrintingSettingsDoNotReachFilesUpdatedInPlace() {
   for setting in YQ_COLORS=true YQ_DEBUG_NODE_INFO=true YQ_NUL_OUTPUT=true YQ_OUTPUT_FORMAT=json YQ_TOJSON=true; do
     newFile
     env "$setting" ./yq -i '.a = 2' "$dir/in.yml"
     assertEquals "$setting" "a: 2" "$(cat "$dir/in.yml")"
     newFile
-    env "$setting" YQ_INPLACE=true ./yq '.a = 2' "$dir/in.yml"
-    assertEquals "$setting with YQ_INPLACE" "a: 2" "$(cat "$dir/in.yml")"
+    env "$setting" YQ_INPLACE=true ./yq '.a = 2' "$dir/in.yml" > /dev/null 2>&1
+    assertEquals "$setting with YQ_INPLACE" "a: 1" "$(cat "$dir/in.yml")"
   done
   newFile
   ./yq -i -o=json -I=0 '.a = 2' "$dir/in.yml"
@@ -325,13 +346,14 @@ testExpressionArgumentWinsOverEnv() {
   newFile
   echo '.b' > "$dir/other"
   echo '.a' > "$dir/script.yq"
-  for setting in YQ_EXPRESSION=.b "YQ_FROM_FILE=$dir/other"; do
-    assertEquals "$setting" "1" "$(env "$setting" ./yq .a "$dir/in.yml" 2>&1)"
-    assertEquals "$setting" "1" "$(env "$setting" ./yq ea .a "$dir/in.yml" 2>&1)"
-    assertEquals "$setting" "1" "$(env "$setting" ./yq .a < "$dir/in.yml" 2>&1)"
-    assertEquals "$setting" "1" "$(env "$setting" ./yq "$dir/script.yq" "$dir/in.yml" 2>&1)"
-    assertEquals "$setting without an argument" "null" "$(env "$setting" ./yq "$dir/in.yml" 2>&1)"
-  done
+  export YQ_FROM_FILE="$dir/other"
+  assertEquals "1" "$(./yq .a "$dir/in.yml" 2>&1)"
+  assertEquals "1" "$(./yq ea .a "$dir/in.yml" 2>&1)"
+  assertEquals "1" "$(./yq .a < "$dir/in.yml" 2>&1)"
+  assertEquals "1" "$(./yq "$dir/script.yq" "$dir/in.yml" 2>&1)"
+  assertEquals "1" "$(./yq --expression=.a "$dir/in.yml" 2>&1)"
+  assertEquals "without an argument" "null" "$(./yq "$dir/in.yml" 2>&1)"
+  unset YQ_FROM_FILE
 }
 
 testModeFlagsWinOverConflictingEnv() {
@@ -385,10 +407,13 @@ testVerboseShowsVariables() {
   assertContains "$X" 'ignored YQ_INDENT=\"4\", as the flag was given on the command line'
   X=$(YQ_COLORS=true ./yq -v -i . "$dir/in.yml" 2>&1)
   assertContains "$X" 'ignored YQ_COLORS=\"true\", as it conflicts with another flag or does not apply when writing files'
-  X=$(YQ_INPLACE=true ./yq -v -n 1 2>&1)
-  assertEquals "logged once" 1 "$(echo "$X" | grep -c YQ_INPLACE)"
-  X=$(YQ_EXPRESSION=.b ./yq -v .a "$dir/in.yml" 2>&1)
-  assertContains "$X" 'ignored YQ_EXPRESSION, as there is an expression in the arguments'
+  X=$(YQ_SPLIT_EXP=.a ./yq -v -i . "$dir/in.yml" 2>&1)
+  assertEquals "logged once" 1 "$(echo "$X" | grep -c YQ_SPLIT_EXP)"
+  echo '.b' > "$dir/other"
+  X=$(YQ_FROM_FILE="$dir/other" ./yq -v .a "$dir/in.yml" 2>&1)
+  assertContains "$X" 'ignored YQ_FROM_FILE, as there is an expression in the arguments'
+  X=$(YQ_INPLACE=true YQ_EXPRESSION=.b ./yq -v . "$dir/in.yml" 2>&1)
+  assertNotContains "$X" "environment variables:"
   assertNotContains "$(./yq -v . "$dir/in.yml" 2>&1)" "environment variables:"
   assertEquals "a: 1" "$(YQ_INDENT=4 ./yq . "$dir/in.yml" 2>&1)"
 }
