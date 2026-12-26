@@ -94,6 +94,13 @@ var hclFormatScenarios = []formatScenario{
 		scenarioType: "decode",
 	},
 	{
+		description:  "Encode hex, octal and underscored integers",
+		skipDoc:      true,
+		input:        "a: 0x1F\nb: 0o17\nc: 1_000\nd: -0x10\ne: 1_0.5\n",
+		expected:     "a = 31\nb = 15\nc = 1000\nd = -16\ne = 10.5\n",
+		scenarioType: "encode",
+	},
+	{
 		description:  "Simple decode, no quotes",
 		skipDoc:      true,
 		input:        `io_mode = async`,
