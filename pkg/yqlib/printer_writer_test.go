@@ -3,10 +3,12 @@ package yqlib
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -243,5 +245,85 @@ func TestMultiPrinterWriterAllowsAnyPathWithOverride(t *testing.T) {
 	}
 	if string(output) != "output" {
 		t.Errorf("unexpected output: %q", output)
+	}
+}
+
+func TestMultiPrinterWriterAllowsAbsolutePathsThroughSymlinkedWorkingDirectory(t *testing.T) {
+	tempDir := setupSplitWriterTest(t)
+	realWorkDir, err := filepath.EvalSymlinks(filepath.Join(tempDir, "work"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkWorkDir := filepath.Join(tempDir, "work-link")
+	if err := os.Symlink(realWorkDir, linkWorkDir); err != nil {
+		t.Skipf("symbolic links unavailable: %v", err)
+	}
+
+	scenarios := []struct {
+		description      string
+		workingDirectory string
+		path             string
+	}{
+		{"real path from symlinked working directory", linkWorkDir, filepath.Join(realWorkDir, "real.txt")},
+		{"symlinked path from real working directory", realWorkDir, filepath.Join(linkWorkDir, "link.txt")},
+		{"new directory from symlinked working directory", linkWorkDir, filepath.Join(realWorkDir, "new", "dir", "created.txt")},
+	}
+	for _, s := range scenarios {
+		t.Run(s.description, func(t *testing.T) {
+			t.Chdir(s.workingDirectory)
+			// os.Getwd reports $PWD when it refers to the working directory, as shells set it.
+			t.Setenv("PWD", s.workingDirectory)
+
+			writer, err := getTestSplitWriter(t, s.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := writer.Write([]byte("output")); err != nil {
+				t.Fatal(err)
+			}
+			if err := writer.Flush(); err != nil {
+				t.Fatal(err)
+			}
+			relative, err := filepath.Rel(realWorkDir, s.path)
+			if err != nil || !filepath.IsLocal(relative) {
+				relative = filepath.Base(s.path)
+			}
+			output, err := os.ReadFile(filepath.Join(realWorkDir, relative))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(output) != "output" {
+				t.Errorf("unexpected output: %q", output)
+			}
+		})
+	}
+}
+
+func TestExplainReplaceError(t *testing.T) {
+	renameError := func(err error) error {
+		return &os.LinkError{Op: "renameat", Old: "temporary", New: "output.txt", Err: err}
+	}
+	scenarios := []struct {
+		description        string
+		couldWriteDirectly bool
+		err                error
+		expectHint         bool
+	}{
+		{"mount point", true, renameError(syscall.EBUSY), true},
+		{"read-only filesystem", true, renameError(syscall.EROFS), true},
+		{"permission denied", true, renameError(os.ErrPermission), true},
+		{"new file", false, renameError(os.ErrPermission), false},
+		{"unrelated error", true, renameError(os.ErrInvalid), false},
+	}
+	for _, tt := range scenarios {
+		t.Run(tt.description, func(t *testing.T) {
+			err := explainReplaceError("output.txt", tt.couldWriteDirectly, tt.err)
+			if !errors.Is(err, tt.err) {
+				t.Errorf("original error was lost: %v", err)
+			}
+			if hinted := strings.Contains(err.Error(), "--security-allow-write-any-path"); hinted != tt.expectHint {
+				t.Errorf("expected override guidance: %v, got %v", tt.expectHint, err)
+			}
+		})
 	}
 }

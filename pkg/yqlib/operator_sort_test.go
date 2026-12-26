@@ -182,11 +182,119 @@ var sortByOperatorScenarios = []expressionScenario{
 	},
 	{
 		skipDoc:     true,
-		description: "Sort hex and octal ints with floats",
-		document:    "[0x10, 9.5, 0o7]",
+		description: "Sort, invalid int on the left sorts after numbers",
+		document:    "[!!int foo, !!int 3]",
 		expression:  `sort`,
 		expected: []string{
-			"D0, P[], (!!seq)::[0o7, 9.5, 0x10]\n",
+			"D0, P[], (!!seq)::[!!int 3, !!int foo]\n",
+		},
+	},
+	{
+		skipDoc:     true,
+		description: "Sort, invalid int on the right sorts after numbers",
+		document:    "[!!int 3, !!int foo]",
+		expression:  `sort`,
+		expected: []string{
+			"D0, P[], (!!seq)::[!!int 3, !!int foo]\n",
+		},
+	},
+	{
+		skipDoc:     true,
+		description: "Sort, invalid int against a float sorts after numbers",
+		document:    "[!!int foo, 1.5]",
+		expression:  `sort`,
+		expected: []string{
+			"D0, P[], (!!seq)::[1.5, !!int foo]\n",
+		},
+	},
+	{
+		skipDoc:     true,
+		description: "Sort, invalid float sorts after numbers",
+		document:    "[1.5, !!float foo]",
+		expression:  `sort`,
+		expected: []string{
+			"D0, P[], (!!seq)::[1.5, !!float foo]\n",
+		},
+	},
+	{
+		skipDoc:     true,
+		description: "Sort by, invalid int sorts after numbers",
+		document:    "[{a: !!int foo}, {a: !!int 3}]",
+		expression:  `sort_by(.a)`,
+		expected: []string{
+			"D0, P[], (!!seq)::[{a: !!int 3}, {a: !!int foo}]\n",
+		},
+	},
+	{
+		skipDoc:     true,
+		description: "Sort, infinity and nan",
+		document:    "[.inf, 1.5, .nan, -3, -.inf]",
+		expression:  `sort`,
+		expected: []string{
+			"D0, P[], (!!seq)::[.nan, -.inf, -3, 1.5, .inf]\n",
+		},
+	},
+	{
+		skipDoc:     true,
+		description: "Sort, hex and octal against floats",
+		document:    "[0x10, 1.5, 0o17, -0x10]",
+		expression:  `sort`,
+		expected: []string{
+			"D0, P[], (!!seq)::[-0x10, 1.5, 0o17, 0x10]\n",
+		},
+	},
+	{
+		skipDoc:     true,
+		description: "Sort, binary",
+		document:    "[0b11, 2, -0b11, 2.5]",
+		expression:  `sort`,
+		expected: []string{
+			"D0, P[], (!!seq)::[-0b11, 2, 2.5, 0b11]\n",
+		},
+	},
+	{
+		skipDoc:     true,
+		description: "Sort, integers above int64",
+		document:    "[18446744073709551615, 9, 18446744073709551614]",
+		expression:  `sort`,
+		expected: []string{
+			"D0, P[], (!!seq)::[9, 18446744073709551614, 18446744073709551615]\n",
+		},
+	},
+	{
+		skipDoc:     true,
+		description: "Sort, large hex",
+		document:    "[0xFFFFFFFFFFFFFFFF, 9, 1.5]",
+		expression:  `sort`,
+		expected: []string{
+			"D0, P[], (!!seq)::[1.5, 9, 0xFFFFFFFFFFFFFFFF]\n",
+		},
+	},
+	{
+		skipDoc:     true,
+		description: "Sort, invalid ints do not disturb valid numbers",
+		document:    "[10, !!int 5x, 9, !!int 1x, 1.5]",
+		expression:  `sort`,
+		expected: []string{
+			"D0, P[], (!!seq)::[1.5, 9, 10, !!int 1x, !!int 5x]\n",
+		},
+	},
+	{
+		skipDoc:     true,
+		description: "Sort, int tag with a decimal value",
+		document:    "[!!int 3.5, 4, 3]",
+		expression:  `sort`,
+		expected: []string{
+			"D0, P[], (!!seq)::[3, !!int 3.5, 4]\n",
+		},
+	},
+	{
+		skipDoc:     true,
+		description: "Sort, leading zero ints stay decimal",
+		document:    "[010, 9.5, 11]",
+		expression:  `sort`,
+		expected: []string{
+			"D0, P[], (!!seq)::[9.5, 010, 11]\n",
 		},
 	},
 }

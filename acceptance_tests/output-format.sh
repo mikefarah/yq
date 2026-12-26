@@ -389,4 +389,93 @@ EOM
 
 }
 
+testLuaUnsafeScalars() {
+  cat >test.yml <<'EOL'
+x: !!float 'print("INJECTED") or 1'
+EOL
+
+  for command in e ea; do
+    result=$(./yq "$command" -o=lua '.' test.yml 2>&1)
+    assertEquals 1 "$?"
+    assertContains "$result" "--security-allow-unsafe-lua-scalars"
+
+    result=$(./yq "$command" -o=lua --security-allow-unsafe-lua-scalars '.' test.yml)
+    assertEquals 0 "$?"
+    assertContains "$result" 'print("INJECTED") or 1'
+  done
+}
+
+testIniUnsafeEncoding() {
+  for command in e ea; do
+    echo '{"s":{"[evil]":"v"}}' >test.yml
+    result=$(./yq "$command" -o=ini '.' test.yml 2>&1)
+    assertEquals 1 "$?"
+    assertContains "$result" "use --security-allow-unsafe-ini-encoding"
+
+    result=$(./yq "$command" -o=ini --security-allow-unsafe-ini-encoding '.' test.yml)
+    assertEquals 0 "$?"
+    assertEquals '[s]
+[evil] = v' "$result"
+
+    result=$(./yq "$command" -i -o=ini '.' test.yml 2>&1)
+    assertEquals 1 "$?"
+    assertContains "$result" "use --security-allow-unsafe-ini-encoding"
+    assertEquals '{"s":{"[evil]":"v"}}' "$(cat test.yml)"
+
+    ./yq "$command" -i -o=ini --security-allow-unsafe-ini-encoding '.' test.yml
+    assertEquals 0 "$?"
+    assertEquals '[s]
+[evil] = v' "$(cat test.yml)"
+  done
+}
+
+testHclUnquotedExpressions() {
+  cat >test.yml <<'EOL'
+shouty: upper(var.name)
+greeting: "Hello, ${var.name}!"
+EOL
+
+  for command in e ea; do
+    result=$(./yq "$command" -o=hcl '.' test.yml)
+    assertEquals 0 "$?"
+    assertEquals 'shouty = "upper(var.name)"
+greeting = "Hello, $${var.name}!"' "$result"
+
+    result=$(./yq "$command" -o=hcl --security-allow-unquoted-hcl-expressions '.' test.yml)
+    assertEquals 0 "$?"
+    assertEquals 'shouty = upper(var.name)
+greeting = "Hello, ${var.name}!"' "$result"
+  done
+}
+
+testHclPrettyPrintKeepsTemplates() {
+  cat >test.yml <<'EOL'
+name = "${var.env}-app"
+size = var.size
+text = "var.size"
+list = ["${var.c}", "$${d}"]
+EOL
+  expected=$(cat test.yml)
+
+  for command in e ea; do
+    result=$(./yq "$command" -p=hcl -o=hcl -P '.' test.yml 2>&1)
+    assertEquals 0 "$?"
+    assertEquals "$expected" "$result"
+
+    result=$(./yq "$command" -p=hcl -o=hcl '... style=""' test.yml 2>&1)
+    assertEquals 0 "$?"
+    assertEquals "$expected" "$result"
+  done
+
+  ./yq -i -p=hcl -o=hcl -P '.' test.yml
+  assertEquals 0 "$?"
+  assertEquals "$expected" "$(cat test.yml)"
+}
+
+testHclRejectsInvalidIdentifiers() {
+  result=$(echo '{"a = 1\nb": 1}' | ./yq -p=json -o=hcl '.' 2>&1)
+  assertEquals 1 "$?"
+  assertContains "$result" "is not a valid HCL identifier"
+}
+
 source ./scripts/shunit2

@@ -1,12 +1,28 @@
 name: Release Docker GitHub Action
 
+# Builds the image that action.yml uses and tests it, then pins it on master and moves the v4 tag,
+# so that mikefarah/yq@v4 uses it. Release Docker calls this after each release. Run it by hand to
+# redo that.
 on:
+  workflow_call:
+    inputs:
+      yq-digest:
+        description: Digest of the mikefarah/yq image to build on
+        required: true
+        type: string
   workflow_dispatch:
 
 permissions: {}
 
+# Overlapping runs could pin a different image from the one that 4-githubaction points to
+concurrency:
+  group: github-action-image
+  cancel-in-progress: false
+
 jobs:
   publishGithubActionDocker:
+    # a manual run on another branch would use that branch's version of this workflow
+    if: github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v4.')
     environment: dockerhub
     env:
       IMAGE_NAME: mikefarah/yq
@@ -14,8 +30,15 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      version: ${{ steps.base.outputs.version }}
+      yq-digest: ${{ steps.base.outputs.digest }}
+      action-digest: ${{ steps.build.outputs.digest }}
     steps:
+      # always master, so that the image matches the action.yml that will use it
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -28,51 +51,35 @@ jobs:
         with:
           version: latest
 
-      - name: Verify Dockerfile base image digest matches yq:4
+      - name: Use the published yq image as the base
+        id: base
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # empty when run by hand: use the latest release
+          YQ_DIGEST: ${{ inputs.yq-digest }}
         run: |
-          PINNED_DIGEST=$(grep -oE 'sha256:[a-f0-9]{64}' github-action/Dockerfile | head -1)
-          if [ -z "${PINNED_DIGEST}" ]; then
-            echo "::error::Could not find a sha256 digest in github-action/Dockerfile"
-            exit 1
-          fi
-
-          LATEST_DIGEST=$(docker buildx imagetools inspect "${IMAGE_NAME}:4" --format '{{printf "%s" .Manifest.Digest}}')
-
-          echo "Dockerfile pins: ${PINNED_DIGEST}"
-          echo "mikefarah/yq:4 is:  ${LATEST_DIGEST}"
-
-          if [ "${PINNED_DIGEST}" != "${LATEST_DIGEST}" ]; then
-            echo "::error::github-action/Dockerfile digest does not match the current mikefarah/yq:4 image"
-            echo "Update the FROM line in github-action/Dockerfile to:"
-            echo "  FROM mikefarah/yq:4@${LATEST_DIGEST}"
-            exit 1
-          fi
-
-      - name: Resolve version from yq:4
-        run: |
-          IMAGE_VERSION=$(docker run --rm "${IMAGE_NAME}:4" --version | awk '{print $NF}' | sed 's/^v//')
-          if [ -z "${IMAGE_VERSION}" ]; then
-            echo "::error::Could not determine yq version from ${IMAGE_NAME}:4"
-            exit 1
-          fi
-          echo "Resolved yq version: ${IMAGE_VERSION}"
-          echo "IMAGE_VERSION=${IMAGE_VERSION}" >> "${GITHUB_ENV}"
+          ./scripts/check-release-image.sh "${YQ_DIGEST}" > "${RUNNER_TEMP}/base"
+          tee -a "${GITHUB_OUTPUT}" < "${RUNNER_TEMP}/base"
+          ./scripts/pin-action-digests.sh "$(sed -n 's/^digest=//p' "${RUNNER_TEMP}/base")"
 
       - name: Login to Docker Hub
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
       - name: Login to GitHub Container Registry
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push github-action image
+        id: build
         working-directory: github-action
+        env:
+          IMAGE_VERSION: ${{ steps.base.outputs.version }}
         run: |
           PLATFORMS="linux/amd64,linux/ppc64le,linux/arm64,linux/arm/v7,linux/s390x"
 
@@ -91,6 +98,7 @@ jobs:
             --platform "${PLATFORMS}" \
             --pull \
             --push \
+            --metadata-file "${RUNNER_TEMP}/metadata.json" \
             -t "${IMAGE_NAME}:${IMAGE_VERSION}-githubaction" \
             -t "${IMAGE_NAME}:4-githubaction" \
             -t "${IMAGE_NAME}:latest-githubaction" \
@@ -99,9 +107,29 @@ jobs:
             -t "ghcr.io/${IMAGE_NAME}:latest-githubaction" \
             .
 
-      - name: Report action.yml digest to pin
-        run: |
-          GITHUBACTION_DIGEST=$(docker buildx imagetools inspect "${IMAGE_NAME}:4-githubaction" --format '{{printf "%s" .Manifest.Digest}}')
-          echo "Published ${IMAGE_NAME}:4-githubaction at ${GITHUBACTION_DIGEST}"
-          echo "Update action.yml image to:"
-          echo "  docker://${IMAGE_NAME}:4-githubaction@${GITHUBACTION_DIGEST}"
+          DIGEST=$(jq -er '."containerimage.digest"' "${RUNNER_TEMP}/metadata.json")
+          echo "Published ${IMAGE_NAME}:4-githubaction at ${DIGEST}"
+          echo "digest=${DIGEST}" >> "${GITHUB_OUTPUT}"
+
+  updateAction:
+    needs: publishGithubActionDocker
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.publishGithubActionDocker.outputs.version }}
+      YQ_DIGEST: ${{ needs.publishGithubActionDocker.outputs.yq-digest }}
+      ACTION_DIGEST: ${{ needs.publishGithubActionDocker.outputs.action-digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - name: Test the new image
+        run: ./scripts/test-action-image.sh "mikefarah/yq:4-githubaction@${ACTION_DIGEST}" "${VERSION}"
+
+      - name: Move the action to the new image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/update-action.sh

@@ -1,8 +1,34 @@
 #!/bin/sh
 set -ex
-go mod download golang.org/x/tools@v0.44.0
-curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/27774aaf853a4fd21f1dd5e69439459dc1b26e68/install.sh | sh -s -- -b $(go env GOPATH)/bin v2.13.2
-curl -sSfL https://raw.githubusercontent.com/securego/gosec/deb54465fea23d19a77f037e11e6589021f8501d/install.sh | sh -s v2.29.0
+
+# retry <tool> <command...>: downloads sometimes fail, so try a few times.
+# set -e doesn't apply to a function run this way, so chain its commands with &&
+retry() {
+  tool=$1
+  shift
+  attempt=1
+  until "$@"; do
+    if [ "${attempt}" -ge 4 ]; then
+      echo "Error: could not install ${tool} after ${attempt} attempts" >&2
+      exit 1
+    fi
+    echo "Installing ${tool} failed, trying again" >&2
+    sleep $((attempt * 5))
+    attempt=$((attempt + 1))
+  done
+}
+
+# run_installer <url> <args...>: not "curl | sh", which hides a failed download
+run_installer() {
+  curl -sSfL "$1" -o "${DEVTOOLS_TMPDIR}/install.sh" && shift && sh "${DEVTOOLS_TMPDIR}/install.sh" "$@"
+}
+
+DEVTOOLS_TMPDIR=$(mktemp -d)
+trap 'rm -rf "${DEVTOOLS_TMPDIR}"' EXIT
+
+retry golang.org/x/tools go mod download golang.org/x/tools@v0.44.0
+retry golangci-lint run_installer https://raw.githubusercontent.com/golangci/golangci-lint/27774aaf853a4fd21f1dd5e69439459dc1b26e68/install.sh -b "$(go env GOPATH)/bin" v2.13.2
+retry gosec run_installer https://raw.githubusercontent.com/securego/gosec/5eb1d104ef85ff2c905c877eb600e8c1dee33a22/install.sh v2.30.0
 
 TYPOS_VERSION=v1.47.2
 TYPOS_OS=$(uname -s | tr '[:upper:]' '[:lower:]')
@@ -35,16 +61,17 @@ case "${TYPOS_TARGET}" in
     exit 1
     ;;
 esac
-TYPOS_TMPDIR=$(mktemp -d)
-curl -sSfL "${TYPOS_URL}" -o "${TYPOS_TMPDIR}/${TYPOS_ARCHIVE}"
-TYPOS_ACTUAL_SHA256=$(sha256sum "${TYPOS_TMPDIR}/${TYPOS_ARCHIVE}" 2>/dev/null | cut -d' ' -f1)
-if [ -z "${TYPOS_ACTUAL_SHA256}" ]; then
-  TYPOS_ACTUAL_SHA256=$(shasum -a 256 "${TYPOS_TMPDIR}/${TYPOS_ARCHIVE}" | cut -d' ' -f1)
-fi
-if [ "${TYPOS_ACTUAL_SHA256}" != "${TYPOS_SHA256}" ]; then
-  echo "typos archive checksum mismatch: expected ${TYPOS_SHA256}, got ${TYPOS_ACTUAL_SHA256}"
-  exit 1
-fi
-tar xzf "${TYPOS_TMPDIR}/${TYPOS_ARCHIVE}" -C "${TYPOS_TMPDIR}"
-install -m 755 "${TYPOS_TMPDIR}/typos" "$(go env GOPATH)/bin/typos"
-rm -rf "${TYPOS_TMPDIR}"
+download_typos() {
+  curl -sSfL "${TYPOS_URL}" -o "${DEVTOOLS_TMPDIR}/${TYPOS_ARCHIVE}" || return 1
+  TYPOS_ACTUAL_SHA256=$(sha256sum "${DEVTOOLS_TMPDIR}/${TYPOS_ARCHIVE}" 2>/dev/null | cut -d' ' -f1)
+  if [ -z "${TYPOS_ACTUAL_SHA256}" ]; then
+    TYPOS_ACTUAL_SHA256=$(shasum -a 256 "${DEVTOOLS_TMPDIR}/${TYPOS_ARCHIVE}" | cut -d' ' -f1)
+  fi
+  if [ "${TYPOS_ACTUAL_SHA256}" != "${TYPOS_SHA256}" ]; then
+    echo "typos archive checksum mismatch: expected ${TYPOS_SHA256}, got ${TYPOS_ACTUAL_SHA256}"
+    return 1
+  fi
+}
+retry typos download_typos
+tar xzf "${DEVTOOLS_TMPDIR}/${TYPOS_ARCHIVE}" -C "${DEVTOOLS_TMPDIR}"
+install -m 755 "${DEVTOOLS_TMPDIR}/typos" "$(go env GOPATH)/bin/typos"

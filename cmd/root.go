@@ -67,6 +67,33 @@ yq -P -oy sample.json
 
 		},
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			if err := applyEnvFlags(cmd); err != nil {
+				return err
+			}
+			if cmd.Flags().Changed("max-alias-expansion-nodes") {
+				yqlib.ConfiguredSecurityPreferences.MaxAliasExpansionNodesSet = true
+			}
+			if cmd.Flags().Changed("max-expansion-bytes") {
+				yqlib.ConfiguredSecurityPreferences.MaxExpansionBytesSet = true
+			}
+			if cmd.Flags().Changed("max-array-padding-nodes") {
+				yqlib.ConfiguredSecurityPreferences.MaxArrayPaddingNodesSet = true
+			}
+			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxAliasExpansionNodes() < -1 {
+				return fmt.Errorf("%v must be -1 or greater", settingName("max-alias-expansion-nodes"))
+			}
+			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxExpansionBytes() < -1 {
+				return fmt.Errorf("%v must be -1 or greater", settingName("max-expansion-bytes"))
+			}
+			if yqlib.ConfiguredSecurityPreferences.EffectiveMaxArrayPaddingNodes() < -1 {
+				return fmt.Errorf("%v must be -1 or greater", settingName("max-array-padding-nodes"))
+			}
+			if maxDepth := yqlib.ConfiguredSecurityPreferences.MaxNestingDepth; maxDepth < -1 || (maxDepth == 0 && cmd.Flags().Changed("max-nesting-depth")) {
+				return fmt.Errorf("%v must be positive, or -1 to disable the limit", settingName("max-nesting-depth"))
+			}
+			if maxIterations := yqlib.ConfiguredHclPreferences.MaxLoopIterations; maxIterations < -1 || (maxIterations == 0 && cmd.Flags().Changed("max-hcl-loop-iterations")) {
+				return fmt.Errorf("%v must be positive, or -1 to disable the limit", settingName("max-hcl-loop-iterations"))
+			}
 			cmd.SetOut(cmd.OutOrStdout())
 
 			// when NO_COLOR environment variable presents and not an empty string the coloured output should be disabled;
@@ -79,9 +106,10 @@ yq -P -oy sample.json
 			}
 
 			yqlib.GetLogger().SetLevel(level)
-			opts := &slog.HandlerOptions{Level: level, AddSource: verbose}
+			opts := &slog.HandlerOptions{Level: level, AddSource: verbose, ReplaceAttr: addEnvNotesToLog(cmd.Root())}
 			handler := slog.NewTextHandler(os.Stderr, opts)
 			yqlib.GetLogger().SetSlogger(slog.New(handler))
+			logEnvFlags()
 
 			yqlib.InitExpressionParser()
 
@@ -155,9 +183,12 @@ yq -P -oy sample.json
 	}
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredLuaPreferences.UnquotedKeys, "lua-unquoted", yqlib.ConfiguredLuaPreferences.UnquotedKeys, "output unquoted string keys (e.g. {foo=\"bar\"})")
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredLuaPreferences.Globals, "lua-globals", yqlib.ConfiguredLuaPreferences.Globals, "output keys as top-level global variables")
+	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredLuaPreferences.SecurityAllowUnsafeScalars, "security-allow-unsafe-lua-scalars", yqlib.ConfiguredLuaPreferences.SecurityAllowUnsafeScalars, "UNSAFE: allow raw Lua boolean and numeric scalars, which may execute code when loaded")
+	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredHclPreferences.SecurityAllowUnquotedExpressions, "security-allow-unquoted-hcl-expressions", yqlib.ConfiguredHclPreferences.SecurityAllowUnquotedExpressions, "UNSAFE: in HCL output, write plain strings that are valid HCL expressions unquoted, and double-quoted strings containing ${...} as templates, which tools such as Terraform will evaluate")
 
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredINIPreferences.PreserveSurroundedQuote, "ini-preserve-quotes", yqlib.ConfiguredINIPreferences.PreserveSurroundedQuote, "preserve surrounding quotes on INI values during round-trip")
 	rootCmd.PersistentFlags().StringVar(&yqlib.ConfiguredINIPreferences.KeyValueDelimiters, "ini-key-value-delimiters", yqlib.ConfiguredINIPreferences.KeyValueDelimiters, "sequence of delimiters used to separate keys and values when parsing INI")
+	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredINIPreferences.SecurityAllowUnsafeEncoding, "security-allow-unsafe-ini-encoding", yqlib.ConfiguredINIPreferences.SecurityAllowUnsafeEncoding, "UNSAFE: in INI output, write names and values that may add, change or hide other keys and sections when read back")
 
 	rootCmd.PersistentFlags().StringVar(&yqlib.ConfiguredPropertiesPreferences.KeyValueSeparator, "properties-separator", yqlib.ConfiguredPropertiesPreferences.KeyValueSeparator, "separator to use between keys and values")
 	rootCmd.PersistentFlags().BoolVar(&yqlib.ConfiguredPropertiesPreferences.UseArrayBrackets, "properties-array-brackets", yqlib.ConfiguredPropertiesPreferences.UseArrayBrackets, "use [x] in array paths (e.g. for SpringBoot)")
@@ -218,7 +249,27 @@ yq -P -oy sample.json
 	rootCmd.PersistentFlags().BoolVarP(&yqlib.ConfiguredSecurityPreferences.DisableEnvOps, "security-disable-env-ops", "", false, "Disable env related operations.")
 	rootCmd.PersistentFlags().BoolVarP(&yqlib.ConfiguredSecurityPreferences.DisableFileOps, "security-disable-file-ops", "", false, "Disable file related operations (e.g. load)")
 	rootCmd.PersistentFlags().BoolVarP(&yqlib.ConfiguredSecurityPreferences.EnableSystemOps, "security-enable-system-operator", "", false, "Enable system operator to allow execution of external commands.")
+	rootCmd.PersistentFlags().BoolVarP(&yqlib.ConfiguredSecurityPreferences.AllowLoadAnyPath, "security-allow-load-any-path", "", false, "Allow load operators to access paths outside the current directory.")
+	rootCmd.PersistentFlags().Var(newDirListFlag(&yqlib.ConfiguredSecurityPreferences.AllowLoadDirs), "security-allow-load-dir", "Allow load operators to also read files in this directory and its subdirectories. Can be repeated. Can also be set with YQ_SECURITY_ALLOW_LOAD_DIR. Separate several directories in one value as in PATH: with ':', or ';' on Windows.")
+	if err = rootCmd.MarkPersistentFlagDirname("security-allow-load-dir"); err != nil {
+		panic(err)
+	}
 	rootCmd.PersistentFlags().BoolVarP(&yqlib.ConfiguredSecurityPreferences.AllowWriteAnyPath, "security-allow-write-any-path", "", false, "Allow split-exp to write to paths outside the current directory.")
+	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxAliasExpansionNodes, "max-alias-expansion-nodes", yqlib.DefaultMaxAliasExpansionNodes, "Maximum nodes created by expanding YAML aliases; -1 disables the limit (unsafe for untrusted input).")
+	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxExpansionBytes, "max-expansion-bytes", yqlib.DefaultMaxExpansionBytes, "Maximum bytes of data created by expanding YAML aliases and INI references; -1 disables the limit (unsafe for untrusted input).")
+	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxArrayPaddingNodes, "max-array-padding-nodes", yqlib.DefaultMaxArrayPaddingNodes, "Maximum null elements added to pad an array up to a requested index (also the total per file when decoding properties and TOML; expressions can add 10 times this in total); -1 disables the limit (unsafe for untrusted input).")
+
+	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredSecurityPreferences.MaxNestingDepth, "max-nesting-depth", yqlib.DefaultMaxNestingDepth, "Maximum nesting depth when decoding or encoding JSON, decoding XML, or parsing HCL (other formats are not limited); -1 disables the limit for all three (unsafe for untrusted input).")
+	if err = rootCmd.RegisterFlagCompletionFunc("max-nesting-depth", cobra.NoFileCompletions); err != nil {
+		panic(err)
+	}
+
+	rootCmd.PersistentFlags().IntVar(&yqlib.ConfiguredHclPreferences.MaxLoopIterations, "max-hcl-loop-iterations", yqlib.DefaultMaxHclLoopIterations, "Maximum iterations of for and splat expressions in an HCL file; -1 disables the limit (unsafe for untrusted input).")
+	if err = rootCmd.RegisterFlagCompletionFunc("max-hcl-loop-iterations", cobra.NoFileCompletions); err != nil {
+		panic(err)
+	}
+
+	rootCmd.SetUsageTemplate(rootCmd.UsageTemplate() + envFlagsHelp)
 
 	rootCmd.AddCommand(
 		createEvaluateSequenceCommand(),

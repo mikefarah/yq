@@ -31,7 +31,7 @@ func configureEncoder(format *Format, indent int) Encoder {
 	return format.EncoderFactory()
 }
 
-func encodeToString(candidate *CandidateNode, prefs encoderPreferences) (string, error) {
+func encodeToString(candidate *CandidateNode, prefs encoderPreferences, aliasExpansion *aliasExpansionBudget) (string, error) {
 	var output bytes.Buffer
 	log.Debugf("printing with indent: %v", prefs.indent)
 
@@ -40,7 +40,8 @@ func encodeToString(candidate *CandidateNode, prefs encoderPreferences) (string,
 		return "", errors.New("no support for output format")
 	}
 
-	printer := NewPrinter(encoder, NewSinglePrinterWriter(bufio.NewWriter(&output)))
+	printer := newResultsPrinter(encoder, NewSinglePrinterWriter(bufio.NewWriter(&output)))
+	printer.aliasExpansion = aliasExpansion
 	err := printer.PrintResults(candidate.AsList())
 	return output.String(), err
 }
@@ -56,13 +57,14 @@ var chomper = regexp.MustCompile("\n+$")
 func encodeOperator(_ *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {
 	preferences := expressionNode.Operation.Preferences.(encoderPreferences)
 	var results = list.New()
+	aliasExpansion := context.aliasExpansionBudget()
 
 	hasOnlyOneNewLine := regexp.MustCompile("[^\n].*\n$")
 	endWithNewLine := regexp.MustCompile(".*\n$")
 
 	for el := context.MatchingNodes.Front(); el != nil; el = el.Next() {
 		candidate := el.Value.(*CandidateNode)
-		stringValue, err := encodeToString(candidate, preferences)
+		stringValue, err := encodeToString(candidate, preferences, aliasExpansion)
 
 		if err != nil {
 			return Context{}, err
@@ -105,6 +107,7 @@ func decodeOperator(_ *dataTreeNavigator, context Context, expressionNode *Expre
 	if decoder == nil {
 		return Context{}, errors.New("no support for input format")
 	}
+	shareArrayPaddingWithDecoder(context, decoder)
 
 	var results = list.New()
 	for el := context.MatchingNodes.Front(); el != nil; el = el.Next() {

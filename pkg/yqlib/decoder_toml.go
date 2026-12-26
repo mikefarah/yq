@@ -21,6 +21,7 @@ type tomlDecoder struct {
 	rootMap          *CandidateNode
 	pendingComments  []string // Head comments collected from Comment nodes
 	firstContentSeen bool     // Track if we've processed the first non-comment node
+	arrayPadding     *arrayPaddingBudget
 }
 
 func NewTomlDecoder() Decoder {
@@ -45,6 +46,7 @@ func (dec *tomlDecoder) Init(reader io.Reader) error {
 	dec.pendingComments = make([]string, 0)
 	dec.firstContentSeen = false
 	dec.finished = false
+	dec.arrayPadding = newDecodingArrayPaddingBudget()
 	return nil
 }
 
@@ -96,7 +98,7 @@ func (dec *tomlDecoder) processKeyValueIntoMap(rootMap *CandidateNode, tomlNode 
 		valueNode.LineComment = string(nextNode.Data)
 	}
 
-	context := Context{}
+	context := Context{arrayPadding: dec.arrayPadding}
 	context = context.SingleChildContext(rootMap)
 
 	return dec.d.DeeplyAssign(context, path, valueNode)
@@ -341,7 +343,7 @@ func (dec *tomlDecoder) processTable(currentNode *toml.Node) (bool, error) {
 	fullPath := dec.getFullPath(child)
 	log.Debugf("fullpath: %v", fullPath)
 
-	c := Context{}
+	c := Context{arrayPadding: dec.arrayPadding}
 	c = c.SingleChildContext(dec.rootMap)
 
 	fullPath, err := getPathToUse(fullPath, dec, c)
@@ -408,6 +410,21 @@ func (dec *tomlDecoder) processTable(currentNode *toml.Node) (bool, error) {
 
 func (dec *tomlDecoder) arrayAppend(context Context, path []interface{}, rhsNode *CandidateNode) error {
 	log.Debugf("arrayAppend to path: %v,%v", path, NodeToString(rhsNode))
+	readOp := createTraversalTree(path, traversePreferences{DontAutoCreate: true}, false)
+	matches, err := dec.d.GetMatchingNodes(context, readOp)
+	if err != nil {
+		return err
+	}
+	if matches.MatchingNodes.Len() == 1 {
+		array := matches.MatchingNodes.Front().Value.(*CandidateNode)
+		if array.Kind == SequenceNode {
+			// The decoder owns this array; avoid copying all preceding tables
+			// through += for every new entry.
+			array.AddChild(rhsNode)
+			return nil
+		}
+	}
+
 	rhsCandidateNode := &CandidateNode{
 		Kind:    SequenceNode,
 		Tag:     "!!seq",
@@ -424,7 +441,7 @@ func (dec *tomlDecoder) arrayAppend(context Context, path []interface{}, rhsNode
 		RHS:       &ExpressionNode{Operation: rhsOp},
 	}
 
-	_, err := dec.d.GetMatchingNodes(context, assignmentOpNode)
+	_, err = dec.d.GetMatchingNodes(context, assignmentOpNode)
 	return err
 }
 
@@ -434,7 +451,7 @@ func (dec *tomlDecoder) processArrayTable(currentNode *toml.Node) (bool, error) 
 	fullPath := dec.getFullPath(child)
 	log.Debugf("Fullpath: %v", fullPath)
 
-	c := Context{}
+	c := Context{arrayPadding: dec.arrayPadding}
 	c = c.SingleChildContext(dec.rootMap)
 
 	fullPath, err := getPathToUse(fullPath, dec, c)

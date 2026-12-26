@@ -1,9 +1,14 @@
 package yqlib
 
 import (
+	"cmp"
 	"container/list"
+	"errors"
 	"fmt"
+	"math"
+	"math/big"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -156,38 +161,101 @@ func (a sortableNodeArray) compare(lhs *CandidateNode, rhs *CandidateNode, dateT
 		}
 
 		return 1
-	} else if lhsTag == "!!int" && rhsTag == "!!int" {
-		_, lhsNum, err := parseInt64(lhs.Value)
-		if err != nil {
-			panic(err)
-		}
-		_, rhsNum, err := parseInt64(rhs.Value)
-		if err != nil {
-			panic(err)
-		}
-		if lhsNum < rhsNum {
-			return -1
-		} else if lhsNum > rhsNum {
-			return 1
-		}
-		return 0
 	} else if (lhsTag == "!!int" || lhsTag == "!!float") && (rhsTag == "!!int" || rhsTag == "!!float") {
-		lhsNum, err := parseFloat64(lhs)
-		if err != nil {
-			panic(err)
-		}
-		rhsNum, err := parseFloat64(rhs)
-		if err != nil {
-			panic(err)
-		}
-		if lhsNum == rhsNum {
-			return 0
-		} else if lhsNum < rhsNum {
-			return -1
-		}
-
-		return 1
+		return compareNumbersForSort(lhsTag, lhs.Value, rhsTag, rhs.Value)
 	}
 
 	return strings.Compare(lhs.Value, rhs.Value)
+}
+
+// compareNumbersForSort orders by value: NaN first, then numbers, then values
+// that aren't numbers despite their tag (e.g. !!int foo), ordered as strings.
+func compareNumbersForSort(lhsTag string, lhsValue string, rhsTag string, rhsValue string) int {
+	if lhsTag == "!!int" && rhsTag == "!!int" {
+		_, lhsNum, errLhs := parseInt64(lhsValue)
+		_, rhsNum, errRhs := parseInt64(rhsValue)
+		if errLhs == nil && errRhs == nil {
+			return cmp.Compare(lhsNum, rhsNum)
+		}
+	}
+
+	lhsInt, lhsFloat, lhsOk := parseNumberForSort(lhsTag, lhsValue)
+	rhsInt, rhsFloat, rhsOk := parseNumberForSort(rhsTag, rhsValue)
+
+	switch {
+	case !lhsOk && !rhsOk:
+		return strings.Compare(lhsValue, rhsValue)
+	case !lhsOk:
+		return 1
+	case !rhsOk:
+		return -1
+	case lhsInt != nil && rhsInt != nil:
+		return lhsInt.Cmp(rhsInt)
+	}
+	// cmp.Compare gives NaN a consistent position, unlike < and >
+	return cmp.Compare(lhsFloat, rhsFloat)
+}
+
+// parseNumberForSort only returns an integer for !!int values, floats are
+// compared with float64 precision.
+func parseNumberForSort(tag string, value string) (*big.Int, float64, bool) {
+	if tag == "!!int" {
+		if integer, ok := parseBigInt(value); ok {
+			float, _ := new(big.Float).SetInt(integer).Float64()
+			return integer, float, true
+		}
+	}
+
+	switch strings.ToLower(value) {
+	case ".inf", "+.inf":
+		return nil, math.Inf(1), true
+	case "-.inf":
+		return nil, math.Inf(-1), true
+	case ".nan":
+		return nil, math.NaN(), true
+	}
+
+	// out of range values are still usable, ParseFloat returns them as +/-Inf
+	float, err := strconv.ParseFloat(strings.ReplaceAll(value, "_", ""), 64)
+	if err == nil || errors.Is(err, strconv.ErrRange) {
+		return nil, float, true
+	}
+
+	if integer, ok := parseBigInt(value); ok {
+		float, _ := new(big.Float).SetInt(integer).Float64()
+		return nil, float, true
+	}
+
+	log.Warningf("Could not parse %v as a number for sort, sorting it after numbers instead: %v", value, err)
+	return nil, 0, false
+}
+
+// parseBigInt handles integers that parseInt64 can't: those outside the int64
+// range, and binary.
+func parseBigInt(value string) (*big.Int, bool) {
+	if _, num, err := parseInt64(value); err == nil {
+		return big.NewInt(num), true
+	}
+
+	digits := strings.ReplaceAll(value, "_", "")
+	sign := ""
+	if strings.HasPrefix(digits, "+") || strings.HasPrefix(digits, "-") {
+		sign, digits = digits[:1], digits[1:]
+	}
+
+	base := 10
+	if len(digits) > 2 && digits[0] == '0' {
+		switch digits[1] {
+		case 'x', 'X':
+			base = 16
+		case 'o', 'O':
+			base = 8
+		case 'b', 'B':
+			base = 2
+		}
+		if base != 10 {
+			digits = digits[2:]
+		}
+	}
+	return new(big.Int).SetString(sign+digits, base)
 }
