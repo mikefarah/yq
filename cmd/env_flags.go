@@ -19,9 +19,6 @@ var flagsOverridingEnv = map[string][]string{
 	"no-colors":               {"colors"},
 	"output-format":           {"tojson", "debug-node-info"},
 	"tojson":                  {"debug-node-info"},
-	"inplace":                 {"null-input"},
-	"null-input":              {"front-matter"},
-	"front-matter":            {"null-input"},
 	"lua-prefix":              {"lua-globals"},
 	"lua-suffix":              {"lua-globals"},
 	"xml-proc-inst-prefix":    {"xml-skip-proc-inst"},
@@ -35,15 +32,17 @@ var flagsOverridingEnv = map[string][]string{
 var (
 	envFlagsIgnoredInFiles = []string{"colors", "debug-node-info", "nul-output"}
 	envFlagsIgnoredInPlace = []string{
-		"input-format", "output-format", "tojson", "front-matter", "ini-key-value-delimiters",
+		"input-format", "output-format", "tojson", "ini-key-value-delimiters",
 		"no-doc", "header-preprocess", "unwrapScalar", "lua-globals",
 		"xml-skip-proc-inst", "xml-skip-directives", "xml-keep-namespace", "xml-raw-token",
 	}
 )
 
 // These have no environment variables, as an exported one would make every
-// command write files or evaluate another expression.
-var commandLineOnlyFlags = []string{"expression", "from-file", "inplace", "split-exp", "split-exp-file"}
+// command write files, evaluate another expression or leave out some of its input.
+var commandLineOnlyFlags = []string{
+	"expression", "from-file", "front-matter", "inplace", "null-input", "split-exp", "split-exp-file",
+}
 
 // flags set from the environment, by applyEnvFlags
 var flagsFromEnv = map[string]bool{}
@@ -71,7 +70,8 @@ Flags can also be set with environment variables, for example
 YQ_OUTPUT_FORMAT=json for --output-format and YQ_PRETTY_PRINT=true for --prettyPrint.
 The command line takes precedence over them.
 These flags can only be given on the command line:
---expression, --from-file, --help, --inplace, --split-exp, --split-exp-file, --version
+--expression, --from-file, --front-matter, --help, --inplace, --null-input, --split-exp,
+--split-exp-file, --version
 `
 
 // ignoresEnvFlags is true for commands that don't evaluate anything, so that a
@@ -161,21 +161,6 @@ func settingName(flagName string) string {
 		return flagEnvName(flagName)
 	}
 	return "--" + flagName
-}
-
-// nameEnvFlags adds which of the flags were set from the environment to an
-// error about using them together, as they can't be seen in the command
-func nameEnvFlags(err error, flagNames ...string) error {
-	var envNames []string
-	for _, flagName := range flagNames {
-		if flagsFromEnv[flagName] {
-			envNames = append(envNames, flagEnvName(flagName))
-		}
-	}
-	if err == nil || len(envNames) == 0 {
-		return err
-	}
-	return fmt.Errorf("%w (set in the environment: %v)", err, strings.Join(envNames, ", "))
 }
 
 // envNotes explains the environment variables of the flags that a message
