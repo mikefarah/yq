@@ -23,15 +23,19 @@
 
 
 - snapcraft
-  - update snapcraft version
-  - https://snapcraft.io/yq/builds
-  - will auto create a candidate, test it works then promote
-  - !! need to update v4/stable as well as latest
-  
-  sudo snap remove yq
-  sudo snap install --edge yq
-  
-  then use the UI (https://snapcraft.io/yq/release)
+  - snapcraft.io builds master about once a day (around 05:30 UTC, if it has changed) and puts it on
+    latest/edge. To avoid the wait, start a build from https://snapcraft.io/yq/builds
+  - publishing a release starts the "Release Snap" workflow. It waits 36 hours, tests the new version from edge,
+    then moves it to latest/stable and v4/stable
+  - if some architectures aren't on edge by then, it promotes the others, then fails and names the missing ones.
+    Check the builds, then run the workflow manually from master to promote the rest
+  - to skip the wait, run the workflow manually from master
+  - setup: the snap-wait environment needs a wait timer of 2160 minutes
+  - setup: the snap-stable environment needs to allow only the master branch and v4.* tags,
+    and have a SNAP_STABLE_LOGIN secret made with
+      snapcraft export-login --snaps yq --acls package_release --channels latest/stable,v4/stable --expires <date> <file>
+    (renew it before it expires)
+  - if that's broken, use the UI (https://snapcraft.io/yq/release). Update v4/stable as well as latest
 
 - brew
   - brew bump-formula-pr --url=https://github.com/mikefarah/yq/archive/2.2.0.tar.gz yq
