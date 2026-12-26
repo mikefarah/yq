@@ -19,14 +19,9 @@ var flagsOverridingEnv = map[string][]string{
 	"no-colors":               {"colors"},
 	"output-format":           {"tojson", "debug-node-info"},
 	"tojson":                  {"debug-node-info"},
-	"expression":              {"from-file"},
-	"inplace":                 {"split-exp", "split-exp-file", "null-input"},
-	"split-exp":               {"split-exp-file"},
+	"inplace":                 {"null-input"},
 	"null-input":              {"front-matter"},
 	"front-matter":            {"null-input"},
-	"colors":                  {"split-exp", "split-exp-file"},
-	"debug-node-info":         {"split-exp", "split-exp-file"},
-	"nul-output":              {"split-exp", "split-exp-file"},
 	"lua-prefix":              {"lua-globals"},
 	"lua-suffix":              {"lua-globals"},
 	"xml-proc-inst-prefix":    {"xml-skip-proc-inst"},
@@ -46,9 +41,9 @@ var (
 	}
 )
 
-// An exported YQ_INPLACE would make every command overwrite its file, and an
-// exported YQ_EXPRESSION would change what they evaluate, so both are ignored.
-var commandLineOnlyFlags = []string{"expression", "inplace"}
+// These have no environment variables, as an exported one would make every
+// command write files or evaluate another expression.
+var commandLineOnlyFlags = []string{"expression", "from-file", "inplace", "split-exp", "split-exp-file"}
 
 // flags set from the environment, by applyEnvFlags
 var flagsFromEnv = map[string]bool{}
@@ -72,10 +67,11 @@ func flagEnvName(flagName string) string {
 // rather than settings; YQ_VERSION is also commonly used by scripts that
 // install yq.
 const envFlagsHelp = `
-Flags other than --expression, --help, --inplace and --version can also be set with
-environment variables, for example YQ_OUTPUT_FORMAT=json for --output-format and
-YQ_PRETTY_PRINT=true for --prettyPrint.
+Flags can also be set with environment variables, for example
+YQ_OUTPUT_FORMAT=json for --output-format and YQ_PRETTY_PRINT=true for --prettyPrint.
 The command line takes precedence over them.
+These flags can only be given on the command line:
+--expression, --from-file, --help, --inplace, --split-exp, --split-exp-file, --version
 `
 
 // ignoresEnvFlags is true for commands that don't evaluate anything, so that a
@@ -106,13 +102,6 @@ func applyEnvFlags(cmd *cobra.Command) error {
 		}
 	}
 
-	// these decide which of the other variables apply
-	modeFlags := []string{"split-exp", "split-exp-file"}
-	for _, flagName := range modeFlags {
-		if err := applyEnvFlag(flags.Lookup(flagName), ignored); err != nil {
-			return err
-		}
-	}
 	if writeInplace || splitFileExp != "" || splitFileExpFile != "" {
 		ignore(ignored, envFlagsIgnoredInFiles)
 	}
@@ -122,7 +111,7 @@ func applyEnvFlags(cmd *cobra.Command) error {
 
 	var err error
 	flags.VisitAll(func(flag *pflag.Flag) {
-		if err == nil && !slices.Contains(modeFlags, flag.Name) && !slices.Contains(commandLineOnlyFlags, flag.Name) {
+		if err == nil && !slices.Contains(commandLineOnlyFlags, flag.Name) {
 			err = applyEnvFlag(flag, ignored)
 		}
 	})
@@ -163,18 +152,6 @@ func applyEnvFlag(flag *pflag.Flag, ignored map[string]bool) error {
 func logEnvFlags() {
 	for _, message := range envFlagsLog {
 		yqlib.GetLogger().Debugf("environment variables: %v", message)
-	}
-}
-
-// ignoreEnvExpression drops an expression file set from the environment when
-// there is an expression in the arguments
-func ignoreEnvExpression(args []string) {
-	if len(args) == 0 || args[0] == "-" || (maybeFile(args[0]) && !strings.HasSuffix(args[0], ".yq")) {
-		return
-	}
-	if flagsFromEnv["from-file"] {
-		yqlib.GetLogger().Debugf("environment variables: ignored %v, as there is an expression in the arguments", flagEnvName("from-file"))
-		expressionFile = ""
 	}
 }
 

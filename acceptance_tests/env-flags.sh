@@ -1,7 +1,8 @@
 #!/bin/bash
 
 # Flags can also be set with an environment variable, e.g. YQ_INDENT for --indent.
-# --inplace and --expression can only be given on the command line.
+# --expression, --from-file, --inplace, --split-exp and --split-exp-file can only be given
+# on the command line.
 
 # the variables checked so far, see testEverySettingIsCovered
 covered=""
@@ -146,20 +147,11 @@ testOperatorSettings() {
 testFileSettings() {
   input=''
   printf -- '---\na: 1\n---\ntext\n' > "$dir/front.md"
-  echo '.a = 5' > "$dir/expression"
   assertEnvMatchesFlag front-matter extract '.a = 2' "$dir/front.md"
-  assertEnvMatchesFlag from-file "$dir/expression" -n
 }
 
-testSplitSettings() {
-  covered="$covered YQ_SPLIT_EXP YQ_SPLIT_EXP_FILE YQ_SECURITY_ALLOW_WRITE_ANY_PATH "
-  YQ_SPLIT_EXP="\"$dir/one.yml\"" ./yq -n '.a = 1'
-  assertEquals "a: 1" "$(cat "$dir/one.yml")"
-
-  echo "\"$dir/two.yml\"" > "$dir/split"
-  YQ_SPLIT_EXP_FILE="$dir/split" ./yq -n '.a = 2'
-  assertEquals "a: 2" "$(cat "$dir/two.yml")"
-
+testWriteAnyPath() {
+  covered="$covered YQ_SECURITY_ALLOW_WRITE_ANY_PATH "
   outsideDir=$(mktemp -d)
   ./yq -s "\"$outsideDir/out.yml\"" -n '.a = 3' 2>/dev/null
   assertEquals 1 $?
@@ -249,6 +241,45 @@ testExpressionEnvIsIgnored() {
   assertEquals "a: 1" "$(cat "$dir/in.yml")"
 }
 
+testFromFileEnvIsIgnored() {
+  covered="$covered YQ_FROM_FILE "
+  newFile
+  echo '.b' > "$dir/other"
+  echo '.a = 7' > "$dir/update"
+  echo '.a' > "$dir/script.yq"
+  export YQ_FROM_FILE="$dir/other"
+  assertEquals "1" "$(./yq .a "$dir/in.yml" 2>&1)"
+  assertEquals "1" "$(./yq ea .a "$dir/in.yml" 2>&1)"
+  assertEquals "1" "$(./yq .a < "$dir/in.yml" 2>&1)"
+  assertEquals "1" "$(./yq "$dir/script.yq" "$dir/in.yml" 2>&1)"
+  assertEquals "1" "$(./yq --expression=.a "$dir/in.yml" 2>&1)"
+  assertEquals "without an argument" "a: 1" "$(./yq "$dir/in.yml" 2>&1)"
+  assertEquals "the flag still applies" "a: 7" "$(./yq --from-file="$dir/update" "$dir/in.yml" 2>&1)"
+  export YQ_FROM_FILE="$dir/update"
+  ./yq -i -P "$dir/in.yml"
+  assertEquals "in place" "a: 1" "$(cat "$dir/in.yml")"
+  export YQ_FROM_FILE=missing
+  assertEquals "missing file" "a: 1" "$(./yq "$dir/in.yml" 2>&1)"
+  unset YQ_FROM_FILE
+}
+
+testSplitEnvIsIgnored() {
+  covered="$covered YQ_SPLIT_EXP YQ_SPLIT_EXP_FILE "
+  echo '.name' > "$dir/split"
+  for setting in YQ_SPLIT_EXP=.name "YQ_SPLIT_EXP_FILE=$dir/split" YQ_SPLIT_EXP_FILE=missing; do
+    printf 'name: %s\na: 1\n' "$dir/in.yml" > "$dir/in.yml"
+    X=$(env "$setting" ./yq '.a = 7' "$dir/in.yml" 2>&1)
+    assertEquals "$setting: exit code" 0 $?
+    assertEquals "$setting: should print" "$(printf 'name: %s\na: 7' "$dir/in.yml")" "$X"
+    assertEquals "$setting: file" "$(printf 'name: %s\na: 1' "$dir/in.yml")" "$(cat "$dir/in.yml")"
+  done
+  echo "\"$dir/two.yml\"" > "$dir/split"
+  YQ_SPLIT_EXP=.name ./yq -s "\"$dir/one.yml\"" -n '.a = 1'
+  assertEquals "the flag still applies" "a: 1" "$(cat "$dir/one.yml")"
+  YQ_SPLIT_EXP=.name ./yq --split-exp-file="$dir/split" -n '.a = 2'
+  assertEquals "the file flag still applies" "a: 2" "$(cat "$dir/two.yml")"
+}
+
 testPrintingSettingsDoNotReachFilesUpdatedInPlace() {
   for setting in YQ_COLORS=true YQ_DEBUG_NODE_INFO=true YQ_NUL_OUTPUT=true YQ_OUTPUT_FORMAT=json YQ_TOJSON=true; do
     newFile
@@ -336,24 +367,13 @@ testPrintingFlagsWinOverSplitEnv() {
 }
 
 testPrintingSettingsDoNotReachSplitFiles() {
+  echo "\"$dir/out.yml\"" > "$dir/split"
   for setting in YQ_COLORS=true YQ_DEBUG_NODE_INFO=true YQ_NUL_OUTPUT=true; do
     env "$setting" ./yq -s "\"$dir/out.yml\"" -n '.a = 2'
     assertEquals "$setting" "a: 2" "$(cat "$dir/out.yml")"
+    env "$setting" ./yq --split-exp-file="$dir/split" -n '.a = 3'
+    assertEquals "$setting with --split-exp-file" "a: 3" "$(cat "$dir/out.yml")"
   done
-}
-
-testExpressionArgumentWinsOverEnv() {
-  newFile
-  echo '.b' > "$dir/other"
-  echo '.a' > "$dir/script.yq"
-  export YQ_FROM_FILE="$dir/other"
-  assertEquals "1" "$(./yq .a "$dir/in.yml" 2>&1)"
-  assertEquals "1" "$(./yq ea .a "$dir/in.yml" 2>&1)"
-  assertEquals "1" "$(./yq .a < "$dir/in.yml" 2>&1)"
-  assertEquals "1" "$(./yq "$dir/script.yq" "$dir/in.yml" 2>&1)"
-  assertEquals "1" "$(./yq --expression=.a "$dir/in.yml" 2>&1)"
-  assertEquals "without an argument" "null" "$(./yq "$dir/in.yml" 2>&1)"
-  unset YQ_FROM_FILE
 }
 
 testModeFlagsWinOverConflictingEnv() {
@@ -407,12 +427,8 @@ testVerboseShowsVariables() {
   assertContains "$X" 'ignored YQ_INDENT=\"4\", as the flag was given on the command line'
   X=$(YQ_COLORS=true ./yq -v -i . "$dir/in.yml" 2>&1)
   assertContains "$X" 'ignored YQ_COLORS=\"true\", as it conflicts with another flag or does not apply when writing files'
-  X=$(YQ_SPLIT_EXP=.a ./yq -v -i . "$dir/in.yml" 2>&1)
-  assertEquals "logged once" 1 "$(echo "$X" | grep -c YQ_SPLIT_EXP)"
-  echo '.b' > "$dir/other"
-  X=$(YQ_FROM_FILE="$dir/other" ./yq -v .a "$dir/in.yml" 2>&1)
-  assertContains "$X" 'ignored YQ_FROM_FILE, as there is an expression in the arguments'
-  X=$(YQ_INPLACE=true YQ_EXPRESSION=.b ./yq -v . "$dir/in.yml" 2>&1)
+  assertEquals "logged once" 1 "$(echo "$X" | grep -c YQ_COLORS)"
+  X=$(YQ_INPLACE=true YQ_EXPRESSION=.b YQ_FROM_FILE=x YQ_SPLIT_EXP=.a YQ_SPLIT_EXP_FILE=x ./yq -v . "$dir/in.yml" 2>&1)
   assertNotContains "$X" "environment variables:"
   assertNotContains "$(./yq -v . "$dir/in.yml" 2>&1)" "environment variables:"
   assertEquals "a: 1" "$(YQ_INDENT=4 ./yq . "$dir/in.yml" 2>&1)"

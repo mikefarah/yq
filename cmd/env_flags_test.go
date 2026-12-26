@@ -113,6 +113,9 @@ func TestCommandLineOnlyFlagsIgnoreEnv(t *testing.T) {
 		{"inplace", "true", "false", "true"},
 		{"inplace", "maybe", "false", "true"},
 		{"expression", ".a", "", ".b"},
+		{"from-file", "env.yq", "", "flag.yq"},
+		{"split-exp", ".a", "", ".b"},
+		{"split-exp-file", "env.yq", "", "flag.yq"},
 	} {
 		t.Run(scenario.flag+" "+scenario.envValue, func(t *testing.T) {
 			env := map[string]string{flagEnvName(scenario.flag): scenario.envValue}
@@ -136,16 +139,27 @@ func TestCommandLineOnlyFlagsIgnoreEnv(t *testing.T) {
 }
 
 func TestEnvNotesLeaveOutCommandLineOnlyFlags(t *testing.T) {
-	notes := envNotes(New(), "--inplace and --expression do not work with --null-input")
+	notes := envNotes(New(), "--inplace, --expression, --from-file, --split-exp and --split-exp-file do not work with --null-input")
 	expected := []string{"--null-input can also be set with YQ_NULL_INPUT"}
 	if !slices.Equal(notes, expected) {
 		t.Fatalf("expected %q, got %q", expected, notes)
 	}
 }
 
+func TestHelpListsCommandLineOnlyFlags(t *testing.T) {
+	_, list, _ := strings.Cut(envFlagsHelp, "can only be given on the command line:")
+	listed := strings.Split(strings.TrimSpace(list), ", ")
+	for _, flagName := range commandLineOnlyFlags {
+		if !slices.Contains(listed, "--"+flagName) {
+			t.Errorf("expected the help to list --%v, got %q", flagName, listed)
+		}
+	}
+}
+
 func TestEveryOtherFlagCanBeSetFromEnv(t *testing.T) {
 	New().PersistentFlags().VisitAll(func(flag *pflag.Flag) {
-		if flag.Name == "inplace" || flag.Name == "expression" {
+		switch flag.Name {
+		case "expression", "from-file", "inplace", "split-exp", "split-exp-file":
 			return
 		}
 		var value string
@@ -198,7 +212,11 @@ func TestFlagsOverrideRelatedEnv(t *testing.T) {
 		{"--split-exp-file=exp.yq", "inplace", "true", "false"},
 		{"--split-exp=.a", "colors", "true", "false"},
 		{"--split-exp=.a", "nul-output", "true", "false"},
+		{"--split-exp=.a", "debug-node-info", "true", "false"},
 		{"--split-exp=.a", "output-format", "json", "json"},
+		{"--split-exp-file=exp.yq", "colors", "true", "false"},
+		{"--split-exp-file=exp.yq", "nul-output", "true", "false"},
+		{"--split-exp-file=exp.yq", "debug-node-info", "true", "false"},
 		{"--inplace", "split-exp", ".a", ""},
 		{"--inplace", "split-exp-file", "exp.yq", ""},
 		{"--inplace", "null-input", "true", "false"},
