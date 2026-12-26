@@ -133,7 +133,7 @@ func (sp *multiPrintWriter) openFile(name string) (*bufio.Writer, error) {
 		if err != nil {
 			return nil, err
 		}
-		f, err = os.Create(name)
+		f, err = os.Create(name) // #nosec G304 -- explicitly allowed by --security-allow-write-any-path
 	} else {
 		f, err = sp.createLocalFile(name)
 	}
