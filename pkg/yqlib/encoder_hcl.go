@@ -18,12 +18,22 @@ import (
 
 type hclEncoder struct {
 	prefs HclPreferences
+	// headComments holds the comments to write above the attributes of the current document
+	headComments map[hclMappingKey]string
+	// commentedNames holds the same comments by the token of the attribute name they belong to
+	commentedNames map[*hclwrite.Token]string
 }
 
-// commentPathSep is used to join path segments when collecting comments.
-// It uses a rarely used ASCII control character to avoid collisions with
-// normal key names (including dots).
-const commentPathSep = "\x1e"
+type hclMappingKey struct {
+	mapping *CandidateNode
+	key     string
+}
+
+// hclInsertion is text to insert at a byte offset of the HCL source.
+type hclInsertion struct {
+	offset int
+	text   string
+}
 
 // NewHclEncoder creates a new HCL encoder
 func NewHclEncoder(prefs HclPreferences) Encoder {
@@ -51,20 +61,20 @@ func (he *hclEncoder) Encode(writer io.Writer, node *CandidateNode) error {
 	f := hclwrite.NewEmptyFile()
 	body := f.Body()
 
-	// Collect comments as we encode
-	commentMap := make(map[string]string)
-	he.collectComments(node, "", commentMap)
+	he.headComments = make(map[hclMappingKey]string)
+	he.commentedNames = make(map[*hclwrite.Token]string)
+	he.collectHeadComments(node)
 
 	if err := he.encodeNode(body, node); err != nil {
 		return fmt.Errorf("failed to encode HCL: %w", err)
 	}
 
-	// Get the formatted output and remove extra spacing before '='
+	// Bytes also sets the final indentation of the tokens, which commentInsertions needs
 	output := f.Bytes()
-	compactOutput := he.compactSpacing(output)
-
-	// Inject comments back into the output
-	finalOutput := he.injectComments(compactOutput, commentMap)
+	finalOutput := compactSpacing(output, he.commentInsertions(body))
+	if rootComment := hclCommentLines(node.HeadComment); rootComment != "" {
+		finalOutput = append([]byte(rootComment+"\n"), finalOutput...)
+	}
 
 	if he.prefs.ColorsEnabled {
 		colourized := he.colorizeHcl(finalOutput)
@@ -76,136 +86,101 @@ func (he *hclEncoder) Encode(writer io.Writer, node *CandidateNode) error {
 	return err
 }
 
-// compactSpacing removes extra whitespace before '=' in attribute assignments
-func (he *hclEncoder) compactSpacing(input []byte) []byte {
-	// Use regex to replace multiple spaces before = with single space
-	re := regexp.MustCompile(`(\S)\s{2,}=`)
-	return []byte(transformOutsideHclStrings(string(input), func(segment string) string {
-		return re.ReplaceAllString(segment, "$1 =")
-	}))
+var hclSpacesBeforeEquals = regexp.MustCompile(`(\S)\s{2,}=`)
+
+// compactSpacing removes extra whitespace before '=' in attribute assignments, and adds the
+// insertions, which must be sorted by offset and outside strings, in the same pass.
+func compactSpacing(input []byte, insertions []hclInsertion) []byte {
+	source := string(input)
+	var result strings.Builder
+	compact := func(start, end int) {
+		result.WriteString(hclSpacesBeforeEquals.ReplaceAllString(source[start:end], "$1 ="))
+	}
+	forEachHclSegment(source, func(start, end int, inString bool) {
+		if inString {
+			result.WriteString(source[start:end])
+			return
+		}
+		for len(insertions) > 0 && insertions[0].offset < end {
+			compact(start, insertions[0].offset)
+			result.WriteString(insertions[0].text)
+			start = insertions[0].offset
+			insertions = insertions[1:]
+		}
+		compact(start, end)
+	})
+	return []byte(result.String())
 }
 
-// transformOutsideHclStrings applies transform to the parts of HCL source that are not
-// inside string literals or heredocs, so text-based post-processing never changes values.
-func transformOutsideHclStrings(source string, transform func(string) string) string {
+// forEachHclSegment splits HCL source into the parts inside and outside string literals and
+// heredocs, so text-based post-processing never changes values.
+func forEachHclSegment(source string, visit func(start, end int, inString bool)) {
 	tokens, diags := hclsyntax.LexConfig([]byte(source), "", hcl.InitialPos)
 	if diags.HasErrors() {
-		return transform(source)
+		visit(0, len(source), false)
+		return
 	}
-	var result strings.Builder
 	depth := 0
 	segmentStart := 0
 	for _, token := range tokens {
 		switch token.Type {
 		case hclsyntax.TokenOQuote, hclsyntax.TokenOHeredoc:
 			if depth == 0 {
-				result.WriteString(transform(source[segmentStart:token.Range.End.Byte]))
+				visit(segmentStart, token.Range.End.Byte, false)
 				segmentStart = token.Range.End.Byte
 			}
 			depth++
 		case hclsyntax.TokenCQuote, hclsyntax.TokenCHeredoc:
 			depth--
 			if depth == 0 {
-				result.WriteString(source[segmentStart:token.Range.Start.Byte])
+				visit(segmentStart, token.Range.Start.Byte, true)
 				segmentStart = token.Range.Start.Byte
 			}
 		}
 	}
-	result.WriteString(transform(source[segmentStart:]))
-	return result.String()
+	visit(segmentStart, len(source), false)
 }
 
-// collectComments recursively collects comments from nodes for later injection
-func (he *hclEncoder) collectComments(node *CandidateNode, prefix string, commentMap map[string]string) {
-	if node == nil {
+// collectHeadComments recursively collects the comments above the keys of nested mappings.
+// Mappings inside sequences are not included, so their comments are not written.
+func (he *hclEncoder) collectHeadComments(node *CandidateNode) {
+	if node.Kind != MappingNode {
 		return
 	}
-
-	// For mapping nodes, collect comments from keys and values
-	if node.Kind == MappingNode {
-		// Collect root-level head comment if at root (prefix is empty)
-		if prefix == "" && node.HeadComment != "" {
-			commentMap[joinCommentPath("__root__", "head")] = node.HeadComment
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		keyNode := node.Content[i]
+		if comment := hclCommentLines(keyNode.HeadComment); comment != "" {
+			he.headComments[hclMappingKey{node, keyNode.Value}] = comment
 		}
-
-		for i := 0; i < len(node.Content); i += 2 {
-			keyNode := node.Content[i]
-			valueNode := node.Content[i+1]
-			key := keyNode.Value
-
-			// Create a path for this key
-			path := joinCommentPath(prefix, key)
-
-			// Store comments from the key (head comments appear before the attribute)
-			if keyNode.HeadComment != "" {
-				commentMap[joinCommentPath(path, "head")] = keyNode.HeadComment
-			}
-			// Store comments from the value (line comments appear after the value)
-			if valueNode.LineComment != "" {
-				commentMap[joinCommentPath(path, "line")] = valueNode.LineComment
-			}
-			if valueNode.FootComment != "" {
-				commentMap[joinCommentPath(path, "foot")] = valueNode.FootComment
-			}
-
-			// Recurse into nested mappings
-			if valueNode.Kind == MappingNode {
-				he.collectComments(valueNode, path, commentMap)
-			}
-		}
+		he.collectHeadComments(node.Content[i+1])
 	}
 }
 
-// joinCommentPath concatenates path segments using commentPathSep, safely handling empty prefixes.
-func joinCommentPath(prefix, segment string) string {
-	if prefix == "" {
-		return segment
+// addHeadComment records that name is the attribute written for a key of a mapping, so that
+// the comment of the key, if any, is written above it.
+func (he *hclEncoder) addHeadComment(name *hclwrite.Token, mapping *CandidateNode, key string) {
+	if comment, exists := he.headComments[hclMappingKey{mapping, key}]; exists {
+		he.commentedNames[name] = comment
 	}
-	return prefix + commentPathSep + segment
 }
 
-// injectComments adds collected comments back into the HCL output
-func (he *hclEncoder) injectComments(output []byte, commentMap map[string]string) []byte {
-	// Convert output to string for easier manipulation
-	result := string(output)
-
-	// Root-level head comment (stored on the synthetic __root__/head path)
-	for path, comment := range commentMap {
-		if path == joinCommentPath("__root__", "head") {
-			trimmed := hclCommentLines(comment)
-			if trimmed != "" && !strings.HasPrefix(result, trimmed) {
-				result = trimmed + "\n" + result
-			}
-		}
+// commentInsertions returns where each comment goes in the formatted output of body: on the
+// lines above its attribute, with the same indentation.
+func (he *hclEncoder) commentInsertions(body *hclwrite.Body) []hclInsertion {
+	if len(he.commentedNames) == 0 {
+		return nil
 	}
-
-	// Attribute head comments: insert above matching assignment
-	for path, comment := range commentMap {
-		parts := strings.Split(path, commentPathSep)
-		if len(parts) < 2 {
-			continue
+	insertions := make([]hclInsertion, 0, len(he.commentedNames))
+	offset := 0
+	for _, token := range body.BuildTokens(nil) {
+		if comment, exists := he.commentedNames[token]; exists {
+			indent := strings.Repeat(" ", token.SpacesBefore)
+			text := indent + strings.ReplaceAll(comment, "\n", "\n"+indent) + "\n"
+			insertions = append(insertions, hclInsertion{offset, text})
 		}
-
-		commentType := parts[len(parts)-1]
-		key := parts[len(parts)-2]
-		if commentType != "head" || key == "" {
-			continue
-		}
-
-		trimmed := hclCommentLines(comment)
-		if trimmed == "" {
-			continue
-		}
-
-		re := regexp.MustCompile(`(?m)^([ \t]*)` + regexp.QuoteMeta(key) + `[ \t]*=`)
-		// indent every comment line like the attribute, and stop $ in comments expanding
-		replacement := strings.ReplaceAll(strings.ReplaceAll(trimmed, "$", "$$"), "\n", "\n${1}")
-		result = transformOutsideHclStrings(result, func(segment string) string {
-			return re.ReplaceAllString(segment, "${1}"+replacement+"\n$0")
-		})
+		offset += token.SpacesBefore + len(token.Bytes)
 	}
-
-	return []byte(result)
+	return insertions
 }
 
 // hclCommentLines makes sure every line of a comment is an HCL comment, so comment
@@ -570,6 +545,7 @@ func (he *hclEncoder) hclValueTokens(node *CandidateNode) (hclwrite.Tokens, erro
 			// an unquoted "for" as the first key would start a for expression
 			if hclsyntax.ValidIdentifier(key) && (key != "for" || len(attrs) > 0) {
 				nameTokens = hclwrite.TokensForIdentifier(key)
+				he.addHeadComment(nameTokens[0], node, key)
 			}
 			valueTokens, err := he.hclValueTokens(value)
 			if err != nil {
@@ -585,8 +561,8 @@ func (he *hclEncoder) hclValueTokens(node *CandidateNode) (hclwrite.Tokens, erro
 	}
 }
 
-// encodeAttribute encodes a value as an HCL attribute
-func (he *hclEncoder) encodeAttribute(body *hclwrite.Body, key string, valueNode *CandidateNode) error {
+// encodeAttribute encodes the value of a key of a mapping as an HCL attribute
+func (he *hclEncoder) encodeAttribute(body *hclwrite.Body, mapping *CandidateNode, key string, valueNode *CandidateNode) error {
 	if err := validateHclIdentifier(key); err != nil {
 		return err
 	}
@@ -594,7 +570,8 @@ func (he *hclEncoder) encodeAttribute(body *hclwrite.Body, key string, valueNode
 	if err != nil {
 		return err
 	}
-	body.SetAttributeRaw(key, tokens)
+	attribute := body.SetAttributeRaw(key, tokens)
+	he.addHeadComment(attribute.BuildTokens(nil)[0], mapping, key)
 	return nil
 }
 
@@ -792,7 +769,7 @@ func (he *hclEncoder) encodeNodeAttributes(body *hclwrite.Body, node *CandidateN
 		}
 
 		// Render attribute for non-block value
-		if err := he.encodeAttribute(body, key, valueNode); err != nil {
+		if err := he.encodeAttribute(body, node, key, valueNode); err != nil {
 			return err
 		}
 	}

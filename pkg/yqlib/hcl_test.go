@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 
@@ -830,6 +831,48 @@ var hclFormatScenarios = []formatScenario{
 		scenarioType: "roundtrip",
 	},
 	{
+		description:  "Roundtrip: comments stay with their own attribute when blocks share attribute names",
+		skipDoc:      true,
+		input:        "variable \"a\" {\n  # type of a\n  type = string\n  # default of a\n  default = \"x\"\n}\nvariable \"b\" {\n  # type of b\n  type = number\n  default = 1\n}\nvariable \"c\" {\n  type = bool\n}\n",
+		expected:     "variable \"a\" {\n  # type of a\n  type = string\n  # default of a\n  default = \"x\"\n}\nvariable \"b\" {\n  # type of b\n  type = number\n  default = 1\n}\nvariable \"c\" {\n  type = bool\n}\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: comments are not copied into lists, objects or function calls",
+		skipDoc:      true,
+		input:        "# top\nx = 1\n# the name\nname = \"a\"\nlist = [{ name = \"b\" }]\nobj = { name = \"c\" }\ncall = merge(var.t, {\n  name = \"d\"\n})\n",
+		expected:     "# top\nx = 1\n# the name\nname = \"a\"\nlist = [{\n  name = \"b\"\n}]\nobj = {\n  name = \"c\"\n}\ncall = merge(var.t, {\n  name = \"d\"\n})\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Comments on repeated keys at different levels",
+		skipDoc:      true,
+		input:        "x: 1\n# top\n# of file\nname: a\nblk:\n  # in block\n  # name\n  name: b\n  obj: {\n    # in object\n    name: c}\n",
+		expected:     "x = 1\n# top\n# of file\nname = \"a\"\nblk {\n  # in block\n  # name\n  name = \"b\"\n  obj = {\n    # in object\n    name = \"c\"\n  }\n}\n",
+		scenarioType: "encode",
+	},
+	{
+		description:  "Comments on repeated properties keys",
+		skipDoc:      true,
+		input:        "x = 1\n# first type\na.type = one\n# second type\nb.type = two\nc.type = three\n",
+		expected:     "x = \"1\"\na {\n  # first type\n  type = \"one\"\n}\nb {\n  # second type\n  type = \"two\"\n}\nc {\n  type = \"three\"\n}\n",
+		scenarioType: "encode-props",
+	},
+	{
+		description:  "Comments on block keys are not copied to an attribute with the same name",
+		skipDoc:      true,
+		input:        "x: 1\n# the server block\nserver:\n  port: 80\nother:\n  server: web\n",
+		expected:     "x = 1\nserver {\n  port = 80\n}\nother {\n  server = \"web\"\n}\n",
+		scenarioType: "encode",
+	},
+	{
+		description:  "Roundtrip: comments between heredocs and strings that look like attributes",
+		skipDoc:      true,
+		input:        "blk {\n  a = <<EOT\nb = 1\nEOT\n  # about b, $1\n  b = \"b    = ${x}\"\n  # about c    = 3\n  c = [1, \"c = 2\"]\n}\n",
+		expected:     "blk {\n  a = <<EOT\nb = 1\nEOT\n  # about b, $1\n  b = \"b    = ${x}\"\n  # about c    = 3\n  c = [1, \"c = 2\"]\n}\n",
+		scenarioType: "roundtrip",
+	},
+	{
 		description:  "Roundtrip: heredocs inside lists and objects",
 		skipDoc:      true,
 		input:        "c = [<<EOT\nhi\nEOT\n, \"x\"]\no = { k = <<EOT\nyo\nEOT\n }",
@@ -1278,5 +1321,27 @@ func TestHclNestedOutputChecksHeredocOnce(t *testing.T) {
 				t.Errorf("a heredoc took %v extra allocations at 50 levels but %v at 200", shallow, deep)
 			}
 		})
+	}
+}
+
+func TestHclCommentsAreAddedInOnePass(t *testing.T) {
+	allocations := func(attributes int) float64 {
+		root := &CandidateNode{Kind: MappingNode}
+		for i := range attributes {
+			key := createStringScalarNode(fmt.Sprintf("k%d", i))
+			key.HeadComment = "# about this"
+			root.AddKeyValueChild(key, createStringScalarNode("v"))
+		}
+		encoder := NewHclEncoder(NewDefaultHclPreferences())
+		return testing.AllocsPerRun(5, func() {
+			if err := encoder.Encode(io.Discard, root); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	// four times the comments should take about four times the work, not sixteen
+	few, many := allocations(50), allocations(200)
+	if many > 6*few {
+		t.Errorf("writing 50 comments took %v allocations but 200 took %v", few, many)
 	}
 }
