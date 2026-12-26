@@ -313,6 +313,42 @@ testBasicExitStatusNoEval() {
   assertEquals 1 "$?"
 }
 
+testBasicQuiet() {
+  echo "a: cat" > test.yml
+  X=$(./yq -q '.a' test.yml 2>&1)
+  assertEquals 0 "$?"
+  assertEquals "" "$X"
+}
+
+testBasicQuietExitStatus() {
+  echo "a: cat" > test.yml
+  X=$(./yq -q -e '.a' test.yml 2>&1)
+  assertEquals 0 "$?"
+  assertEquals "" "$X"
+
+  X=$(./yq --quiet -e '.z' test.yml 2>&1)
+  assertEquals 1 "$?"
+  assertEquals "" "$X"
+
+  X=$(./yq ea -q -e '.z' test.yml 2>&1)
+  assertEquals 1 "$?"
+  assertEquals "" "$X"
+}
+
+testBasicQuietStillPrintsErrors() {
+  X=$(./yq -q -e '.a' does-not-exist.yml 2>&1)
+  assertEquals 1 "$?"
+  assertEquals "Error: open does-not-exist.yml: no such file or directory" "$X"
+}
+
+testBasicQuietInPlace() {
+  echo "a: cat" > test.yml
+  X=$(./yq -q -i '.b = "dog"' test.yml)
+  assertEquals "" "$X"
+  X=$(./yq '.b' test.yml)
+  assertEquals "dog" "$X"
+}
+
 testBasicExtractFieldWithSeparator() {
     cat >test.yml <<EOL
 ---
