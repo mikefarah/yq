@@ -3,6 +3,7 @@ name: Release Snap
 # snapcraft.io builds the snap from master about once a day, and puts it on latest/edge.
 # After a release this waits for that, then tests the snap and moves those exact revisions to
 # stable. Nobody has to approve it: GitHub emails whoever published the release if it fails.
+# If some architectures didn't build, it promotes the others and then fails.
 
 on:
   release:
@@ -39,6 +40,7 @@ jobs:
       version: ${{ steps.decide.outputs.version }}
       promote: ${{ steps.decide.outputs.promote }}
       revisions: ${{ steps.decide.outputs.revisions }}
+      tester: ${{ steps.decide.outputs.tester }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -62,14 +64,24 @@ jobs:
           result=$(./scripts/snap-promotion.sh "${version}")
           echo "${result}" | tee -a "${GITHUB_STEP_SUMMARY}"
 
+          missing=$(sed -n 's/^missing=//p' <<< "${result}")
           promote=false
           case "${result}" in
-            state=ready*) promote=true ;;
-            state=waiting)
-              echo "::error::${version} isn't on edge for every architecture yet. See https://snapcraft.io/yq/builds, then re-run this job"
+            state=ready*)
+              promote=true
+              if [ -n "${missing}" ]; then
+                echo "::warning::${version} isn't on edge for: ${missing}. Promoting the others"
+              fi
+              if grep -qx 'tester=' <<< "${result}"; then
+                echo "::error::Neither amd64 nor arm64 has ${version} on edge, so it can't be tested. See https://snapcraft.io/yq/builds"
+                exit 1
+              fi
+              ;;
+            state=waiting*)
+              echo "::error::${version} isn't on edge for: ${missing}. See https://snapcraft.io/yq/builds, then run this workflow by hand from master"
               exit 1
               ;;
-            state=newer)
+            state=newer*)
               echo "::error::Stable has a newer version than ${version}, the latest release"
               exit 1
               ;;
@@ -78,24 +90,25 @@ jobs:
           {
             echo "version=${version}"
             echo "promote=${promote}"
-            grep '^revisions=' <<< "${result}" || true
+            grep -E '^(revisions|tester)=' <<< "${result}"
           } >> "${GITHUB_OUTPUT}"
 
   test:
     name: Test edge
     needs: check
     if: "!cancelled() && needs.check.result == 'success' && needs.check.outputs.promote == 'true'"
-    runs-on: ubuntu-latest
+    # amd64 unless its build is missing
+    runs-on: ${{ startsWith(needs.check.outputs.tester, 'arm64:') && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     env:
       VERSION: ${{ needs.check.outputs.version }}
-      REVISIONS: ${{ needs.check.outputs.revisions }}
+      TESTER: ${{ needs.check.outputs.tester }}
     steps:
       - name: Install from edge
         run: |
           sudo snap install yq --channel=latest/edge
           installed=$(snap list yq | awk '$1 == "yq" { print $3 }')
-          if [[ " ${REVISIONS} " != *" amd64:${installed} "* ]]; then
-            echo "::error::Installed revision ${installed}, but checked ${REVISIONS}. Edge has changed: run this workflow by hand from master, as re-running this job uses the old check"
+          if [ "${installed}" != "${TESTER##*:}" ]; then
+            echo "::error::Installed revision ${installed}, but checked ${TESTER}. Edge has changed: run this workflow by hand from master, as re-running this job uses the old check"
             exit 1
           fi
 
@@ -156,8 +169,8 @@ jobs:
             exit 1
           fi
           # another run may have promoted a later build of the same version
-          if grep -qx 'state=done' <<< "${result}"; then
-            echo "::notice::${VERSION} is already on stable"
+          if ! grep -qx 'state=ready' <<< "${result}"; then
+            echo "::notice::There is nothing left to promote for ${VERSION}"
           else
             echo "needed=true" >> "${GITHUB_OUTPUT}"
           fi
@@ -175,21 +188,37 @@ jobs:
             echo "::error::The snap-stable environment needs a SNAP_STABLE_LOGIN secret"
             exit 1
           fi
+          failed=""
           for entry in ${REVISIONS}; do
             echo "Releasing ${entry%%:*} revision ${entry##*:}"
-            snapcraft release yq "${entry##*:}" latest/stable,v4/stable
+            if ! snapcraft release yq "${entry##*:}" latest/stable,v4/stable; then
+              failed+=" ${entry%%:*}"
+            fi
           done
+          if [ -n "${failed}" ]; then
+            echo "::error::Could not promote:${failed}"
+            exit 1
+          fi
 
+      # after a failure too, to report everything that isn't on stable
       - name: Check that stable has the new version
+        if: "!cancelled() && steps.recheck.outcome == 'success'"
         run: |
           for attempt in 1 2 3 4 5; do
             result=$(./scripts/snap-promotion.sh "${VERSION}") || result="lookup failed"
-            if [ "${result}" == "state=done" ]; then
-              echo "${VERSION} is on stable" | tee -a "${GITHUB_STEP_SUMMARY}"
-              exit 0
-            fi
+            case "${result}" in
+              state=done*)
+                echo "${VERSION} is on stable for every architecture" | tee -a "${GITHUB_STEP_SUMMARY}"
+                exit 0
+                ;;
+              # everything that was on edge has been promoted
+              state=waiting*) break ;;
+            esac
             echo "Attempt ${attempt}: ${result}"
             sleep 30
           done
-          echo "::error::${VERSION} isn't on latest/stable and v4/stable for every architecture"
+          echo "${result}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          missing=$(sed -n 's/^missing=//p' <<< "${result}")
+          unpromoted=$(sed -n 's/^revisions=//p' <<< "${result}")
+          echo "::error::${VERSION} isn't on stable for every architecture. Not on edge: ${missing:-none}. On edge but not promoted: ${unpromoted:-none}. See https://snapcraft.io/yq/builds, then run this workflow by hand from master"
           exit 1

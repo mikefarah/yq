@@ -29,9 +29,10 @@
 - snapcraft
   - snapcraft.io builds master about once a day (around 05:30 UTC, if it has changed) and puts it on
     latest/edge. To avoid the wait, start a build from https://snapcraft.io/yq/builds
-  - publishing a release starts the "Release Snap" workflow. It waits 36 hours, checks that the new version
-    is on edge for every architecture, tests it, then moves it to latest/stable and v4/stable
-  - if it isn't on edge by then the workflow fails: check the builds, then re-run the failed job
+  - publishing a release starts the "Release Snap" workflow. It waits 36 hours, tests the new version from edge,
+    then moves it to latest/stable and v4/stable
+  - if some architectures aren't on edge by then, it promotes the others, then fails and names the missing ones.
+    Check the builds, then run the workflow manually from master to promote the rest
   - to skip the wait, run the workflow manually from master
   - setup: the snap-wait environment needs a wait timer of 2160 minutes
   - setup: the snap-stable environment needs to allow only the master branch and v4.* tags,
