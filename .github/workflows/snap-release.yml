@@ -1,26 +1,40 @@
 name: Release Snap
 
 # snapcraft.io builds the snap from master about once a day, and puts it on latest/edge.
-# This checks whether the latest release has arrived there, tests it, and moves those exact
-# revisions to stable once a reviewer of the snap-stable environment approves.
+# After a release this waits for that, then tests the snap and moves those exact revisions to
+# stable. Nobody has to approve it: GitHub emails whoever published the release if it fails.
 
 on:
-  schedule:
-    - cron: '17 8,20 * * *'
+  release:
+    types: [released]
 
-  # Asks for approval again, even if an earlier run already did
+  # Checks straight away, without waiting
   workflow_dispatch:
 
 permissions: {}
 
 jobs:
+  wait:
+    name: Wait for snapcraft.io
+    if: github.repository == 'mikefarah/yq' && github.event_name == 'release'
+    # this environment has a wait timer, which doesn't use a runner
+    environment: snap-wait
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Checking whether the snap is ready"
+
   check:
     name: Check edge
-    if: github.repository == 'mikefarah/yq' && github.ref == 'refs/heads/master'
+    needs: wait
+    # Waiting is skipped when run by hand. GitHub then skips every later job too, unless its
+    # condition starts with !cancelled(), so they each check the results they need
+    if: >-
+      !cancelled() && (needs.wait.result == 'success' || needs.wait.result == 'skipped')
+      && github.repository == 'mikefarah/yq'
+      && (github.event_name == 'release' || github.ref == 'refs/heads/master')
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read
     outputs:
       version: ${{ steps.decide.outputs.version }}
       promote: ${{ steps.decide.outputs.promote }}
@@ -34,41 +48,32 @@ jobs:
 
       - name: Compare the latest release with the snap store
         id: decide
+        env:
+          RELEASED: ${{ github.event.release.tag_name }}
         run: |
           # never a draft or prerelease
           version=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)
           echo "Latest release: ${version}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          if [ -n "${RELEASED}" ] && [ "${RELEASED}" != "${version}" ]; then
+            echo "${RELEASED} is no longer the latest release: leaving it to the run for ${version}" | tee -a "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+
           result=$(./scripts/snap-promotion.sh "${version}")
           echo "${result}" | tee -a "${GITHUB_STEP_SUMMARY}"
 
           promote=false
-          if grep -qx 'state=ready' <<< "${result}"; then
-            promote=true
-          fi
-
-          # Scheduled runs don't ask if the most recent request for this version is unanswered or
-          # was rejected. If promoting failed after approval, they do ask again
-          if [ "${promote}" == "true" ] && [ "${GITHUB_EVENT_NAME}" == "schedule" ]; then
-            runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/snap-release.yml/runs?per_page=60" \
-              --jq '.workflow_runs[].id')
-            for run in ${runs}; do
-              [ "${run}" != "${GITHUB_RUN_ID}" ] || continue
-              conclusion=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run}/jobs" \
-                --jq ".jobs[] | select(.name == \"Promote ${version}\") | .conclusion // \"unanswered\"")
-              if [ -z "${conclusion}" ] || [ "${conclusion}" == "skipped" ]; then
-                continue
-              fi
-              if [ "${conclusion}" == "failure" ]; then
-                conclusion=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run}/approvals" \
-                  --jq 'if any(.[]; .state == "rejected") then "rejected" else "failure" end')
-              fi
-              if [ "${conclusion}" == "unanswered" ] || [ "${conclusion}" == "rejected" ]; then
-                echo "Run ${run} already asked to promote ${version}: ${conclusion}" | tee -a "${GITHUB_STEP_SUMMARY}"
-                promote=false
-              fi
-              break
-            done
-          fi
+          case "${result}" in
+            state=ready*) promote=true ;;
+            state=waiting)
+              echo "::error::${version} isn't on edge for every architecture yet. See https://snapcraft.io/yq/builds, then re-run this job"
+              exit 1
+              ;;
+            state=newer)
+              echo "::error::Stable has a newer version than ${version}, the latest release"
+              exit 1
+              ;;
+          esac
 
           {
             echo "version=${version}"
@@ -76,22 +81,10 @@ jobs:
             grep '^revisions=' <<< "${result}" || true
           } >> "${GITHUB_OUTPUT}"
 
-      # A job that names an environment without reviewers, or one that doesn't exist, starts
-      # without asking anyone
-      - name: Check that promoting needs approval
-        if: steps.decide.outputs.promote == 'true'
-        run: |
-          reviewers=$(gh api "repos/${GITHUB_REPOSITORY}/environments/snap-stable" \
-            --jq '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]] | length')
-          if ! [ "${reviewers}" -gt 0 ]; then
-            echo "::error::The snap-stable environment needs a required reviewer"
-            exit 1
-          fi
-
   test:
     name: Test edge
     needs: check
-    if: needs.check.outputs.promote == 'true'
+    if: "!cancelled() && needs.check.result == 'success' && needs.check.outputs.promote == 'true'"
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.check.outputs.version }}
@@ -102,7 +95,7 @@ jobs:
           sudo snap install yq --channel=latest/edge
           installed=$(snap list yq | awk '$1 == "yq" { print $3 }')
           if [[ " ${REVISIONS} " != *" amd64:${installed} "* ]]; then
-            echo "::error::Installed revision ${installed}, but checked ${REVISIONS}. Edge has changed: run this again"
+            echo "::error::Installed revision ${installed}, but checked ${REVISIONS}. Edge has changed: run this workflow by hand from master, as re-running this job uses the old check"
             exit 1
           fi
 
@@ -131,7 +124,8 @@ jobs:
   promote:
     name: Promote ${{ needs.check.outputs.version }}
     needs: [check, test]
-    # waits for approval
+    if: "!cancelled() && needs.check.result == 'success' && needs.test.result == 'success'"
+    # only master and release tags can use this environment's store login
     environment: snap-stable
     runs-on: ubuntu-latest
     permissions:
@@ -144,7 +138,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # approval can come much later than the check
+      # this job can be re-run much later than the check
       - name: Check that this is still the version to promote
         id: recheck
         env:
@@ -185,3 +179,17 @@ jobs:
             echo "Releasing ${entry%%:*} revision ${entry##*:}"
             snapcraft release yq "${entry##*:}" latest/stable,v4/stable
           done
+
+      - name: Check that stable has the new version
+        run: |
+          for attempt in 1 2 3 4 5; do
+            result=$(./scripts/snap-promotion.sh "${VERSION}") || result="lookup failed"
+            if [ "${result}" == "state=done" ]; then
+              echo "${VERSION} is on stable" | tee -a "${GITHUB_STEP_SUMMARY}"
+              exit 0
+            fi
+            echo "Attempt ${attempt}: ${result}"
+            sleep 30
+          done
+          echo "::error::${VERSION} isn't on latest/stable and v4/stable for every architecture"
+          exit 1
