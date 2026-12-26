@@ -40,6 +40,11 @@ func evaluate(d *dataTreeNavigator, context Context, expStr string) (string, err
 	}
 	node := result.MatchingNodes.Front().Value.(*CandidateNode)
 	if node.Kind != ScalarNode {
+		resume, err := context.arrayPadding.suspendDeferral()
+		if err != nil {
+			return "", err
+		}
+		defer resume()
 		return encodeToYamlString(node)
 	}
 	return node.Value, nil

@@ -32,7 +32,7 @@ func (dec *propertiesDecoder) Init(reader io.Reader) error {
 	dec.finished = false
 	dec.arrayPadding = dec.sharedArrayPadding
 	if dec.arrayPadding == nil {
-		dec.arrayPadding = newDecodingArrayPaddingBudget()
+		dec.arrayPadding = newPropertiesArrayPaddingBudget()
 	}
 	return nil
 }

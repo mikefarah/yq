@@ -75,6 +75,10 @@ func sliceArrayOperator(d *dataTreeNavigator, context Context, expressionNode *E
 			continue
 		}
 
+		if err := context.arrayPadding.addTo(lhsNode); err != nil {
+			return Context{}, err
+		}
+
 		relativeFirstNumber := clampSliceIndex(firstNumber, len(lhsNode.Content))
 		relativeSecondNumber := clampSliceIndex(secondNumber, len(lhsNode.Content))
 
@@ -82,6 +86,9 @@ func sliceArrayOperator(d *dataTreeNavigator, context Context, expressionNode *E
 
 		var newResults []*CandidateNode
 		for i := relativeFirstNumber; i < relativeSecondNumber; i++ {
+			if err := context.arrayPadding.addBeforeCopying(lhsNode.Content[i]); err != nil {
+				return Context{}, err
+			}
 			newResults = append(newResults, lhsNode.Content[i])
 		}
 

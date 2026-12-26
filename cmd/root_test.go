@@ -409,10 +409,14 @@ func TestArrayPaddingLimitFlag(t *testing.T) {
 		expected string
 		err      string
 	}{
-		{"default", []string{".[100001]"}, "", limitError("100000", "100001")},
-		{"lower limit", []string{"--max-array-padding-nodes=2", ".[3]"}, "", limitError("2", "3")},
+		{"default", []string{".[100001] = 1"}, "", limitError("100000", "100001")},
+		{"reading with pretty print", []string{"-P", ".[100001]"}, "null\n", ""},
+		{"default when reading", []string{".[100001]"}, "null\n", ""},
+		{"lower limit", []string{"--max-array-padding-nodes=2", ".[3] = 1"}, "", limitError("2", "3")},
+		{"lower limit when reading", []string{"--max-array-padding-nodes=2", ".[3]"}, "null\n", ""},
 		{"exact limit", []string{"--max-array-padding-nodes=3", ".[3]"}, "null\n", ""},
-		{"zero", []string{"--max-array-padding-nodes=0", ".[1]"}, "", limitError("0", "1")},
+		{"zero", []string{"--max-array-padding-nodes=0", ".[1] = 1"}, "", limitError("0", "1")},
+		{"zero when reading", []string{"--max-array-padding-nodes=0", ".[1]"}, "null\n", ""},
 		{"disabled", []string{"--max-array-padding-nodes=-1", ".[100001]"}, "null\n", ""},
 		{"invalid limit", []string{"--max-array-padding-nodes=-2", "."}, "", "--max-array-padding-nodes must be -1 or greater"},
 	} {

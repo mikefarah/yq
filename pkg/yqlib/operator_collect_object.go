@@ -49,7 +49,10 @@ func collectObjectOperator(d *dataTreeNavigator, originalContext Context, _ *Exp
 
 	newObject := list.New()
 	for i := 0; i < len(first.Content); i++ {
-		additions, err := collect(d, context.ChildContext(list.New()), rotated[i])
+		mergeContext := context.ChildContext(list.New())
+		// merging only updates the new objects, so leave the deferred padding of other arrays alone
+		mergeContext.arrayPadding = nil
+		additions, err := collect(d, mergeContext, rotated[i])
 		if err != nil {
 			return Context{}, err
 		}

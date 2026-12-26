@@ -15,6 +15,9 @@ func collectTogether(d *dataTreeNavigator, context Context, expressionNode *Expr
 		for result := collectExpResults.MatchingNodes.Front(); result != nil; result = result.Next() {
 			resultC := result.Value.(*CandidateNode)
 			log.Debugf("found this: %v", NodeToString(resultC))
+			if err := context.arrayPadding.addBeforeCopying(resultC); err != nil {
+				return nil, err
+			}
 			collectedNode.AddChild(resultC)
 		}
 	}
@@ -64,6 +67,9 @@ func collectOperator(d *dataTreeNavigator, context Context, expressionNode *Expr
 		for result := collectExpResults.MatchingNodes.Front(); result != nil; result = result.Next() {
 			resultC := result.Value.(*CandidateNode)
 			log.Debugf("found this: %v", NodeToString(resultC))
+			if err := context.arrayPadding.addBeforeCopying(resultC); err != nil {
+				return Context{}, err
+			}
 			collectCandidate.AddChild(resultC)
 		}
 		log.Debugf("done collect rhs: %v", expressionNode.RHS.Operation.toString())

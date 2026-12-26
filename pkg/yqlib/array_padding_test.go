@@ -56,17 +56,30 @@ func TestArrayPaddingLimitExpressions(t *testing.T) {
 		err        string
 	}{
 		{"a: []", ".a[3]", ""},
-		{"a: []", ".a[4]", arrayPaddingError(4, 4, "", 3)},
-		{"a: []", ".a.4", arrayPaddingError(4, 4, "", 3)},
-		{"a: []", ".a[4]?", arrayPaddingError(4, 4, "", 3)},
+		{"a: []", ".a[4]", ""},
+		{"a: []", ".a.4", ""},
+		{"a: []", ".a[4]?", ""},
+		{"a: []", ".a[4], .a", arrayPaddingError(4, 4, "", 3)},
+		{"a: []", ".a[4]? | parent", arrayPaddingError(4, 4, "", 3)},
+		{"a: []", ".a.4 = 1", arrayPaddingError(4, 4, "", 3)},
+		{"a: []", ".a[4] |= 1", arrayPaddingError(4, 4, "", 3)},
+		{"a: []", ".a[4] += 1", arrayPaddingError(4, 4, "", 3)},
+		{"a: []", ".a[4] style = \"double\"", arrayPaddingError(4, 4, "", 3)},
+		{"a: []", "with(.a[4]; . = 1)", arrayPaddingError(4, 4, "", 3)},
+		{"a: []", "del(.a[4])", arrayPaddingError(4, 4, "", 3)},
+		{"a: []", "[.a[4] = 1] | length", arrayPaddingError(4, 4, "", 3)},
+		{"a: []", ".a[4] | . = 1", arrayPaddingError(4, 4, "", 3)},
+		{"a: []", "select(.a[4] == null)", arrayPaddingError(4, 4, "", 3)},
 		{"a: []", ".a[4] = 1", arrayPaddingError(4, 4, "", 3)},
 		{"a: []", `setpath(["a", 4]; 1)`, arrayPaddingError(4, 4, "", 3)},
 		{"a: []", ".b = .a[4]", arrayPaddingError(4, 4, "", 3)},
-		{"{a: [], i: 4}", ".i as $i | .a[$i]", arrayPaddingError(4, 4, "", 3)},
+		{"{a: [], i: 4}", ".i as $i | .a[$i]", ""},
+		{"{a: [], i: 4}", ".i as $i | .a[$i] = 1", arrayPaddingError(4, 4, "", 3)},
 		{"a: [1, 2, 3, 4, 5, 6]", ".a[6] = 7", ""},
 		{"a: [1, 2, 3, 4, 5, 6]", ".a[-1]", ""},
 		{"{a: [], b: []}", ".a[3] = 1 | .b[3] = 1", ""},
-		{"a: []", fmt.Sprintf(".a[%d]", math.MaxInt), arrayPaddingError(math.MaxInt, math.MaxInt, "", 3)},
+		{"a: []", fmt.Sprintf(".a[%d]", math.MaxInt), ""},
+		{"a: []", fmt.Sprintf(".a[%d] = 1", math.MaxInt), arrayPaddingError(math.MaxInt, math.MaxInt, "", 3)},
 	} {
 		t.Run(scenario.expression, func(t *testing.T) {
 			_, err := NewStringEvaluator().Evaluate(scenario.expression, scenario.document, NewYamlEncoder(ConfiguredYamlPreferences), NewYamlDecoder(ConfiguredYamlPreferences))
@@ -136,8 +149,9 @@ func TestArrayPaddingLimitProperties(t *testing.T) {
 		{"brackets", "a[4]=x\n", "", arrayPaddingError(4, 4, "", 3)},
 		{"with comment", "# hi\na.4=x\n", "", arrayPaddingError(4, 4, "", 3)},
 		{"comment does not count twice", "# hi\na.2=x\n", "a:\n  - null\n  - null\n  # hi\n  - x\n", ""},
-		{"many keys", "a.2=x\nb.2=x\n", "", arrayPaddingError(2, 2, " on top of the 2 already added", 3)},
-		{"nested", "a.2.2=x\n", "", arrayPaddingError(2, 2, " on top of the 2 already added", 3)},
+		{"many keys at total limit", "a.3=x\nb.3=x\n", "a:\n  - null\n  - null\n  - null\n  - x\nb:\n  - null\n  - null\n  - null\n  - x\n", ""},
+		{"many keys", "a.2=x\nb.2=x\nc.3=x\n", "", arrayPaddingError(3, 3, " on top of the 4 already added", 6)},
+		{"nested", "a.2.2.3=x\n", "", arrayPaddingError(3, 3, " on top of the 4 already added", 6)},
 		{"dense", "a.0=1\na.1=1\na.2=1\na.3=1\na.4=1\na.5=1\n", "a:\n  - \"1\"\n  - \"1\"\n  - \"1\"\n  - \"1\"\n  - \"1\"\n  - \"1\"\n", ""},
 	})
 }
@@ -182,11 +196,16 @@ func TestArrayPaddingLimitAcrossEvaluation(t *testing.T) {
 		expression  string
 		err         string
 	}{
-		{"many arrays at total limit", arrays(10), ".[] | .[3]", ""},
-		{"many arrays over total limit", arrays(11), ".[] | .[3]", arrayPaddingError(3, 3, " on top of the 30 already added", 30)},
-		{"many small gaps over total limit", arrays(31), ".[] | .[1]", arrayPaddingError(1, 1, " on top of the 30 already added", 30)},
-		{"growing one array", "{a: [], i: [3, 7, 11, 15, 19, 23, 27, 31, 35, 39, 43]}", ".i[] as $i | .a[$i]", arrayPaddingError(43, 3, " on top of the 30 already added", 30)},
-		{"total is per document", arrays(10) + "\n---\n" + arrays(10) + "\n", ".[] | .[3]", ""},
+		{"many arrays at total limit", arrays(10), "(.[] | .[3]) = 1", ""},
+		{"many arrays over total limit", arrays(11), "(.[] | .[3]) = 1", arrayPaddingError(3, 3, " on top of the 30 already added", 30)},
+		{"many small gaps over total limit", arrays(31), "(.[] | .[1]) = 1", arrayPaddingError(1, 1, " on top of the 30 already added", 30)},
+		{"growing one array", "{a: [], i: [3, 7, 11, 15, 19, 23, 27, 31, 35, 39, 43]}", ".i[] as $i | .a[$i] = 1", arrayPaddingError(43, 3, " on top of the 30 already added", 30)},
+		{"total is per document", arrays(10) + "\n---\n" + arrays(10) + "\n", "(.[] | .[3]) = 1", ""},
+		{"visible reads at total limit", arrays(10), ".[] | select(.[3] == null)", ""},
+		{"visible reads over total limit", arrays(11), ".[] | select(.[3] == null)", arrayPaddingError(3, 3, " on top of the 30 already added", 30)},
+		{"visible reads growing one array", "{a: [], i: [3, 7, 11]}", "(.i[] as $i | .a[$i]), .a", ""},
+		{"reading many arrays", arrays(100), ".[] | .[3]", ""},
+		{"reading ever further", "{a: [], i: [3, 7, 11, 15, 19, 23, 27, 31, 35, 39, 43, 1000]}", ".i[] as $i | .a[$i]", ""},
 	} {
 		t.Run(scenario.description, func(t *testing.T) {
 			_, err := NewStringEvaluator().Evaluate(scenario.expression, scenario.document, NewYamlEncoder(ConfiguredYamlPreferences), NewYamlDecoder(ConfiguredYamlPreferences))
@@ -222,7 +241,7 @@ func TestArrayPaddingLimitAcrossEmbeddedDecoding(t *testing.T) {
 		t.Fatal(err)
 	}
 	hasProperties := NewPropertiesDecoder() != nil
-	expectedError := arrayPaddingError(2, 2, " on top of the 2 already added", 3)
+	expectedError := arrayPaddingError(2, 2, " on top of the 6 already added", 6)
 	for _, scenario := range []struct {
 		description string
 		supported   bool
@@ -231,9 +250,10 @@ func TestArrayPaddingLimitAcrossEmbeddedDecoding(t *testing.T) {
 		err         string
 	}{
 		{"one from_props", hasProperties, "[a.2=x]", ".[] |= from_props", ""},
-		{"many from_props", hasProperties, "[a.2=x, a.2=x]", ".[] |= from_props", expectedError},
+		{"from_props at total limit", hasProperties, "[a.2=x, a.2=x, a.2=x]", ".[] |= from_props", ""},
+		{"many from_props", hasProperties, "[a.2=x, a.2=x, a.2=x, a.2=x]", ".[] |= from_props", expectedError},
 		{"one load_props", hasProperties, "[1]", fmt.Sprintf(".[] |= load_props(%q)", propsFile), ""},
-		{"many load_props", hasProperties, "[1, 2]", fmt.Sprintf(".[] |= load_props(%q)", propsFile), "failed to load " + propsFile + ": bad file '" + propsFile + "': " + expectedError},
+		{"many load_props", hasProperties, "[1, 2, 3, 4]", fmt.Sprintf(".[] |= load_props(%q)", propsFile), "failed to load " + propsFile + ": bad file '" + propsFile + "': " + expectedError},
 		{"load_props per document", hasProperties, "1\n---\n2\n", fmt.Sprintf("load_props(%q)", propsFile), ""},
 	} {
 		t.Run(scenario.description, func(t *testing.T) {

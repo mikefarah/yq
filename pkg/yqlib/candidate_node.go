@@ -305,16 +305,20 @@ func (n *CandidateNode) AddKeyValueChild(rawKey *CandidateNode, rawValue *Candid
 }
 
 func (n *CandidateNode) AddChild(rawChild *CandidateNode) {
+	n.Content = append(n.Content, n.createArrayElement(rawChild, len(n.Content)))
+}
+
+// createArrayElement returns a copy of rawChild to use as the element of this array at the
+// given index, without adding it.
+func (n *CandidateNode) createArrayElement(rawChild *CandidateNode, index int) *CandidateNode {
 	value := rawChild.copyWithoutKey()
 	value.SetParent(n)
 	value.IsMapKey = false
 
-	index := len(n.Content)
 	keyNode := createScalarNode(index, fmt.Sprintf("%v", index))
 	keyNode.SetParent(n)
 	value.Key = keyNode
-
-	n.Content = append(n.Content, value)
+	return value
 }
 
 func (n *CandidateNode) AddChildren(children []*CandidateNode) {

@@ -22,7 +22,7 @@ func lengthOperator(_ *dataTreeNavigator, context Context, _ *ExpressionNode) (C
 		case MappingNode:
 			length = len(candidate.Content) / 2
 		case SequenceNode:
-			length = len(candidate.Content)
+			length = context.arrayPadding.arrayLength(candidate)
 		default:
 			length = 0
 		}

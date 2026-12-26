@@ -72,6 +72,9 @@ func variableLoopSingleChild(d *dataTreeNavigator, context Context, originalExp 
 		if prefs.IsReference {
 			variableValue.PushBack(el.Value)
 		} else {
+			if err := context.arrayPadding.addBeforeCopying(el.Value.(*CandidateNode)); err != nil {
+				return Context{}, err
+			}
 			candidateCopy := el.Value.(*CandidateNode).Copy()
 			variableValue.PushBack(candidateCopy)
 		}

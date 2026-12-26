@@ -68,9 +68,13 @@ func (e *allAtOnceEvaluator) EvaluateFiles(expression string, filenames []string
 		allDocuments.PushBack(candidateNode)
 	}
 
-	matches, err := e.EvaluateCandidateNodes(expression, allDocuments)
+	node, err := ExpressionParser.ParseExpression(expression)
 	if err != nil {
 		return err
 	}
-	return printer.PrintResults(matches)
+	result, err := evaluateForPrinting(e.treeNavigator, allDocuments, node, printer)
+	if err != nil {
+		return err
+	}
+	return printer.PrintResults(result.MatchingNodes)
 }
