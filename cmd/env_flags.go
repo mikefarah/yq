@@ -21,13 +21,12 @@ var flagsOverridingEnv = map[string][]string{
 	"tojson":                  {"debug-node-info"},
 	"expression":              {"from-file"},
 	"inplace":                 {"split-exp", "split-exp-file", "null-input"},
-	"split-exp":               {"split-exp-file", "inplace"},
-	"split-exp-file":          {"inplace"},
-	"null-input":              {"inplace", "front-matter"},
+	"split-exp":               {"split-exp-file"},
+	"null-input":              {"front-matter"},
 	"front-matter":            {"null-input"},
-	"colors":                  {"inplace", "split-exp", "split-exp-file"},
-	"debug-node-info":         {"inplace", "split-exp", "split-exp-file"},
-	"nul-output":              {"inplace", "split-exp", "split-exp-file"},
+	"colors":                  {"split-exp", "split-exp-file"},
+	"debug-node-info":         {"split-exp", "split-exp-file"},
+	"nul-output":              {"split-exp", "split-exp-file"},
 	"lua-prefix":              {"lua-globals"},
 	"lua-suffix":              {"lua-globals"},
 	"xml-proc-inst-prefix":    {"xml-skip-proc-inst"},
@@ -47,6 +46,10 @@ var (
 	}
 )
 
+// An exported YQ_INPLACE would make every command overwrite its file, and an
+// exported YQ_EXPRESSION would change what they evaluate, so both are ignored.
+var commandLineOnlyFlags = []string{"expression", "inplace"}
+
 // flags set from the environment, by applyEnvFlags
 var flagsFromEnv = map[string]bool{}
 
@@ -64,12 +67,14 @@ func flagEnvName(flagName string) string {
 	return "YQ_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
 }
 
-// All persistent flags can be set from the environment. --help and --version
-// are not persistent, as they are actions rather than settings; YQ_VERSION is
-// also commonly used by scripts that install yq.
+// All persistent flags but the commandLineOnlyFlags can be set from the
+// environment. --help and --version are not persistent, as they are actions
+// rather than settings; YQ_VERSION is also commonly used by scripts that
+// install yq.
 const envFlagsHelp = `
-Flags other than --help and --version can also be set with environment variables, for example
-YQ_OUTPUT_FORMAT=json for --output-format and YQ_PRETTY_PRINT=true for --prettyPrint.
+Flags other than --expression, --help, --inplace and --version can also be set with
+environment variables, for example YQ_OUTPUT_FORMAT=json for --output-format and
+YQ_PRETTY_PRINT=true for --prettyPrint.
 The command line takes precedence over them.
 `
 
@@ -101,13 +106,8 @@ func applyEnvFlags(cmd *cobra.Command) error {
 		}
 	}
 
-	// anything but processing front matter leaves out the rest of the file
-	if frontMatter != "" && frontMatter != "process" {
-		ignored["inplace"] = true
-	}
-
 	// these decide which of the other variables apply
-	modeFlags := []string{"inplace", "split-exp", "split-exp-file"}
+	modeFlags := []string{"split-exp", "split-exp-file"}
 	for _, flagName := range modeFlags {
 		if err := applyEnvFlag(flags.Lookup(flagName), ignored); err != nil {
 			return err
@@ -122,7 +122,7 @@ func applyEnvFlags(cmd *cobra.Command) error {
 
 	var err error
 	flags.VisitAll(func(flag *pflag.Flag) {
-		if err == nil && !slices.Contains(modeFlags, flag.Name) {
+		if err == nil && !slices.Contains(modeFlags, flag.Name) && !slices.Contains(commandLineOnlyFlags, flag.Name) {
 			err = applyEnvFlag(flag, ignored)
 		}
 	})
@@ -166,15 +166,11 @@ func logEnvFlags() {
 	}
 }
 
-// ignoreEnvExpression drops an expression set from the environment when there
-// is one in the arguments
+// ignoreEnvExpression drops an expression file set from the environment when
+// there is an expression in the arguments
 func ignoreEnvExpression(args []string) {
 	if len(args) == 0 || args[0] == "-" || (maybeFile(args[0]) && !strings.HasSuffix(args[0], ".yq")) {
 		return
-	}
-	if flagsFromEnv["expression"] {
-		yqlib.GetLogger().Debugf("environment variables: ignored %v, as there is an expression in the arguments", flagEnvName("expression"))
-		forceExpression = ""
 	}
 	if flagsFromEnv["from-file"] {
 		yqlib.GetLogger().Debugf("environment variables: ignored %v, as there is an expression in the arguments", flagEnvName("from-file"))
@@ -213,7 +209,7 @@ func envNotes(rootCmd *cobra.Command, message string) []string {
 	seen := map[string]bool{}
 	for _, match := range flagInMessage.FindAllString(message, -1) {
 		flag := rootCmd.PersistentFlags().Lookup(strings.TrimPrefix(match, "--"))
-		if flag == nil || seen[flag.Name] {
+		if flag == nil || seen[flag.Name] || slices.Contains(commandLineOnlyFlags, flag.Name) {
 			continue
 		}
 		seen[flag.Name] = true

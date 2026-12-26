@@ -108,8 +108,46 @@ func TestEnvFlagsOutOfRange(t *testing.T) {
 	}
 }
 
-func TestEveryFlagCanBeSetFromEnv(t *testing.T) {
+func TestCommandLineOnlyFlagsIgnoreEnv(t *testing.T) {
+	for _, scenario := range []struct{ flag, envValue, unset, flagValue string }{
+		{"inplace", "true", "false", "true"},
+		{"inplace", "maybe", "false", "true"},
+		{"expression", ".a", "", ".b"},
+	} {
+		t.Run(scenario.flag+" "+scenario.envValue, func(t *testing.T) {
+			env := map[string]string{flagEnvName(scenario.flag): scenario.envValue}
+			command, err := runWithEnvFlags(t, env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if flag := command.Flag(scenario.flag); flag.Changed || flag.Value.String() != scenario.unset {
+				t.Fatalf("expected --%v to be left alone, got %q", scenario.flag, flag.Value)
+			}
+
+			command, err = runWithEnvFlags(t, env, "--"+scenario.flag+"="+scenario.flagValue)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if actual := command.Flag(scenario.flag).Value.String(); actual != scenario.flagValue {
+				t.Fatalf("expected --%v to be %q, got %q", scenario.flag, scenario.flagValue, actual)
+			}
+		})
+	}
+}
+
+func TestEnvNotesLeaveOutCommandLineOnlyFlags(t *testing.T) {
+	notes := envNotes(New(), "--inplace and --expression do not work with --null-input")
+	expected := []string{"--null-input can also be set with YQ_NULL_INPUT"}
+	if !slices.Equal(notes, expected) {
+		t.Fatalf("expected %q, got %q", expected, notes)
+	}
+}
+
+func TestEveryOtherFlagCanBeSetFromEnv(t *testing.T) {
 	New().PersistentFlags().VisitAll(func(flag *pflag.Flag) {
+		if flag.Name == "inplace" || flag.Name == "expression" {
+			return
+		}
 		var value string
 		switch flag.Value.Type() {
 		case "bool":
