@@ -1,24 +1,20 @@
+// the "release" skill (.claude/skills/release) does the preparation and checks the steps after publishing
+// ./scripts/release-status.sh shows what each channel currently ships
+
 - update release notes
+- update README.md if needed (the flag list is a copy of yq --help)
 - make sure local build passes
-- run ./scripts/copy-docs.sh (and commit the changed in the yq-book branch)
-- run ./scripts/bump-version.sh
-- git push
-// to move the v4 branch
-- git push origin -d v4
-- git push --tags
-- use github actions to publish docker and make github release
+- run ./scripts/bump-version.sh <version> (only edits files)
+- commit, git push origin master, and wait for the build to pass
+- run ./scripts/tag-release.sh <version> (checks everything, then tags locally)
+- git push origin <version>
+// this starts the release build. Don't use git push --tags, it pushes every local tag
+- check the draft GitHub release it creates, add the release notes and publish it
+- once the release is published, run ./scripts/copy-docs.sh (and commit the changes in the gitbook branch)
+- publishing the release runs the "Release Docker" workflow. It publishes yq, then updates the GitHub Action:
+  builds and tests its image, pins the digests on master, and moves the v4 tag to that commit
+    to redo only the action part, run the "Release Docker GitHub Action" workflow manually
 - check github updated yq action in marketplace
-- update github-action/Dockerfile to pin the newly published docker image digest (must match the mikefarah/yq:4 manifest digest):
-    docker buildx imagetools inspect docker.io/mikefarah/yq:4 --format '{{printf "%s" .Manifest.Digest}}'
-  then update the FROM line in github-action/Dockerfile with the new digest:
-    FROM mikefarah/yq:4@<digest-from-above>
-- commit the Dockerfile change, then manually run the "Release Docker GitHub Action" workflow
-  (Actions -> Release Docker GitHub Action -> Run workflow)
-- update action.yml to pin the newly published github-action image digest (must match the mikefarah/yq:4-githubaction manifest digest):
-    docker buildx imagetools inspect docker.io/mikefarah/yq:4-githubaction --format '{{printf "%s" .Manifest.Digest}}'
-  then update the image line in action.yml with the new digest:
-    image: 'docker://mikefarah/yq:4-githubaction@<digest-from-above>'
-- commit the action.yml change and push
 
 // release artifacts are signed with cosign keyless signing (Sigstore)
 // users can verify with:
