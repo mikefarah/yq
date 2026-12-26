@@ -448,6 +448,30 @@ greeting = "Hello, ${var.name}!"' "$result"
   done
 }
 
+testHclPrettyPrintKeepsTemplates() {
+  cat >test.yml <<'EOL'
+name = "${var.env}-app"
+size = var.size
+text = "var.size"
+list = ["${var.c}", "$${d}"]
+EOL
+  expected=$(cat test.yml)
+
+  for command in e ea; do
+    result=$(./yq "$command" -p=hcl -o=hcl -P '.' test.yml 2>&1)
+    assertEquals 0 "$?"
+    assertEquals "$expected" "$result"
+
+    result=$(./yq "$command" -p=hcl -o=hcl '... style=""' test.yml 2>&1)
+    assertEquals 0 "$?"
+    assertEquals "$expected" "$result"
+  done
+
+  ./yq -i -p=hcl -o=hcl -P '.' test.yml
+  assertEquals 0 "$?"
+  assertEquals "$expected" "$(cat test.yml)"
+}
+
 testHclRejectsInvalidIdentifiers() {
   result=$(echo '{"a = 1\nb": 1}' | ./yq -p=json -o=hcl '.' 2>&1)
   assertEquals 1 "$?"

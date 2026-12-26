@@ -362,15 +362,18 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode 
 	case *hclsyntax.TemplateExpr:
 		// Reconstruct template string, preserving ${} syntax for interpolations
 		var parts []string
+		stringLiteral := true
 		for _, p := range e.Parts {
 			switch lp := p.(type) {
 			case *hclsyntax.LiteralValueExpr:
 				if lp.Val.Type().Equals(cty.String) {
 					parts = append(parts, lp.Val.AsString())
 				} else {
+					stringLiteral = false
 					parts = append(parts, lp.Val.GoString())
 				}
 			default:
+				stringLiteral = false
 				// Non-literal expression - reconstruct with ${} wrapper
 				r := p.Range()
 				start := r.Start.Byte
@@ -396,7 +399,7 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode 
 		// Keep the source of every quoted string so escapes such as $${ are written back as they were
 		r := e.Range()
 		if r.Start.Byte >= 0 && r.End.Byte >= r.Start.Byte && r.End.Byte <= len(src) {
-			node.RawExpression = &RawExpression{Value: combined, Style: node.Style, Source: string(src[r.Start.Byte:r.End.Byte])}
+			node.RawExpression = &RawExpression{Value: combined, Style: node.Style, Source: string(src[r.Start.Byte:r.End.Byte]), StringLiteral: stringLiteral}
 		}
 		return node
 	case *hclsyntax.TemplateWrapExpr:
