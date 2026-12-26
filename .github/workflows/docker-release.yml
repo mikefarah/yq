@@ -18,6 +18,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -49,6 +51,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push image
+        id: build
         run: |
           echo "GithubRef: ${GITHUB_REF}"
           VERSION=${GITHUB_REF##*/}
@@ -73,6 +76,7 @@ jobs:
             --platform "${PLATFORMS}" \
             --pull \
             --push \
+            --metadata-file "${RUNNER_TEMP}/metadata.json" \
             -t "${IMAGE_NAME}:${IMAGE_VERSION}" \
             -t "${IMAGE_NAME}:4" \
             -t "${IMAGE_NAME}:latest" \
@@ -80,3 +84,19 @@ jobs:
             -t "ghcr.io/${IMAGE_NAME}:4" \
             -t "ghcr.io/${IMAGE_NAME}:latest" \
             .
+
+          DIGEST=$(jq -er '."containerimage.digest"' "${RUNNER_TEMP}/metadata.json")
+          echo "digest=${DIGEST}" >> "${GITHUB_OUTPUT}"
+
+  # The GitHub Action has its own image, built on top of the one just published.
+  # Skipped for manual runs on a branch, as those don't publish a release.
+  githubAction:
+    needs: publishDocker
+    if: startsWith(github.ref, 'refs/tags/v4.')
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/docker-githubaction.yml
+    with:
+      yq-digest: ${{ needs.publishDocker.outputs.digest }}
+    secrets: inherit
