@@ -56,6 +56,7 @@ jobs:
     - name: Check the build
       shell: bash -l {0}
       run: |
+        set -e
         export PATH=${PATH}:`go env GOPATH`/bin
         scripts/devtools.sh
         make local build

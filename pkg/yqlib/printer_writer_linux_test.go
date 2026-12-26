@@ -393,3 +393,56 @@ func restrictiveAccessACL() []byte {
 	}
 	return acl
 }
+
+func TestMultiPrinterWriterNamesOverrideWhenDirectoryIsReadOnly(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	setupSplitWriterTest(t)
+	if err := os.Mkdir("readonly", 0750); err != nil {
+		t.Fatal(err)
+	}
+	existing := filepath.Join("readonly", "output.txt")
+	if err := os.WriteFile(existing, []byte("before"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("target.txt", []byte("before"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	linked := filepath.Join("readonly", "linked.txt")
+	if err := os.Symlink(filepath.Join("..", "target.txt"), linked); err != nil {
+		t.Fatal(err)
+	}
+	dangling := filepath.Join("readonly", "dangling.txt")
+	if err := os.Symlink("missing.txt", dangling); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod("readonly", 0500); err != nil { // #nosec G302 -- directories need the execute bit
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = os.Chmod("readonly", 0750) // #nosec G302 -- lets the test directory be removed
+	})
+
+	for _, path := range []string{existing, linked} {
+		_, err := getTestSplitWriter(t, path)
+		if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), "--security-allow-write-any-path") {
+			t.Errorf("%v: expected a permission error with override guidance, got %v", path, err)
+		}
+	}
+
+	// the override can't create files there either, so it must not be suggested
+	for _, path := range []string{filepath.Join("readonly", "new.txt"), dangling} {
+		_, err := getTestSplitWriter(t, path)
+		if !errors.Is(err, os.ErrPermission) || strings.Contains(err.Error(), "--security-allow-write-any-path") {
+			t.Errorf("%v: expected a permission error without override guidance, got %v", path, err)
+		}
+	}
+
+	ConfiguredSecurityPreferences.AllowWriteAnyPath = true
+	for _, path := range []string{existing, linked} {
+		if _, err := getTestSplitWriter(t, path); err != nil {
+			t.Errorf("%v: expected the override to write to the existing file, got %v", path, err)
+		}
+	}
+}

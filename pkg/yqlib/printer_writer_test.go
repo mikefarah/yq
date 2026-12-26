@@ -3,10 +3,12 @@ package yqlib
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -292,6 +294,35 @@ func TestMultiPrinterWriterAllowsAbsolutePathsThroughSymlinkedWorkingDirectory(t
 			}
 			if string(output) != "output" {
 				t.Errorf("unexpected output: %q", output)
+			}
+		})
+	}
+}
+
+func TestExplainReplaceError(t *testing.T) {
+	renameError := func(err error) error {
+		return &os.LinkError{Op: "renameat", Old: "temporary", New: "output.txt", Err: err}
+	}
+	scenarios := []struct {
+		description        string
+		couldWriteDirectly bool
+		err                error
+		expectHint         bool
+	}{
+		{"mount point", true, renameError(syscall.EBUSY), true},
+		{"read-only filesystem", true, renameError(syscall.EROFS), true},
+		{"permission denied", true, renameError(os.ErrPermission), true},
+		{"new file", false, renameError(os.ErrPermission), false},
+		{"unrelated error", true, renameError(os.ErrInvalid), false},
+	}
+	for _, tt := range scenarios {
+		t.Run(tt.description, func(t *testing.T) {
+			err := explainReplaceError("output.txt", tt.couldWriteDirectly, tt.err)
+			if !errors.Is(err, tt.err) {
+				t.Errorf("original error was lost: %v", err)
+			}
+			if hinted := strings.Contains(err.Error(), "--security-allow-write-any-path"); hinted != tt.expectHint {
+				t.Errorf("expected override guidance: %v, got %v", tt.expectHint, err)
 			}
 		})
 	}

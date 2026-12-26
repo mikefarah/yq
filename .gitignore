@@ -4,6 +4,7 @@
 *.so
 
 # Folders
+.claude
 _obj
 _test
 bin

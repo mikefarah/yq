@@ -27,6 +27,9 @@ type SecurityPreferences struct {
 	// MaxNestingDepth limits how deeply JSON (decoding and encoding), XML (decoding) and HCL (parsing) can be
 	// nested. 0 means DefaultMaxNestingDepth, and -1 disables the limit (unsafe for untrusted input).
 	MaxNestingDepth int
+	// AllowLoadDirs are directories that load operators may read from, as well as the working
+	// directory. Relative ones are resolved against the working directory; empty ones are ignored.
+	AllowLoadDirs []string
 }
 
 var ConfiguredSecurityPreferences = SecurityPreferences{
