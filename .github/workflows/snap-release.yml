@@ -173,6 +173,7 @@ jobs:
             echo "::notice::There is nothing left to promote for ${VERSION}"
           else
             echo "needed=true" >> "${GITHUB_OUTPUT}"
+            grep '^revisions=' <<< "${result}" >> "${GITHUB_OUTPUT}"
           fi
 
       - name: Install snapcraft
@@ -183,6 +184,7 @@ jobs:
         if: steps.recheck.outputs.needed == 'true'
         env:
           SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAP_STABLE_LOGIN }}
+          UNPROMOTED: ${{ steps.recheck.outputs.revisions }}
         run: |
           if [ -z "${SNAPCRAFT_STORE_CREDENTIALS}" ]; then
             echo "::error::The snap-stable environment needs a SNAP_STABLE_LOGIN secret"
@@ -190,6 +192,11 @@ jobs:
           fi
           failed=""
           for entry in ${REVISIONS}; do
+            # another run may have promoted a later build since the check
+            if [[ " ${UNPROMOTED}" != *" ${entry%%:*}:"* ]]; then
+              echo "${entry%%:*} is already on stable"
+              continue
+            fi
             echo "Releasing ${entry%%:*} revision ${entry##*:}"
             if ! snapcraft release yq "${entry##*:}" latest/stable,v4/stable; then
               failed+=" ${entry%%:*}"
