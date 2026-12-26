@@ -49,12 +49,15 @@ const (
 
 // RawExpression records the source text of a scalar that a decoder read from an
 // expression rather than a string literal (e.g. an HCL function call or template).
-// Encoders may write Source unquoted only while the node's Value and Style still equal
-// Value and Style, so a value changed by an operator is never written as an expression.
+// Encoders may write Source unquoted only while the node's Value still equals Value, so a
+// value changed by an operator is never written as an expression, and its style is either
+// Style or has been cleared (e.g. by pretty printing). Any other style was set explicitly.
 type RawExpression struct {
 	Value  string
 	Style  Style
 	Source string
+	// StringLiteral is true when Source is a quoted string or heredoc with nothing to evaluate
+	StringLiteral bool
 }
 
 func createStringScalarNode(stringValue string) *CandidateNode {
