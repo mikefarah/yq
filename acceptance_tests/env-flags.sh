@@ -425,7 +425,7 @@ testNegativeIndentNamesTheVariable() {
 }
 
 testErrorsMentionTheVariable() {
-  X=$(./yq -n '.[200000] = 1' 2>&1)
+  X=$(./yq -n '.[300000] = 1' 2>&1)
   assertEquals 1 $?
   assertContains "$X" "Note: --max-array-padding-nodes can also be set with YQ_MAX_ARRAY_PADDING_NODES"
   X=$(YQ_MAX_ARRAY_PADDING_NODES=2 ./yq -n '.[5] = 1' 2>&1)
