@@ -61,13 +61,6 @@ func (d *dataTreeNavigator) GetMatchingNodes(context Context, expressionNode *Ex
 	}
 	handler := expressionNode.Operation.OperationType.Handler
 	if handler != nil {
-		if use := expressionNode.Operation.OperationType.DeferredPadding; use != ignoresDeferredPadding {
-			resume, err := context.arrayPadding.suspendDeferralFor(context, use)
-			if err != nil {
-				return Context{}, err
-			}
-			defer resume()
-		}
 		return handler(d, context, expressionNode)
 	}
 	return Context{}, fmt.Errorf("unknown operator %v", expressionNode.Operation.OperationType.Type)

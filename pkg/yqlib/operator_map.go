@@ -73,9 +73,6 @@ func mapOperator(d *dataTreeNavigator, context Context, expressionNode *Expressi
 			return Context{}, err
 		}
 		if splatted.MatchingNodes.Len() == 0 {
-			if err := context.arrayPadding.addBeforeCopying(candidate); err != nil {
-				return Context{}, err
-			}
 			results.PushBack(candidate.Copy())
 			continue
 		}

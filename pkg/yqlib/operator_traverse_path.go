@@ -200,21 +200,12 @@ func traverseArrayWithIndices(context Context, node *CandidateNode, indices []*C
 	var newMatches = list.New()
 	if len(indices) == 0 {
 		log.Debug("splatting")
-		if err := context.arrayPadding.addTo(node); err != nil {
-			return nil, err
-		}
 		var index int
 		for index = 0; index < len(node.Content); index = index + 1 {
 			newMatches.PushBack(node.Content[index])
 		}
 		return newMatches, nil
 
-	}
-
-	if !context.arrayPadding.isDeferring() {
-		if err := context.arrayPadding.addTo(node); err != nil {
-			return nil, err
-		}
 	}
 
 	for _, indexNode := range indices {
@@ -226,22 +217,19 @@ func traverseArrayWithIndices(context Context, node *CandidateNode, indices []*C
 		if err != nil {
 			return nil, fmt.Errorf("cannot index array with '%v' (%w)", indexNode.Value, err)
 		}
-		if context.arrayPadding.isDeferring() {
-			match, err := context.arrayPadding.readElement(node, index)
-			if err != nil {
-				return nil, err
-			}
-			newMatches.PushBack(match)
-			continue
-		}
-
 		indexToUse := index
 		contentLength := len(node.Content)
 		if err := checkArrayPadding(context, index, contentLength); err != nil {
 			return nil, err
 		}
 		for contentLength <= index {
-			addArrayPaddingElement(node)
+			if contentLength == 0 {
+				// default to nice yaml formatting
+				node.Style = 0
+			}
+
+			valueNode := createScalarNode(nil, "null")
+			node.AddChild(valueNode)
 			contentLength = len(node.Content)
 		}
 
@@ -250,24 +238,12 @@ func traverseArrayWithIndices(context Context, node *CandidateNode, indices []*C
 		}
 
 		if indexToUse < 0 {
-			return nil, indexOutOfRangeError(index, contentLength)
+			return nil, fmt.Errorf("index [%v] out of range, array size is %v", index, contentLength)
 		}
 
 		newMatches.PushBack(node.Content[indexToUse])
 	}
 	return newMatches, nil
-}
-
-func addArrayPaddingElement(array *CandidateNode) {
-	if len(array.Content) == 0 {
-		// default to nice yaml formatting
-		array.Style = 0
-	}
-	array.AddChild(createScalarNode(nil, "null"))
-}
-
-func indexOutOfRangeError(index int, arrayLength int) error {
-	return fmt.Errorf("index [%v] out of range, array size is %v", index, arrayLength)
 }
 
 func keyMatches(key *CandidateNode, wantedKey string, exactKeyMatch bool) bool {
@@ -280,7 +256,7 @@ func keyMatches(key *CandidateNode, wantedKey string, exactKeyMatch bool) bool {
 
 func traverseMap(context Context, matchingNode *CandidateNode, keyNode *CandidateNode, prefs traversePreferences, splat bool) (*list.List, error) {
 	var newMatches = orderedmap.NewOrderedMap()
-	doTraverseMap(newMatches, matchingNode, keyNode.Value, prefs, splat, context.arrayPadding)
+	doTraverseMap(newMatches, matchingNode, keyNode.Value, prefs, splat)
 
 	if !splat && !prefs.DontAutoCreate && !context.DontAutoCreate && newMatches.Len() == 0 {
 		log.Debugf("no matches, creating one for %v", NodeToString(keyNode))
@@ -328,8 +304,6 @@ type mapTraversal struct {
 	prefs     traversePreferences
 	splat     bool
 
-	arrayPadding *arrayPaddingBudget
-
 	// the merged maps and sequences visited so far in this direction
 	visited        map[*CandidateNode]bool
 	reachedAgain   bool
@@ -338,8 +312,8 @@ type mapTraversal struct {
 	settledMatches map[string]bool
 }
 
-func doTraverseMap(newMatches *orderedmap.OrderedMap, node *CandidateNode, wantedKey string, prefs traversePreferences, splat bool, arrayPadding *arrayPaddingBudget) {
-	traversal := mapTraversal{wantedKey: wantedKey, prefs: prefs, splat: splat, matches: newMatches, arrayPadding: arrayPadding}
+func doTraverseMap(newMatches *orderedmap.OrderedMap, node *CandidateNode, wantedKey string, prefs traversePreferences, splat bool) {
+	traversal := mapTraversal{wantedKey: wantedKey, prefs: prefs, splat: splat, matches: newMatches}
 	traversal.visitMap(node)
 
 	if traversal.reachedAgain && newMatches.Len() > 0 {
@@ -435,17 +409,12 @@ func (t *mapTraversal) visitMerge(merge *CandidateNode) {
 
 func (t *mapTraversal) visitMergeSequence(sequence *CandidateNode) {
 	maps := make([]*CandidateNode, 0, len(sequence.Content))
-	length := t.arrayPadding.arrayLength(sequence)
-	for i := range length {
+	for i := range sequence.Content {
 		if ConfiguredYamlPreferences.FixMergeAnchorToSpec {
 			// Reverse to make earlier values take precedence, following spec
-			i = length - 1 - i
+			i = len(sequence.Content) - 1 - i
 		}
-		childValue := t.arrayPadding.arrayElement(sequence, i)
-		if childValue == nil {
-			// this would be a null, which cannot be merged
-			break
-		}
+		childValue := sequence.Content[i]
 		if childValue.Kind == AliasNode {
 			childValue = childValue.Alias
 		}

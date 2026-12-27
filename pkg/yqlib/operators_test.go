@@ -128,7 +128,7 @@ func testScenario(t *testing.T, s *expressionScenario) {
 		os.Setenv(name, value)
 	}
 
-	context, err := evaluateDeferringPadding(NewDataTreeNavigator(), inputs, node)
+	context, err := NewDataTreeNavigator().GetMatchingNodes(Context{MatchingNodes: inputs}, node)
 
 	if s.expectedError != "" {
 		if err == nil {
@@ -427,7 +427,7 @@ func documentOutput(t *testing.T, w *bufio.Writer, s expressionScenario, formatt
 
 	}
 
-	context, err := evaluateDeferringPadding(NewDataTreeNavigator(), inputs, node)
+	context, err := NewDataTreeNavigator().GetMatchingNodes(Context{MatchingNodes: inputs}, node)
 
 	if s.expectedError != "" && err != nil {
 		writeOrPanic(w, fmt.Sprintf("```bash\nError: %v\n```\n\n", err.Error()))

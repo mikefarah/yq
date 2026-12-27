@@ -21,8 +21,6 @@ type arrayPaddingBudget struct {
 	limitFactor int
 	// shared by everything decoded from within an expression (e.g. from_props, load_props)
 	embeddedDecoding *arrayPaddingBudget
-	// set while reads past the end of an array do not add their padding straight away
-	deferred *deferredArrayPadding
 }
 
 func newEvaluationArrayPaddingBudget() *arrayPaddingBudget {

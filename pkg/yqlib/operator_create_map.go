@@ -52,13 +52,8 @@ func sequenceFor(d *dataTreeNavigator, context Context, matchingNode *CandidateN
 
 	log.Debugf("**********sequenceFor %v", NodeToString(matchingNode))
 
-	mapPairs, err := crossFunctionWithPrefs(d, context.ChildContext(matches), expressionNode, crossFunctionPreferences{
-		Calculation: func(_ *dataTreeNavigator, _ Context, lhs *CandidateNode, rhs *CandidateNode) (*CandidateNode, error) {
-			for _, copied := range []*CandidateNode{lhs, rhs} {
-				if err := context.arrayPadding.addBeforeCopying(copied); err != nil {
-					return nil, err
-				}
-			}
+	mapPairs, err := crossFunction(d, context.ChildContext(matches), expressionNode,
+		func(_ *dataTreeNavigator, _ Context, lhs *CandidateNode, rhs *CandidateNode) (*CandidateNode, error) {
 			node := &CandidateNode{Kind: MappingNode, Tag: "!!map"}
 
 			log.Debugf("**********adding key %v and value %v", NodeToString(lhs), NodeToString(rhs))
@@ -70,8 +65,7 @@ func sequenceFor(d *dataTreeNavigator, context Context, matchingNode *CandidateN
 			node.filename = filename
 
 			return node, nil
-		},
-	})
+		}, false)
 
 	if err != nil {
 		return nil, err

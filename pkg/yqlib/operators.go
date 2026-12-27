@@ -138,22 +138,8 @@ func doCrossFunc(d *dataTreeNavigator, context Context, expressionNode *Expressi
 }
 
 func crossFunction(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode, calculation crossFunctionCalculation, calcWhenEmpty bool) (Context, error) {
-	prefs := crossFunctionPreferences{CalcWhenEmpty: calcWhenEmpty, Calculation: calculateOnPaddedArrays(calculation)}
+	prefs := crossFunctionPreferences{CalcWhenEmpty: calcWhenEmpty, Calculation: calculation}
 	return crossFunctionWithPrefs(d, context, expressionNode, prefs)
-}
-
-// calculateOnPaddedArrays is for calculations that may use the content of the nodes they are given.
-func calculateOnPaddedArrays(calculation crossFunctionCalculation) crossFunctionCalculation {
-	return func(d *dataTreeNavigator, context Context, lhs *CandidateNode, rhs *CandidateNode) (*CandidateNode, error) {
-		if !hasOnlyScalars(lhs) || !hasOnlyScalars(rhs) {
-			resume, err := context.arrayPadding.suspendDeferral()
-			if err != nil {
-				return nil, err
-			}
-			defer resume()
-		}
-		return calculation(d, context, lhs, rhs)
-	}
 }
 
 func crossFunctionWithPrefs(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode, prefs crossFunctionPreferences) (Context, error) {

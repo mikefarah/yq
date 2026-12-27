@@ -56,30 +56,17 @@ func TestArrayPaddingLimitExpressions(t *testing.T) {
 		err        string
 	}{
 		{"a: []", ".a[3]", ""},
-		{"a: []", ".a[4]", ""},
-		{"a: []", ".a.4", ""},
-		{"a: []", ".a[4]?", ""},
-		{"a: []", ".a[4], .a", arrayPaddingError(4, 4, "", 3)},
-		{"a: []", ".a[4]? | parent", arrayPaddingError(4, 4, "", 3)},
-		{"a: []", ".a.4 = 1", arrayPaddingError(4, 4, "", 3)},
-		{"a: []", ".a[4] |= 1", arrayPaddingError(4, 4, "", 3)},
-		{"a: []", ".a[4] += 1", arrayPaddingError(4, 4, "", 3)},
-		{"a: []", ".a[4] style = \"double\"", arrayPaddingError(4, 4, "", 3)},
-		{"a: []", "with(.a[4]; . = 1)", arrayPaddingError(4, 4, "", 3)},
-		{"a: []", "del(.a[4])", arrayPaddingError(4, 4, "", 3)},
-		{"a: []", "[.a[4] = 1] | length", arrayPaddingError(4, 4, "", 3)},
-		{"a: []", ".a[4] | . = 1", arrayPaddingError(4, 4, "", 3)},
-		{"a: []", "select(.a[4] == null)", arrayPaddingError(4, 4, "", 3)},
+		{"a: []", ".a[4]", arrayPaddingError(4, 4, "", 3)},
+		{"a: []", ".a.4", arrayPaddingError(4, 4, "", 3)},
+		{"a: []", ".a[4]?", arrayPaddingError(4, 4, "", 3)},
 		{"a: []", ".a[4] = 1", arrayPaddingError(4, 4, "", 3)},
 		{"a: []", `setpath(["a", 4]; 1)`, arrayPaddingError(4, 4, "", 3)},
 		{"a: []", ".b = .a[4]", arrayPaddingError(4, 4, "", 3)},
-		{"{a: [], i: 4}", ".i as $i | .a[$i]", ""},
-		{"{a: [], i: 4}", ".i as $i | .a[$i] = 1", arrayPaddingError(4, 4, "", 3)},
+		{"{a: [], i: 4}", ".i as $i | .a[$i]", arrayPaddingError(4, 4, "", 3)},
 		{"a: [1, 2, 3, 4, 5, 6]", ".a[6] = 7", ""},
 		{"a: [1, 2, 3, 4, 5, 6]", ".a[-1]", ""},
 		{"{a: [], b: []}", ".a[3] = 1 | .b[3] = 1", ""},
-		{"a: []", fmt.Sprintf(".a[%d]", math.MaxInt), ""},
-		{"a: []", fmt.Sprintf(".a[%d] = 1", math.MaxInt), arrayPaddingError(math.MaxInt, math.MaxInt, "", 3)},
+		{"a: []", fmt.Sprintf(".a[%d]", math.MaxInt), arrayPaddingError(math.MaxInt, math.MaxInt, "", 3)},
 	} {
 		t.Run(scenario.expression, func(t *testing.T) {
 			_, err := NewStringEvaluator().Evaluate(scenario.expression, scenario.document, NewYamlEncoder(ConfiguredYamlPreferences), NewYamlDecoder(ConfiguredYamlPreferences))
@@ -156,6 +143,18 @@ func TestArrayPaddingLimitProperties(t *testing.T) {
 	})
 }
 
+func TestPropertiesWithNumericCodesUnderDefaultLimit(t *testing.T) {
+	decoder := NewPropertiesDecoder()
+	if decoder == nil {
+		t.Skip("no support for properties input")
+	}
+	expression := `[.name, .errors[40401], .hints[40401], .links[40401]] | join(",")`
+	input := "errors.40401=nf\nhints.40401=x\nlinks.40401=y\nname=a\n"
+	result, err := NewStringEvaluator().Evaluate(expression, input, NewYamlEncoder(ConfiguredYamlPreferences), decoder)
+	assertErrorMessage(t, "", err, "numeric codes")
+	test.AssertResult(t, "a,nf,x,y\n", result)
+}
+
 func TestPropertiesSkipsInvalidIndexWithComment(t *testing.T) {
 	decoder := NewPropertiesDecoder()
 	if decoder == nil {
@@ -196,16 +195,11 @@ func TestArrayPaddingLimitAcrossEvaluation(t *testing.T) {
 		expression  string
 		err         string
 	}{
-		{"many arrays at total limit", arrays(10), "(.[] | .[3]) = 1", ""},
-		{"many arrays over total limit", arrays(11), "(.[] | .[3]) = 1", arrayPaddingError(3, 3, " on top of the 30 already added", 30)},
-		{"many small gaps over total limit", arrays(31), "(.[] | .[1]) = 1", arrayPaddingError(1, 1, " on top of the 30 already added", 30)},
-		{"growing one array", "{a: [], i: [3, 7, 11, 15, 19, 23, 27, 31, 35, 39, 43]}", ".i[] as $i | .a[$i] = 1", arrayPaddingError(43, 3, " on top of the 30 already added", 30)},
-		{"total is per document", arrays(10) + "\n---\n" + arrays(10) + "\n", "(.[] | .[3]) = 1", ""},
-		{"visible reads at total limit", arrays(10), ".[] | select(.[3] == null)", ""},
-		{"visible reads over total limit", arrays(11), ".[] | select(.[3] == null)", arrayPaddingError(3, 3, " on top of the 30 already added", 30)},
-		{"visible reads growing one array", "{a: [], i: [3, 7, 11]}", "(.i[] as $i | .a[$i]), .a", ""},
-		{"reading many arrays", arrays(100), ".[] | .[3]", ""},
-		{"reading ever further", "{a: [], i: [3, 7, 11, 15, 19, 23, 27, 31, 35, 39, 43, 1000]}", ".i[] as $i | .a[$i]", ""},
+		{"many arrays at total limit", arrays(10), ".[] | .[3]", ""},
+		{"many arrays over total limit", arrays(11), ".[] | .[3]", arrayPaddingError(3, 3, " on top of the 30 already added", 30)},
+		{"many small gaps over total limit", arrays(31), ".[] | .[1]", arrayPaddingError(1, 1, " on top of the 30 already added", 30)},
+		{"growing one array", "{a: [], i: [3, 7, 11, 15, 19, 23, 27, 31, 35, 39, 43]}", ".i[] as $i | .a[$i]", arrayPaddingError(43, 3, " on top of the 30 already added", 30)},
+		{"total is per document", arrays(10) + "\n---\n" + arrays(10) + "\n", ".[] | .[3]", ""},
 	} {
 		t.Run(scenario.description, func(t *testing.T) {
 			_, err := NewStringEvaluator().Evaluate(scenario.expression, scenario.document, NewYamlEncoder(ConfiguredYamlPreferences), NewYamlDecoder(ConfiguredYamlPreferences))
