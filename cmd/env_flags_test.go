@@ -114,6 +114,9 @@ func TestCommandLineOnlyFlagsIgnoreEnv(t *testing.T) {
 		{"inplace", "maybe", "false", "true"},
 		{"expression", ".a", "", ".b"},
 		{"from-file", "env.yq", "", "flag.yq"},
+		{"front-matter", "extract", "", "process"},
+		{"null-input", "true", "false", "true"},
+		{"null-input", "maybe", "false", "true"},
 		{"split-exp", ".a", "", ".b"},
 		{"split-exp-file", "env.yq", "", "flag.yq"},
 	} {
@@ -139,8 +142,8 @@ func TestCommandLineOnlyFlagsIgnoreEnv(t *testing.T) {
 }
 
 func TestEnvNotesLeaveOutCommandLineOnlyFlags(t *testing.T) {
-	notes := envNotes(New(), "--inplace, --expression, --from-file, --split-exp and --split-exp-file do not work with --null-input")
-	expected := []string{"--null-input can also be set with YQ_NULL_INPUT"}
+	notes := envNotes(New(), "--"+strings.Join(commandLineOnlyFlags, ", --")+" and --no-doc")
+	expected := []string{"--no-doc can also be set with YQ_NO_DOC"}
 	if !slices.Equal(notes, expected) {
 		t.Fatalf("expected %q, got %q", expected, notes)
 	}
@@ -148,7 +151,7 @@ func TestEnvNotesLeaveOutCommandLineOnlyFlags(t *testing.T) {
 
 func TestHelpListsCommandLineOnlyFlags(t *testing.T) {
 	_, list, _ := strings.Cut(envFlagsHelp, "can only be given on the command line:")
-	listed := strings.Split(strings.TrimSpace(list), ", ")
+	listed := strings.Fields(strings.ReplaceAll(list, ",", " "))
 	for _, flagName := range commandLineOnlyFlags {
 		if !slices.Contains(listed, "--"+flagName) {
 			t.Errorf("expected the help to list --%v, got %q", flagName, listed)
@@ -159,7 +162,7 @@ func TestHelpListsCommandLineOnlyFlags(t *testing.T) {
 func TestEveryOtherFlagCanBeSetFromEnv(t *testing.T) {
 	New().PersistentFlags().VisitAll(func(flag *pflag.Flag) {
 		switch flag.Name {
-		case "expression", "from-file", "inplace", "split-exp", "split-exp-file":
+		case "expression", "from-file", "front-matter", "inplace", "null-input", "split-exp", "split-exp-file":
 			return
 		}
 		var value string
