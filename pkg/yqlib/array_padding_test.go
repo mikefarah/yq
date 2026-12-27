@@ -36,15 +36,15 @@ func assertErrorMessage(t *testing.T, expected string, err error, context string
 
 func TestArrayPaddingDefaultLimit(t *testing.T) {
 	atLimit := &CandidateNode{Kind: SequenceNode}
-	indices := []*CandidateNode{createScalarNode(100000, "100000")}
+	indices := []*CandidateNode{createScalarNode(200000, "200000")}
 	_, err := traverseArrayWithIndices(Context{}, atLimit, indices, traversePreferences{})
 	assertErrorMessage(t, "", err, "at limit")
-	test.AssertResult(t, 100001, len(atLimit.Content))
+	test.AssertResult(t, 200001, len(atLimit.Content))
 
 	overLimit := &CandidateNode{Kind: SequenceNode}
-	indices = []*CandidateNode{createScalarNode(100001, "100001")}
+	indices = []*CandidateNode{createScalarNode(200001, "200001")}
 	_, err = traverseArrayWithIndices(Context{}, overLimit, indices, traversePreferences{})
-	assertErrorMessage(t, arrayPaddingError(100001, 100001, "", 100000), err, "over limit")
+	assertErrorMessage(t, arrayPaddingError(200001, 200001, "", 200000), err, "over limit")
 	test.AssertResult(t, 0, len(overLimit.Content))
 }
 
@@ -136,9 +136,8 @@ func TestArrayPaddingLimitProperties(t *testing.T) {
 		{"brackets", "a[4]=x\n", "", arrayPaddingError(4, 4, "", 3)},
 		{"with comment", "# hi\na.4=x\n", "", arrayPaddingError(4, 4, "", 3)},
 		{"comment does not count twice", "# hi\na.2=x\n", "a:\n  - null\n  - null\n  # hi\n  - x\n", ""},
-		{"many keys at total limit", "a.3=x\nb.3=x\n", "a:\n  - null\n  - null\n  - null\n  - x\nb:\n  - null\n  - null\n  - null\n  - x\n", ""},
-		{"many keys", "a.2=x\nb.2=x\nc.3=x\n", "", arrayPaddingError(3, 3, " on top of the 4 already added", 6)},
-		{"nested", "a.2.2.3=x\n", "", arrayPaddingError(3, 3, " on top of the 4 already added", 6)},
+		{"many keys", "a.2=x\nb.2=x\n", "", arrayPaddingError(2, 2, " on top of the 2 already added", 3)},
+		{"nested", "a.2.2=x\n", "", arrayPaddingError(2, 2, " on top of the 2 already added", 3)},
 		{"dense", "a.0=1\na.1=1\na.2=1\na.3=1\na.4=1\na.5=1\n", "a:\n  - \"1\"\n  - \"1\"\n  - \"1\"\n  - \"1\"\n  - \"1\"\n  - \"1\"\n", ""},
 	})
 }
@@ -195,11 +194,11 @@ func TestArrayPaddingLimitAcrossEvaluation(t *testing.T) {
 		expression  string
 		err         string
 	}{
-		{"many arrays at total limit", arrays(10), ".[] | .[3]", ""},
-		{"many arrays over total limit", arrays(11), ".[] | .[3]", arrayPaddingError(3, 3, " on top of the 30 already added", 30)},
-		{"many small gaps over total limit", arrays(31), ".[] | .[1]", arrayPaddingError(1, 1, " on top of the 30 already added", 30)},
-		{"growing one array", "{a: [], i: [3, 7, 11, 15, 19, 23, 27, 31, 35, 39, 43]}", ".i[] as $i | .a[$i]", arrayPaddingError(43, 3, " on top of the 30 already added", 30)},
-		{"total is per document", arrays(10) + "\n---\n" + arrays(10) + "\n", ".[] | .[3]", ""},
+		{"many arrays at total limit", arrays(5), ".[] | .[3]", ""},
+		{"many arrays over total limit", arrays(6), ".[] | .[3]", arrayPaddingError(3, 3, " on top of the 15 already added", 15)},
+		{"many small gaps over total limit", arrays(16), ".[] | .[1]", arrayPaddingError(1, 1, " on top of the 15 already added", 15)},
+		{"growing one array", "{a: [], i: [3, 7, 11, 15, 19, 23]}", ".i[] as $i | .a[$i]", arrayPaddingError(23, 3, " on top of the 15 already added", 15)},
+		{"total is per document", arrays(5) + "\n---\n" + arrays(5) + "\n", ".[] | .[3]", ""},
 	} {
 		t.Run(scenario.description, func(t *testing.T) {
 			_, err := NewStringEvaluator().Evaluate(scenario.expression, scenario.document, NewYamlEncoder(ConfiguredYamlPreferences), NewYamlDecoder(ConfiguredYamlPreferences))
@@ -216,11 +215,11 @@ func TestArrayPaddingLimitSplitExpression(t *testing.T) {
 		t.Fatal(err)
 	}
 	array := &CandidateNode{Kind: SequenceNode, Tag: "!!seq"}
-	for i := 0; i < 11; i++ {
+	for i := 0; i < 6; i++ {
 		array.AddChild(&CandidateNode{Kind: SequenceNode, Tag: "!!seq"})
 	}
 	_, err = NewMultiPrinterWriter(expression, YamlFormat).GetWriter(array)
-	assertErrorMessage(t, arrayPaddingError(1, 1, " on top of the 10 already added", 10), err, "split expression")
+	assertErrorMessage(t, arrayPaddingError(1, 1, " on top of the 5 already added", 5), err, "split expression")
 }
 
 func TestArrayPaddingTotalLimitOverflow(t *testing.T) {
@@ -235,7 +234,7 @@ func TestArrayPaddingLimitAcrossEmbeddedDecoding(t *testing.T) {
 		t.Fatal(err)
 	}
 	hasProperties := NewPropertiesDecoder() != nil
-	expectedError := arrayPaddingError(2, 2, " on top of the 6 already added", 6)
+	expectedError := arrayPaddingError(2, 2, " on top of the 2 already added", 3)
 	for _, scenario := range []struct {
 		description string
 		supported   bool
@@ -244,10 +243,9 @@ func TestArrayPaddingLimitAcrossEmbeddedDecoding(t *testing.T) {
 		err         string
 	}{
 		{"one from_props", hasProperties, "[a.2=x]", ".[] |= from_props", ""},
-		{"from_props at total limit", hasProperties, "[a.2=x, a.2=x, a.2=x]", ".[] |= from_props", ""},
-		{"many from_props", hasProperties, "[a.2=x, a.2=x, a.2=x, a.2=x]", ".[] |= from_props", expectedError},
+		{"many from_props", hasProperties, "[a.2=x, a.2=x]", ".[] |= from_props", expectedError},
 		{"one load_props", hasProperties, "[1]", fmt.Sprintf(".[] |= load_props(%q)", propsFile), ""},
-		{"many load_props", hasProperties, "[1, 2, 3, 4]", fmt.Sprintf(".[] |= load_props(%q)", propsFile), "failed to load " + propsFile + ": bad file '" + propsFile + "': " + expectedError},
+		{"many load_props", hasProperties, "[1, 2]", fmt.Sprintf(".[] |= load_props(%q)", propsFile), "failed to load " + propsFile + ": bad file '" + propsFile + "': " + expectedError},
 		{"load_props per document", hasProperties, "1\n---\n2\n", fmt.Sprintf("load_props(%q)", propsFile), ""},
 	} {
 		t.Run(scenario.description, func(t *testing.T) {

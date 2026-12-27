@@ -409,7 +409,7 @@ func TestArrayPaddingLimitFlag(t *testing.T) {
 		expected string
 		err      string
 	}{
-		{"default", []string{".[100001]"}, "", limitError("100000", "100001")},
+		{"default", []string{".[200001]"}, "", limitError("200000", "200001")},
 		{"lower limit", []string{"--max-array-padding-nodes=2", ".[3]"}, "", limitError("2", "3")},
 		{"exact limit", []string{"--max-array-padding-nodes=3", ".[3]"}, "null\n", ""},
 		{"zero", []string{"--max-array-padding-nodes=0", ".[1]"}, "", limitError("0", "1")},

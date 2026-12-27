@@ -7,7 +7,7 @@ import (
 
 const DefaultMaxAliasExpansionNodes = 1000000
 const DefaultMaxExpansionBytes = 128 * 1024 * 1024
-const DefaultMaxArrayPaddingNodes = 100000
+const DefaultMaxArrayPaddingNodes = 200000
 const DefaultMaxNestingDepth = 10000
 
 const unlimitedNestingDepth = -1

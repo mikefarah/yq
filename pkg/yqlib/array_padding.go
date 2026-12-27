@@ -7,11 +7,7 @@ import (
 
 // Expressions commonly read an index from many short arrays (e.g. .[].tags[5]), so the
 // total for an evaluation is this many times higher than the limit for a single gap.
-const evaluationPaddingFactor = 10
-
-// Numeric keys in properties files are often codes rather than positions (e.g. errors.40401),
-// so allow for a few of those. Printing a file that uses the whole total takes about 425 MB.
-const propertiesPaddingFactor = 2
+const evaluationPaddingFactor = 5
 
 // arrayPaddingBudget tracks the null elements added to fill gaps in arrays, so that
 // many gaps cannot add up to a huge document.
@@ -26,16 +22,12 @@ type arrayPaddingBudget struct {
 func newEvaluationArrayPaddingBudget() *arrayPaddingBudget {
 	return &arrayPaddingBudget{
 		limitFactor:      evaluationPaddingFactor,
-		embeddedDecoding: newPropertiesArrayPaddingBudget(),
+		embeddedDecoding: newDecodingArrayPaddingBudget(),
 	}
 }
 
 func newDecodingArrayPaddingBudget() *arrayPaddingBudget {
 	return &arrayPaddingBudget{limitFactor: 1}
-}
-
-func newPropertiesArrayPaddingBudget() *arrayPaddingBudget {
-	return &arrayPaddingBudget{limitFactor: propertiesPaddingFactor}
 }
 
 func (b *arrayPaddingBudget) totalLimit(limit int) int {
