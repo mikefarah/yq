@@ -3,13 +3,20 @@ package yqlib
 import (
 	"bufio"
 	"bytes"
+	"container/list"
 	"errors"
+	"fmt"
+	"io"
+	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/mikefarah/yq/v4/test"
 )
 
 func setupSplitWriterTest(t *testing.T) string {
@@ -326,4 +333,148 @@ func TestExplainReplaceError(t *testing.T) {
 			}
 		})
 	}
+}
+
+// failingSplitEncoder writes part of a result before it fails on the value "bad".
+type failingSplitEncoder struct {
+	Encoder
+}
+
+func (e failingSplitEncoder) Encode(writer io.Writer, node *CandidateNode) error {
+	if node.Value != "bad" {
+		return e.Encoder.Encode(writer, node)
+	}
+	// Larger than a writer's buffer, so that it would reach the file.
+	if _, err := io.WriteString(writer, strings.Repeat("partial", 10000)); err != nil {
+		return err
+	}
+	return errors.New("encoding failed")
+}
+
+func printSplitScalars(t *testing.T, nameExpression string, values ...string) error {
+	t.Helper()
+	InitExpressionParser()
+	expression, err := ExpressionParser.ParseExpression(nameExpression)
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := list.New()
+	for _, value := range values {
+		results.PushBack(&CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: value})
+	}
+	encoder := failingSplitEncoder{NewYamlEncoder(NewDefaultYamlPreferences())}
+	return NewPrinter(encoder, NewMultiPrinterWriter(expression, YamlFormat)).PrintResults(results)
+}
+
+func assertSplitFiles(t *testing.T, expected map[string]string) {
+	t.Helper()
+	actual := map[string]string{}
+	workDir := os.DirFS(".")
+	err := fs.WalkDir(workDir, ".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || path == "." {
+			return err
+		}
+		if entry.IsDir() {
+			actual[path] = "directory"
+			return nil
+		}
+		content, err := fs.ReadFile(workDir, path)
+		actual[path] = string(content)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(expected, actual) {
+		t.Errorf("expected files %q, got %q", expected, actual)
+	}
+}
+
+func TestPrinterSplitLeavesFileAloneWhenEncodingFails(t *testing.T) {
+	for _, allowAnyPath := range []bool{false, true} {
+		t.Run(fmt.Sprintf("allow any path %v", allowAnyPath), func(t *testing.T) {
+			setupSplitWriterTest(t)
+			ConfiguredSecurityPreferences.AllowWriteAnyPath = allowAnyPath
+			for _, name := range []string{"good.yml", "bad.yml", "later.yml"} {
+				if err := os.WriteFile(name, []byte("old "+name), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, err := os.Stat("bad.yml")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			err = printSplitScalars(t, ".", "good", "bad", "later")
+
+			test.AssertResult(t, "encoding failed", fmt.Sprint(err))
+			assertSplitFiles(t, map[string]string{
+				"good.yml":  "good\n",
+				"bad.yml":   "old bad.yml",
+				"later.yml": "old later.yml",
+			})
+			after, err := os.Stat("bad.yml")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !os.SameFile(before, after) {
+				t.Error("the existing file was replaced")
+			}
+		})
+	}
+}
+
+func TestPrinterSplitCreatesNothingWhenEncodingFails(t *testing.T) {
+	for _, allowAnyPath := range []bool{false, true} {
+		t.Run(fmt.Sprintf("allow any path %v", allowAnyPath), func(t *testing.T) {
+			setupSplitWriterTest(t)
+			ConfiguredSecurityPreferences.AllowWriteAnyPath = allowAnyPath
+
+			err := printSplitScalars(t, `"dir/" + .`, "bad")
+
+			test.AssertResult(t, "encoding failed", fmt.Sprint(err))
+			assertSplitFiles(t, map[string]string{})
+		})
+	}
+}
+
+func TestPrinterSplitSameFileKeepsLastCompleteResult(t *testing.T) {
+	setupSplitWriterTest(t)
+
+	err := printSplitScalars(t, `"same"`, "first", "second")
+	test.AssertResult(t, "<nil>", fmt.Sprint(err))
+	assertSplitFiles(t, map[string]string{"same.yml": "second\n"})
+
+	err = printSplitScalars(t, `"same"`, "third", "bad")
+	test.AssertResult(t, "encoding failed", fmt.Sprint(err))
+	assertSplitFiles(t, map[string]string{"same.yml": "third\n"})
+}
+
+func TestPrinterSplitNameExpressionStillChangesResult(t *testing.T) {
+	setupSplitWriterTest(t)
+
+	err := printSplitScalars(t, `(. = "changed") | "name"`, "original")
+
+	test.AssertResult(t, "<nil>", fmt.Sprint(err))
+	assertSplitFiles(t, map[string]string{"name.yml": "changed\n"})
+}
+
+func TestPrinterSplitRejectedPathLeavesFileAlone(t *testing.T) {
+	tempDir := setupSplitWriterTest(t)
+	outside := filepath.Join(tempDir, "outside.yml")
+	if err := os.WriteFile(outside, []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	err := printSplitScalars(t, `"../outside"`, "good")
+
+	if err == nil || !strings.Contains(err.Error(), "--security-allow-write-any-path") {
+		t.Errorf("expected the path to be rejected, got %v", err)
+	}
+	content, err := os.ReadFile(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	test.AssertResult(t, "old", string(content))
+	assertSplitFiles(t, map[string]string{})
 }

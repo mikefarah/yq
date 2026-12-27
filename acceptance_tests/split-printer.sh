@@ -224,4 +224,50 @@ EOL
   assertEquals "f: test_file3" "$doc3"
 }
 
+testSplitKeepsExistingFileWhenEncodingFails() {
+  mkdir test_dir1
+  echo "old a" > test_dir1/a.xml
+  echo "old b" > test_dir1/b.xml
+  cat >test.yml <<EOL
+n: a
+---
+n: b
+"x y": 1
+---
+n: c
+EOL
+
+  for flag in "" "--security-allow-write-any-path"; do
+    # shellcheck disable=SC2086
+    result=$(./yq $flag -o xml -s '"test_dir1/" + .n + ".xml"' test.yml 2>&1)
+    assertEquals "exit code" 1 $?
+    assertEquals 'Error: cannot use "x y" as an XML element name' "$result"
+    assertEquals "earlier result" "<n>a</n>" "$(cat test_dir1/a.xml)"
+    assertEquals "failed result" "old b" "$(cat test_dir1/b.xml)"
+    assertEquals "no other files" "a.xml b.xml" "$(ls -A test_dir1 | xargs)"
+  done
+}
+
+testSplitCreatesNoFileWhenEncodingFails() {
+  mkdir test_dir1
+
+  for flag in "" "--security-allow-write-any-path"; do
+    # shellcheck disable=SC2086
+    result=$(echo 'v: .nan' | ./yq $flag -o json -s '"test_dir1/sub/new"' 2>&1)
+    assertEquals "exit code" 1 $?
+    assertContains "$result" ".nan"
+    assertEquals "no files" "" "$(ls -A test_dir1)"
+  done
+}
+
+testSplitKeepsExistingFileWhenNulOutputFails() {
+  mkdir test_dir1
+  echo "old" > test_dir1/a.yml
+
+  result=$(echo '"a\0b"' | ./yq -0 -s '"test_dir1/a"' 2>&1)
+  assertEquals "exit code" 1 $?
+  assertContains "$result" "contains NUL char"
+  assertEquals "old" "$(cat test_dir1/a.yml)"
+}
+
 source ./scripts/shunit2
