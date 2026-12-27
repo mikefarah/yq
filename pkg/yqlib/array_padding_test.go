@@ -36,15 +36,15 @@ func assertErrorMessage(t *testing.T, expected string, err error, context string
 
 func TestArrayPaddingDefaultLimit(t *testing.T) {
 	atLimit := &CandidateNode{Kind: SequenceNode}
-	indices := []*CandidateNode{createScalarNode(100000, "100000")}
+	indices := []*CandidateNode{createScalarNode(200000, "200000")}
 	_, err := traverseArrayWithIndices(Context{}, atLimit, indices, traversePreferences{})
 	assertErrorMessage(t, "", err, "at limit")
-	test.AssertResult(t, 100001, len(atLimit.Content))
+	test.AssertResult(t, 200001, len(atLimit.Content))
 
 	overLimit := &CandidateNode{Kind: SequenceNode}
-	indices = []*CandidateNode{createScalarNode(100001, "100001")}
+	indices = []*CandidateNode{createScalarNode(200001, "200001")}
 	_, err = traverseArrayWithIndices(Context{}, overLimit, indices, traversePreferences{})
-	assertErrorMessage(t, arrayPaddingError(100001, 100001, "", 100000), err, "over limit")
+	assertErrorMessage(t, arrayPaddingError(200001, 200001, "", 200000), err, "over limit")
 	test.AssertResult(t, 0, len(overLimit.Content))
 }
 
@@ -142,6 +142,18 @@ func TestArrayPaddingLimitProperties(t *testing.T) {
 	})
 }
 
+func TestPropertiesWithNumericCodesUnderDefaultLimit(t *testing.T) {
+	decoder := NewPropertiesDecoder()
+	if decoder == nil {
+		t.Skip("no support for properties input")
+	}
+	expression := `[.name, .errors[40401], .hints[40401], .links[40401]] | join(",")`
+	input := "errors.40401=nf\nhints.40401=x\nlinks.40401=y\nname=a\n"
+	result, err := NewStringEvaluator().Evaluate(expression, input, NewYamlEncoder(ConfiguredYamlPreferences), decoder)
+	assertErrorMessage(t, "", err, "numeric codes")
+	test.AssertResult(t, "a,nf,x,y\n", result)
+}
+
 func TestPropertiesSkipsInvalidIndexWithComment(t *testing.T) {
 	decoder := NewPropertiesDecoder()
 	if decoder == nil {
@@ -182,11 +194,11 @@ func TestArrayPaddingLimitAcrossEvaluation(t *testing.T) {
 		expression  string
 		err         string
 	}{
-		{"many arrays at total limit", arrays(10), ".[] | .[3]", ""},
-		{"many arrays over total limit", arrays(11), ".[] | .[3]", arrayPaddingError(3, 3, " on top of the 30 already added", 30)},
-		{"many small gaps over total limit", arrays(31), ".[] | .[1]", arrayPaddingError(1, 1, " on top of the 30 already added", 30)},
-		{"growing one array", "{a: [], i: [3, 7, 11, 15, 19, 23, 27, 31, 35, 39, 43]}", ".i[] as $i | .a[$i]", arrayPaddingError(43, 3, " on top of the 30 already added", 30)},
-		{"total is per document", arrays(10) + "\n---\n" + arrays(10) + "\n", ".[] | .[3]", ""},
+		{"many arrays at total limit", arrays(5), ".[] | .[3]", ""},
+		{"many arrays over total limit", arrays(6), ".[] | .[3]", arrayPaddingError(3, 3, " on top of the 15 already added", 15)},
+		{"many small gaps over total limit", arrays(16), ".[] | .[1]", arrayPaddingError(1, 1, " on top of the 15 already added", 15)},
+		{"growing one array", "{a: [], i: [3, 7, 11, 15, 19, 23]}", ".i[] as $i | .a[$i]", arrayPaddingError(23, 3, " on top of the 15 already added", 15)},
+		{"total is per document", arrays(5) + "\n---\n" + arrays(5) + "\n", ".[] | .[3]", ""},
 	} {
 		t.Run(scenario.description, func(t *testing.T) {
 			_, err := NewStringEvaluator().Evaluate(scenario.expression, scenario.document, NewYamlEncoder(ConfiguredYamlPreferences), NewYamlDecoder(ConfiguredYamlPreferences))
@@ -203,11 +215,11 @@ func TestArrayPaddingLimitSplitExpression(t *testing.T) {
 		t.Fatal(err)
 	}
 	array := &CandidateNode{Kind: SequenceNode, Tag: "!!seq"}
-	for i := 0; i < 11; i++ {
+	for i := 0; i < 6; i++ {
 		array.AddChild(&CandidateNode{Kind: SequenceNode, Tag: "!!seq"})
 	}
 	_, err = NewMultiPrinterWriter(expression, YamlFormat).GetWriter(array)
-	assertErrorMessage(t, arrayPaddingError(1, 1, " on top of the 10 already added", 10), err, "split expression")
+	assertErrorMessage(t, arrayPaddingError(1, 1, " on top of the 5 already added", 5), err, "split expression")
 }
 
 func TestArrayPaddingTotalLimitOverflow(t *testing.T) {

@@ -7,7 +7,7 @@ import (
 
 // Expressions commonly read an index from many short arrays (e.g. .[].tags[5]), so the
 // total for an evaluation is this many times higher than the limit for a single gap.
-const evaluationPaddingFactor = 10
+const evaluationPaddingFactor = 5
 
 // arrayPaddingBudget tracks the null elements added to fill gaps in arrays, so that
 // many gaps cannot add up to a huge document.
