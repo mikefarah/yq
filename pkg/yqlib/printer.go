@@ -81,6 +81,18 @@ func removeLastEOL(b *bytes.Buffer) {
 	}
 }
 
+// resultWriter returns the writer for a result, and a function to call once the result is fully written to it.
+func (p *resultsPrinter) resultWriter(node *CandidateNode) (*bufio.Writer, func() error, error) {
+	if splitWriter, ok := p.printerWriter.(*multiPrintWriter); ok {
+		return splitWriter.deferredWriter(node)
+	}
+	writer, err := p.printerWriter.GetWriter(node)
+	if err != nil {
+		return nil, nil, err
+	}
+	return writer, writer.Flush, nil
+}
+
 func (p *resultsPrinter) PrintResults(matchingNodes *list.List) error {
 	log.Debugf("PrintResults for %v matches", matchingNodes.Len())
 
@@ -118,7 +130,7 @@ func (p *resultsPrinter) PrintResults(matchingNodes *list.List) error {
 		mappedDoc := el.Value.(*CandidateNode)
 		log.Debugf("print sep logic: p.firstTimePrinting: %v, previousDocIndex: %v", p.firstTimePrinting, p.previousDocIndex)
 		log.Debugf("%v", NodeToString(mappedDoc))
-		writer, errorWriting := p.printerWriter.GetWriter(mappedDoc)
+		writer, finishWriting, errorWriting := p.resultWriter(mappedDoc)
 		if errorWriting != nil {
 			return errorWriting
 		}
@@ -163,7 +175,7 @@ func (p *resultsPrinter) PrintResults(matchingNodes *list.List) error {
 		}
 
 		p.previousDocIndex = mappedDoc.GetDocument()
-		if err := writer.Flush(); err != nil {
+		if err := finishWriting(); err != nil {
 			return err
 		}
 		log.Debugf("done printing results")

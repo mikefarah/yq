@@ -33,7 +33,7 @@ func initCommand(cmd *cobra.Command, args []string) (string, []string, error) {
 	handleBackwardsCompatibility()
 
 	if err := validateCommandFlags(args); err != nil {
-		return "", nil, nameEnvFlags(err, "null-input", "front-matter", "indent")
+		return "", nil, err
 	}
 
 	if err := configureFormats(args); err != nil {
@@ -90,6 +90,9 @@ func validateCommandFlags(args []string) error {
 	}
 
 	if indent < 0 {
+		if flagsFromEnv["indent"] {
+			return fmt.Errorf("indent must not be negative (set in the environment: %v)", flagEnvName("indent"))
+		}
 		return fmt.Errorf("indent must not be negative")
 	}
 

@@ -2,6 +2,7 @@ package yqlib
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -67,6 +68,40 @@ func NewMultiPrinterWriter(expression *ExpressionNode, format *Format) PrinterWr
 }
 
 func (sp *multiPrintWriter) GetWriter(node *CandidateNode) (*bufio.Writer, error) {
+	name, err := sp.fileName(node)
+	if err != nil {
+		return nil, err
+	}
+	return sp.openFile(name)
+}
+
+// deferredWriter returns a writer that keeps the result in memory, and a function that opens the
+// file and writes the result to it. A result that fails to encode then leaves its file alone.
+// The name is worked out first, as its expression can change the node.
+func (sp *multiPrintWriter) deferredWriter(node *CandidateNode) (*bufio.Writer, func() error, error) {
+	name, err := sp.fileName(node)
+	if err != nil {
+		return nil, nil, err
+	}
+	var result bytes.Buffer
+	resultWriter := bufio.NewWriter(&result)
+	writeFile := func() error {
+		if err := resultWriter.Flush(); err != nil {
+			return err
+		}
+		fileWriter, err := sp.openFile(name)
+		if err != nil {
+			return err
+		}
+		if _, err := result.WriteTo(fileWriter); err != nil {
+			return err
+		}
+		return fileWriter.Flush()
+	}
+	return resultWriter, writeFile, nil
+}
+
+func (sp *multiPrintWriter) fileName(node *CandidateNode) (string, error) {
 	name := ""
 
 	indexVariableNode := CandidateNode{Kind: ScalarNode, Tag: "!!int", Value: fmt.Sprintf("%v", sp.index)}
@@ -78,7 +113,7 @@ func (sp *multiPrintWriter) GetWriter(node *CandidateNode) (*bufio.Writer, error
 	context.SetVariable("index", indexVariableNode.AsList())
 	result, err := sp.treeNavigator.GetMatchingNodes(context, sp.nameExpression)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	if result.MatchingNodes.Len() > 0 {
 		name = result.MatchingNodes.Front().Value.(*CandidateNode).Value
@@ -87,14 +122,18 @@ func (sp *multiPrintWriter) GetWriter(node *CandidateNode) (*bufio.Writer, error
 	if !extensionRegexp.MatchString(name) {
 		name = fmt.Sprintf("%v.%v", name, sp.extension)
 	}
+	return name, nil
+}
 
+func (sp *multiPrintWriter) openFile(name string) (*bufio.Writer, error) {
 	var f *os.File
+	var err error
 	if ConfiguredSecurityPreferences.AllowWriteAnyPath {
 		err = os.MkdirAll(filepath.Dir(name), 0750)
 		if err != nil {
 			return nil, err
 		}
-		f, err = os.Create(name)
+		f, err = os.Create(name) // #nosec G304 -- explicitly allowed by --security-allow-write-any-path
 	} else {
 		f, err = sp.createLocalFile(name)
 	}

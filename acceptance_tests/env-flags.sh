@@ -1,8 +1,7 @@
 #!/bin/bash
 
 # Flags can also be set with an environment variable, e.g. YQ_INDENT for --indent.
-# --expression, --from-file, --inplace, --split-exp and --split-exp-file can only be given
-# on the command line.
+# Some can only be given on the command line, see the end of yq --help.
 
 # the variables checked so far, see testEverySettingIsCovered
 covered=""
@@ -54,7 +53,6 @@ testGeneralSettings() {
   assertEnvMatchesFlag exit-status true .missing
   assertEnvMatchesFlag unwrapScalar false '.a.b[1]'
   assertEnvMatchesFlag string-interpolation false '"\(1 + 1)"'
-  assertEnvMatchesFlag null-input true '.z = 1'
   assertEnvMatchesFlag debug-node-info true .
   input='a: 1\n---\na: 2\n'
   assertEnvMatchesFlag no-doc true .
@@ -142,12 +140,6 @@ testOperatorSettings() {
   assertEnvMatchesFlag security-allow-load-dir "$outsideDir" -n "load(\"$outsideDir/in.yml\")"
   assertEnvMatchesFlag security-allow-load-dir "/missing:$outsideDir:" -n "load(\"$outsideDir/in.yml\")"
   rm -rf "$outsideDir"
-}
-
-testFileSettings() {
-  input=''
-  printf -- '---\na: 1\n---\ntext\n' > "$dir/front.md"
-  assertEnvMatchesFlag front-matter extract '.a = 2' "$dir/front.md"
 }
 
 testWriteAnyPath() {
@@ -261,6 +253,32 @@ testFromFileEnvIsIgnored() {
   export YQ_FROM_FILE=missing
   assertEquals "missing file" "a: 1" "$(./yq "$dir/in.yml" 2>&1)"
   unset YQ_FROM_FILE
+}
+
+testNullInputEnvIsIgnored() {
+  covered="$covered YQ_NULL_INPUT "
+  newFile
+  for value in true maybe; do
+    assertEquals "$value: stdin" "1" "$(echo 'a: 1' | YQ_NULL_INPUT=$value ./yq .a 2>&1)"
+    assertEquals "$value: stdin with ea" "1" "$(echo 'a: 1' | YQ_NULL_INPUT=$value ./yq ea .a 2>&1)"
+    X=$(YQ_NULL_INPUT=$value ./yq .a "$dir/in.yml" 2>&1)
+    assertEquals "$value: exit code with a file" 0 $?
+    assertEquals "$value: file" "1" "$X"
+  done
+  assertEquals "the flag still applies" "null" "$(echo 'a: 1' | YQ_NULL_INPUT=false ./yq -n .a 2>&1)"
+}
+
+testFrontMatterEnvIsIgnored() {
+  covered="$covered YQ_FRONT_MATTER "
+  printf 'a: 1\n---\na: 2\n' > "$dir/two.yml"
+  for value in extract process other; do
+    for command in eval eval-all; do
+      X=$(YQ_FRONT_MATTER=$value ./yq "$command" '.a += 5' "$dir/two.yml" 2>&1)
+      assertEquals "$value: $command" "$(printf 'a: 6\n---\na: 7')" "$X"
+    done
+  done
+  X=$(YQ_FRONT_MATTER=process ./yq --front-matter=extract '.a += 5' "$dir/two.yml" 2>&1)
+  assertEquals "the flag still applies" "a: 6" "$X"
 }
 
 testSplitEnvIsIgnored() {
@@ -395,11 +413,15 @@ testOutputFlagsWinOverConflictingEnv() {
   assertContains "$(YQ_LUA_GLOBALS=true ./yq -o=lua --lua-prefix='X = ' . "$dir/in.yml")" "X = {"
 }
 
-testConflictFromEnvNamesTheVariable() {
-  newFile
-  X=$(YQ_NULL_INPUT=true ./yq . "$dir/in.yml" 2>&1)
+testNegativeIndentNamesTheVariable() {
+  X=$(YQ_INDENT=-1 ./yq -n 1 2>&1)
   assertEquals 1 $?
-  assertEquals "Error: cannot pass files in when using null-input flag (set in the environment: YQ_NULL_INPUT)" "$X"
+  assertEquals "Error: indent must not be negative (set in the environment: YQ_INDENT)" "$X"
+  X=$(YQ_INDENT=4 ./yq -I=-1 -n 1 2>&1)
+  assertEquals "Error: indent must not be negative" "$X"
+  newFile
+  X=$(YQ_INDENT=4 ./yq -n . "$dir/in.yml" 2>&1)
+  assertEquals "other errors" "Error: cannot pass files in when using null-input flag" "$X"
 }
 
 testErrorsMentionTheVariable() {
@@ -428,7 +450,8 @@ testVerboseShowsVariables() {
   X=$(YQ_COLORS=true ./yq -v -i . "$dir/in.yml" 2>&1)
   assertContains "$X" 'ignored YQ_COLORS=\"true\", as it conflicts with another flag or does not apply when writing files'
   assertEquals "logged once" 1 "$(echo "$X" | grep -c YQ_COLORS)"
-  X=$(YQ_INPLACE=true YQ_EXPRESSION=.b YQ_FROM_FILE=x YQ_SPLIT_EXP=.a YQ_SPLIT_EXP_FILE=x ./yq -v . "$dir/in.yml" 2>&1)
+  X=$(YQ_INPLACE=true YQ_EXPRESSION=.b YQ_FROM_FILE=x YQ_SPLIT_EXP=.a YQ_SPLIT_EXP_FILE=x \
+    YQ_NULL_INPUT=true YQ_FRONT_MATTER=extract ./yq -v . "$dir/in.yml" 2>&1)
   assertNotContains "$X" "environment variables:"
   assertNotContains "$(./yq -v . "$dir/in.yml" 2>&1)" "environment variables:"
   assertEquals "a: 1" "$(YQ_INDENT=4 ./yq . "$dir/in.yml" 2>&1)"
