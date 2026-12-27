@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 
@@ -830,6 +831,55 @@ var hclFormatScenarios = []formatScenario{
 		scenarioType: "roundtrip",
 	},
 	{
+		description:  "Roundtrip: comments stay with their own attribute when blocks share attribute names",
+		skipDoc:      true,
+		input:        "variable \"a\" {\n  # type of a\n  type = string\n  # default of a\n  default = \"x\"\n}\nvariable \"b\" {\n  # type of b\n  type = number\n  default = 1\n}\nvariable \"c\" {\n  type = bool\n}\n",
+		expected:     "variable \"a\" {\n  # type of a\n  type = string\n  # default of a\n  default = \"x\"\n}\nvariable \"b\" {\n  # type of b\n  type = number\n  default = 1\n}\nvariable \"c\" {\n  type = bool\n}\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: comments are not copied into lists, objects or function calls",
+		skipDoc:      true,
+		input:        "# top\nx = 1\n# the name\nname = \"a\"\nlist = [{ name = \"b\" }]\nobj = { name = \"c\" }\ncall = merge(var.t, {\n  name = \"d\"\n})\n",
+		expected:     "# top\nx = 1\n# the name\nname = \"a\"\nlist = [{\n  name = \"b\"\n}]\nobj = {\n  name = \"c\"\n}\ncall = merge(var.t, {\n  name = \"d\"\n})\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Comments on repeated keys at different levels",
+		skipDoc:      true,
+		input:        "x: 1\n# top\n# of file\nname: a\nblk:\n  # in block\n  # name\n  name: b\n  obj: {\n    # in object\n    name: c}\n",
+		expected:     "x = 1\n# top\n# of file\nname = \"a\"\nblk {\n  # in block\n  # name\n  name = \"b\"\n  obj = {\n    # in object\n    name = \"c\"\n  }\n}\n",
+		scenarioType: "encode",
+	},
+	{
+		description:  "Comments on repeated properties keys",
+		skipDoc:      true,
+		input:        "x = 1\n# first type\na.type = one\n# second type\nb.type = two\nc.type = three\n",
+		expected:     "x = \"1\"\na {\n  # first type\n  type = \"one\"\n}\nb {\n  # second type\n  type = \"two\"\n}\nc {\n  type = \"three\"\n}\n",
+		scenarioType: "encode-props",
+	},
+	{
+		description:  "Comments on block keys are not copied to an attribute with the same name",
+		skipDoc:      true,
+		input:        "x: 1\n# the server block\nserver:\n  port: 80\nother:\n  server: web\n",
+		expected:     "x = 1\nserver {\n  port = 80\n}\nother {\n  server = \"web\"\n}\n",
+		scenarioType: "encode",
+	},
+	{
+		description:  "Roundtrip: comments are not copied into expressions split over lines",
+		skipDoc:      true,
+		input:        "# top\nx = 1\n# doc\nfoo = 1\nl = (var.a ||\n  foo == 2)\nm = [(var.a ||\n  foo == 2)]\n",
+		expected:     "# top\nx = 1\n# doc\nfoo = 1\nl = (var.a ||\n  foo == 2)\nm = [(var.a ||\n  foo == 2)]\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: comments between heredocs and strings that look like attributes",
+		skipDoc:      true,
+		input:        "blk {\n  a = <<EOT\nb = 1\nEOT\n  # about b, $1\n  b = \"b    = ${x}\"\n  # about c    = 3\n  c = [1, \"c = 2\"]\n}\n",
+		expected:     "blk {\n  a = <<EOT\nb = 1\nEOT\n  # about b, $1\n  b = \"b    = ${x}\"\n  # about c    = 3\n  c = [1, \"c = 2\"]\n}\n",
+		scenarioType: "roundtrip",
+	},
+	{
 		description:  "Roundtrip: heredocs inside lists and objects",
 		skipDoc:      true,
 		input:        "c = [<<EOT\nhi\nEOT\n, \"x\"]\no = { k = <<EOT\nyo\nEOT\n }",
@@ -857,6 +907,58 @@ var hclFormatScenarios = []formatScenario{
 		input:        "b = [var.a ? \"x\" : <<EOT\nhi\nEOT\n, 2]",
 		expected:     "b = [var.a ? \"x\" : <<EOT\nhi\nEOT\n, 2]\n",
 		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: expression split over lines in a list is put in parentheses",
+		skipDoc:      true,
+		input:        "a = 1\nl = [\n  var.a\n    ? 1 : 2,\n]",
+		expression:   ".a = 2",
+		expected:     "a = 2\nl = [(var.a\n    ? 1 : 2)]\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: split expression moved out of a list",
+		skipDoc:      true,
+		input:        "l = [\n  var.a # why\n    || var.b, # trailing\n]",
+		expression:   ".b = .l[0]",
+		expected:     "l = [(var.a # why\n    || var.b)]\nb = (var.a # why\n    || var.b)\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: split expression ending in a heredoc",
+		skipDoc:      true,
+		input:        "l = [\n  var.a\n    ? 1 : <<EOT\nhi\nEOT\n  , 2,\n]",
+		expected:     "l = [(\nvar.a\n    ? 1 : <<EOT\nhi\nEOT\n), 2]\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: expression that is valid over several lines gets no parentheses",
+		skipDoc:      true,
+		input:        "a = (var.a # why\n  == var.b)\nl = [f(\n  var.a\n  || var.b\n)]",
+		expected:     "a = (var.a # why\n  == var.b)\nl = [f(\n  var.a\n  || var.b\n)]\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: line starting with == is not joined on to the previous line",
+		skipDoc:      true,
+		input:        "a = (var.a\n  == var.b)\nb = (<<EOT\nhi\nEOT\n  == var.b)\nc = { k   = 1 }",
+		expected:     "a = (var.a\n  == var.b)\nb = (<<EOT\nhi\nEOT\n  == var.b)\nc = {\n  k = 1\n}\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: changed split expression is quoted",
+		skipDoc:      true,
+		input:        "l = [\n  var.a\n    || var.b,\n]",
+		expression:   `.l[0] |= sub("var.b"; "var.c")`,
+		expected:     "l = [\"var.a\\n    || var.c\"]\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Split strings from other formats are quoted with unquoted expressions",
+		skipDoc:      true,
+		input:        "l:\n  - |-\n    var.a\n      || var.b\n",
+		expected:     "l = [\"var.a\\n  || var.b\"]\n",
+		scenarioType: "encode-unquoted",
 	},
 	{
 		description:  "Roundtrip: heredocs inside nested lists and objects",
@@ -1253,6 +1355,65 @@ func TestHclFormatScenarios(t *testing.T) {
 	documentScenarios(t, "usage", "hcl", genericScenarios, documentHclScenario)
 }
 
+func TestHclSplitListExpressionsRoundTrip(t *testing.T) {
+	for _, expression := range []string{
+		"var.a\n  ? 1 : 2",
+		"var.a\n  || var.b",
+		"var.a ||\n  var.b",
+		"var.a !=\n  var.b",
+		"var.a\n  == var.b",
+		"var.a # why\n  == var.b",
+		"<<EOT\nhi\nEOT\n  == var.b",
+		"var.a // why\n  || var.b",
+		"var.a /* why\n  */ || var.b",
+		"var.a\n  .c",
+		"var.a\n  [0]",
+		"var.a\n  [*].id",
+		"f(1)\n  .c",
+		"-\n  var.a",
+		"var.a\r\n  || var.b",
+		"var.a\n  ? 1 : <<EOT\n  hi\nEOT\n",
+	} {
+		for _, format := range []string{"l = [%v]", "l = [[%v], { k = [%v] }]", "l = [f(%v), (%v)]"} {
+			input := strings.ReplaceAll(format, "%v", expression)
+			for _, clearStyle := range []string{".", `... style=""`} {
+				s := formatScenario{input: input, expression: clearStyle}
+				once, err := processFormatScenario(s, NewHclDecoder(), NewHclEncoder(ConfiguredHclPreferences))
+				if err != nil {
+					t.Errorf("%q: %v", input, err)
+					continue
+				}
+				if strings.Count(once, expression) != strings.Count(input, expression) {
+					t.Errorf("%q: expression changed in %q", input, once)
+				}
+				s.input = once
+				twice, err := processFormatScenario(s, NewHclDecoder(), NewHclEncoder(ConfiguredHclPreferences))
+				if err != nil {
+					t.Errorf("%q: cannot read back %q: %v", input, once, err)
+				}
+				test.AssertResultWithContext(t, once, twice, input)
+			}
+		}
+	}
+}
+
+func TestHclExpressionTokensOnlyAcceptsOneExpression(t *testing.T) {
+	for _, source := range []string{
+		"a) || (b",
+		"a)\nb = (c",
+		"a\nb = c",
+		"a\nb {\n}",
+		"a\nb",
+		"a, b",
+		"a /*",
+		"",
+	} {
+		if tokens, err := hclExpressionTokens(source, true); err == nil {
+			t.Errorf("expected %q to be rejected, got %q", source, tokens.Bytes())
+		}
+	}
+}
+
 func TestHclNestedOutputChecksHeredocOnce(t *testing.T) {
 	for name, brackets := range map[string][]string{"lists": {"[", "]"}, "objects": {"{ b = ", "}"}} {
 		t.Run(name, func(t *testing.T) {
@@ -1278,5 +1439,27 @@ func TestHclNestedOutputChecksHeredocOnce(t *testing.T) {
 				t.Errorf("a heredoc took %v extra allocations at 50 levels but %v at 200", shallow, deep)
 			}
 		})
+	}
+}
+
+func TestHclCommentsAreAddedInOnePass(t *testing.T) {
+	allocations := func(attributes int) float64 {
+		root := &CandidateNode{Kind: MappingNode}
+		for i := range attributes {
+			key := createStringScalarNode(fmt.Sprintf("k%d", i))
+			key.HeadComment = "# about this"
+			root.AddKeyValueChild(key, createStringScalarNode("v"))
+		}
+		encoder := NewHclEncoder(NewDefaultHclPreferences())
+		return testing.AllocsPerRun(5, func() {
+			if err := encoder.Encode(io.Discard, root); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	// four times the comments should take about four times the work, not sixteen
+	few, many := allocations(50), allocations(200)
+	if many > 6*few {
+		t.Errorf("writing 50 comments took %v allocations but 200 took %v", few, many)
 	}
 }
