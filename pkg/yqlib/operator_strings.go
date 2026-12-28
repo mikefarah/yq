@@ -246,7 +246,8 @@ func substituteStringOperator(d *dataTreeNavigator, context Context, expressionN
 
 	// sub ignores what comes after the regex when there are flags. That is left as it is, but jq users
 	// will expect them to work with gsub.
-	if expressionNode.Operation.StringValue == "gsub" && block.RHS != nil && block.RHS.Operation.OperationType == blockOpType {
+	if expressionNode.Operation.StringValue == "gsub" && block.RHS != nil &&
+		(block.RHS.Operation.OperationType == blockOpType || block.RHS.Operation.OperationType == unionOpType) {
 		return Context{}, fmt.Errorf(`gsub does not support flags. It always replaces every match, and to ignore case use an expression like gsub("(?i)cat"; "dog")`)
 	}
 
@@ -567,6 +568,7 @@ func trimAffixOperator(d *dataTreeNavigator, context Context, expressionNode *Ex
 		}
 		result := candidate.CreateReplacement(ScalarNode, node.Tag, prefs.Trim(node.Value, affix.Value))
 		result.Style = node.Style
+		copyDocumentDetails(candidate, result)
 		results.PushBack(result)
 	}
 

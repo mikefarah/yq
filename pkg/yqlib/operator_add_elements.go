@@ -33,7 +33,9 @@ func addElementsOperator(_ *dataTreeNavigator, context Context, _ *ExpressionNod
 			return Context{}, err
 		}
 		if sum == nil {
-			results.PushBack(candidate.CreateReplacement(ScalarNode, "!!null", "null"))
+			null := candidate.CreateReplacement(ScalarNode, "!!null", "null")
+			copyDocumentDetails(candidate, null)
+			results.PushBack(null)
 			continue
 		}
 

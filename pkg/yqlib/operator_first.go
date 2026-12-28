@@ -36,6 +36,11 @@ func firstOrLastOperator(d *dataTreeNavigator, context Context, expressionNode *
 			continue
 		}
 
+		if !candidate.CanVisitValues() {
+			// splatting would turn a null in the document into an array
+			continue
+		}
+
 		match, err := firstOrLastMatch(d, context, candidate, expressionNode.RHS, prefs.Last)
 		if err != nil {
 			return Context{}, err

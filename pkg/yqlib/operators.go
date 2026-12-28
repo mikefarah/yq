@@ -59,16 +59,23 @@ func copyAsReplacementWithoutComments(candidate *CandidateNode, replacement *Can
 	result.HeadComment = ""
 	result.LineComment = ""
 	result.FootComment = ""
+	copyDocumentDetails(candidate, result)
 	return result
+}
+
+// copyDocumentDetails keeps results from different documents apart. Only nodes with
+// a parent can look these up.
+func copyDocumentDetails(from *CandidateNode, to *CandidateNode) {
+	to.SetDocument(from.GetDocument())
+	to.SetFilename(from.GetFilename())
+	to.SetFileIndex(from.GetFileIndex())
 }
 
 // createUnattachedNull is for when there is no matching node. Unlike a replacement, it does not take
 // the place of the candidate in the document, so e.g. deleting it does not delete the candidate.
 func createUnattachedNull(candidate *CandidateNode) *CandidateNode {
 	null := createScalarNode(nil, "null")
-	null.SetDocument(candidate.GetDocument())
-	null.SetFilename(candidate.GetFilename())
-	null.SetFileIndex(candidate.GetFileIndex())
+	copyDocumentDetails(candidate, null)
 	return null
 }
 

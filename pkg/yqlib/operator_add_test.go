@@ -719,6 +719,16 @@ var addOperatorScenarios = []expressionScenario{
 			"D0, P[l], (!!map)::{<<: *x, <<: *y, c: 2, d: 3}\n",
 		},
 	},
+	{
+		skipDoc:    true,
+		document:   "[1, 2]\n---\n[3, 4]\n---\n[]\n",
+		expression: `add`,
+		expected: []string{
+			"D0, P[], (!!int)::3\n",
+			"D1, P[], (!!int)::7\n",
+			"D2, P[], (!!null)::null\n",
+		},
+	},
 }
 
 func TestAddOperatorScenarios(t *testing.T) {

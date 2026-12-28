@@ -145,6 +145,17 @@ var roundOperatorScenarios = []expressionScenario{
 			"D0, P[], (!!map)::a: &a 3 # price\nb: 3 # copy\n",
 		},
 	},
+	{
+		skipDoc:    true,
+		document:   "-1.5\n---\n2.6\n",
+		expression: `(round, abs)`,
+		expected: []string{
+			"D0, P[], (!!int)::-2\n",
+			"D1, P[], (!!int)::3\n",
+			"D0, P[], (!!float)::1.5\n",
+			"D1, P[], (!!float)::2.6\n",
+		},
+	},
 }
 
 func TestRoundOperatorScenarios(t *testing.T) {

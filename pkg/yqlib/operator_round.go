@@ -74,6 +74,9 @@ func mapNumbers(context Context, name string, calculate func(node *CandidateNode
 		}
 
 		result := calculate(node, tag, value)
+		if result != node {
+			copyDocumentDetails(candidate, result)
+		}
 		if node != candidate {
 			result = copyAsReplacementWithoutComments(candidate, result)
 		}

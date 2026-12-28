@@ -429,6 +429,29 @@ var stringsOperatorScenarios = []expressionScenario{
 		expectedError: `gsub does not support flags. It always replaces every match, and to ignore case use an expression like gsub("(?i)cat"; "dog")`,
 	},
 	{
+		skipDoc:       true,
+		document:      "cat",
+		expression:    `gsub("c", "b", "i")`,
+		expectedError: `gsub does not support flags. It always replaces every match, and to ignore case use an expression like gsub("(?i)cat"; "dog")`,
+	},
+	{
+		skipDoc:    true,
+		document:   "ab\n---\nac\n",
+		expression: `ltrimstr("a")`,
+		expected: []string{
+			"D0, P[], (!!str)::b\n",
+			"D1, P[], (!!str)::c\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   "cat",
+		expression: `gsub("a", "b")`,
+		expected: []string{
+			"D0, P[], (!!str)::cbt\n",
+		},
+	},
+	{
 		description:    "Test using regex",
 		subdescription: "Like jq's equivalent, this works like match but only returns true/false instead of full match details",
 		document:       `["cat", "dog"]`,
