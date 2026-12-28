@@ -35,6 +35,7 @@ vendor/
 tmp/
 cover/
 yq
+!/skills/yq/
 
 # snapcraft
 parts/
