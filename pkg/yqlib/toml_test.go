@@ -900,6 +900,22 @@ url = "third.whl" # third wheel
 		expected:     rtCommentBeforeArrayOfInlineTables,
 		scenarioType: "roundtrip",
 	},
+	{
+		skipDoc:      true,
+		description:  "Root inline table stays in the root when it comes after a table",
+		input:        "z = { x = 1 }\n[a]\nk = 1\n",
+		expression:   "sort_keys(.)",
+		expected:     "z = { x = 1 }\n\n[a]\nk = 1\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		skipDoc:      true,
+		description:  "Root values stay in the root when they come after an array of inline tables",
+		input:        "z = 1\ny = { x = 1 }\na = [{ x = 1 }]\n",
+		expression:   "sort_keys(.)",
+		expected:     "z = 1\ny = { x = 1 }\n\n[[a]]\nx = 1\n",
+		scenarioType: "roundtrip",
+	},
 }
 
 func testTomlScenario(t *testing.T, s formatScenario) {

@@ -105,4 +105,77 @@ testSortKeysXml() {
 </z>' "$(./yq -S '.' test.xml)"
 }
 
+assertSorted() {
+  assertEquals "$1" "$3" "$(printf '%b' "$2" | ./yq -S -p "$1" -o "$1" '.')"
+}
+
+testSortKeysToml() {
+  # values that belong to the root have to stay above the tables
+  assertSorted toml 'z = 1\n[b]\nq = 1\n[b.a]\nx = 1\n[a]\ny = 2\n# about c\nc = {f = 1, e = 2}\n[[c]]\ng = 1\nd = 2\n' 'z = 1
+
+[a]
+# about c
+c = { e = 2, f = 1 }
+y = 2
+
+[b]
+q = 1
+
+[b.a]
+x = 1
+
+[[c]]
+d = 2
+g = 1'
+}
+
+testSortKeysTomlInlineTablesStayInTheRoot() {
+  assertSorted toml 'z = { x = 1 }\n[a]\nk = 1\n' 'z = { x = 1 }
+
+[a]
+k = 1'
+  assertSorted toml 'z = 1\nb = [{x = 1}]\ny = {x = 1}\n[a]\nk = 1\n' 'z = 1
+y = { x = 1 }
+
+[[b]]
+x = 1
+
+[a]
+k = 1'
+}
+
+testSortKeysHcl() {
+  assertSorted hcl 'z = 1\nresource "b" "a" {\n  y = 1\n  # about x\n  x = 2\n}\nresource "a" "a" {\n  y = 1\n}\na = 2\n' 'a = 2
+resource "a" "a" {
+  y = 1
+}
+resource "b" "a" {
+  # about x
+  x = 2
+  y = 1
+}
+z = 1'
+}
+
+testSortKeysCsv() {
+  assertSorted csv 'b,a\n1,2\n3,4\n' 'a,b
+2,1
+4,3'
+  assertEquals 'a,b
+2,1
+4,3' "$(./yq -n -S -o=csv '[{"b": 1, "a": 2}, {"a": 4, "b": 3}]')"
+}
+
+testSortKeysIni() {
+  # keys outside of a section have to stay above the sections
+  assertSorted ini 'z=1\n[b]\ny=1\nx=2\n[a]\nq=1\n' 'z = 1
+
+[a]
+q = 1
+
+[b]
+x = 2
+y = 1'
+}
+
 source ./scripts/shunit2

@@ -135,22 +135,15 @@ func (te *tomlEncoder) encodeRootMapping(w io.Writer, node *CandidateNode) error
 		}
 	}
 
-	for i := 0; i < len(node.Content); i += 2 {
-		keyNode := node.Content[i]
-		valNode := node.Content[i+1]
-		if isTomlAttribute(valNode) {
-			if err := te.encodeTopLevelEntry(w, []string{keyNode.Value}, valNode); err != nil {
-				return err
-			}
-		}
-	}
-
-	for i := 0; i < len(node.Content); i += 2 {
-		keyNode := node.Content[i]
-		valNode := node.Content[i+1]
-		if !isTomlAttribute(valNode) {
-			if err := te.encodeTopLevelEntry(w, []string{keyNode.Value}, valNode); err != nil {
-				return err
+	// Anything written after a table header belongs to that table, so tables have to come last.
+	for _, kind := range []tomlRootEntryKind{tomlRootAttribute, tomlRootInlineTable, tomlRootInlineTableArray, tomlRootTable} {
+		for i := 0; i < len(node.Content); i += 2 {
+			keyNode := node.Content[i]
+			valNode := node.Content[i+1]
+			if tomlRootEntryKindOf(valNode) == kind {
+				if err := te.encodeTopLevelEntry(w, []string{keyNode.Value}, valNode); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -229,11 +222,38 @@ func isTomlArrayOfTables(seq *CandidateNode) bool {
 	return true
 }
 
-func isTomlAttribute(node *CandidateNode) bool {
-	if node.Kind == ScalarNode {
-		return true
+type tomlRootEntryKind int
+
+const (
+	tomlRootAttribute tomlRootEntryKind = iota
+	tomlRootInlineTable
+	tomlRootInlineTableArray // written with [[key]] headers at the root
+	tomlRootTable
+)
+
+func tomlRootEntryKindOf(node *CandidateNode) tomlRootEntryKind {
+	switch node.Kind {
+	case ScalarNode:
+		return tomlRootAttribute
+	case MappingNode:
+		if node.EncodeHint == EncodeHintInline {
+			return tomlRootInlineTable
+		}
+	case SequenceNode:
+		if len(node.Content) == 0 {
+			return tomlRootAttribute
+		}
+		if isTomlArrayOfTables(node) {
+			return tomlRootTable
+		}
+		for _, item := range node.Content {
+			if item.Kind != MappingNode {
+				return tomlRootAttribute
+			}
+		}
+		return tomlRootInlineTableArray
 	}
-	return node.Kind == SequenceNode && !isTomlArrayOfTables(node)
+	return tomlRootTable
 }
 
 func (te *tomlEncoder) writeAttribute(w io.Writer, key string, value *CandidateNode) error {
