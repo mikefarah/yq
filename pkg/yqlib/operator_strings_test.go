@@ -393,6 +393,42 @@ var stringsOperatorScenarios = []expressionScenario{
 		},
 	},
 	{
+		skipDoc:    true,
+		document:   `{a: &ver v1.2, b: *ver}`,
+		expression: `.b |= ltrimstr("v")`,
+		expected: []string{
+			"D0, P[], (!!map)::{a: &ver v1.2, b: \"1.2\"}\n",
+		},
+	},
+	{
+		skipDoc:       true,
+		document:      `{c: cat}`,
+		expression:    `.c | rtrimstr(.x)`,
+		expectedError: `rtrimstr requires a string argument`,
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: v1.2}`,
+		expression: `.a | rtrimstr("2")`,
+		expected: []string{
+			"D0, P[a], (!!str)::v1.\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{v: &vee v, p: *vee, a: v1.2}`,
+		expression: `.p as $p | .a | ltrimstr($p)`,
+		expected: []string{
+			"D0, P[a], (!!str)::1.2\n",
+		},
+	},
+	{
+		skipDoc:       true,
+		document:      `cat`,
+		expression:    `gsub("c"; "b"; "g")`,
+		expectedError: `gsub does not support flags. It always replaces every match, and to ignore case use an expression like gsub("(?i)cat"; "dog")`,
+	},
+	{
 		description:    "Test using regex",
 		subdescription: "Like jq's equivalent, this works like match but only returns true/false instead of full match details",
 		document:       `["cat", "dog"]`,

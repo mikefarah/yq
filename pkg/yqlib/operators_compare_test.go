@@ -477,6 +477,14 @@ var minOperatorScenarios = []expressionScenario{
 		expression:    `min_by(.a)`,
 		expectedError: "node at path [] is not an array or map (it's a !!str)",
 	},
+	{
+		skipDoc:    true,
+		document:   `{a: [], b: 1}`,
+		expression: `del(.a | min_by(.x))`,
+		expected: []string{
+			"D0, P[], (!!map)::{a: [], b: 1}\n",
+		},
+	},
 }
 
 func TestMinOperatorScenarios(t *testing.T) {

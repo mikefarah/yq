@@ -72,7 +72,7 @@ func minOrMaxByOperator(d *dataTreeNavigator, context Context, expressionNode *E
 			return Context{}, err
 		}
 		if len(sortableArray) == 0 {
-			results.PushBack(candidate.CreateReplacement(ScalarNode, "!!null", "null"))
+			results.PushBack(createUnattachedNull(candidate))
 			continue
 		}
 

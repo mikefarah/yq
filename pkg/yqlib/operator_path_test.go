@@ -470,6 +470,84 @@ var pathOperatorScenarios = []expressionScenario{
 		expression:    `getpath("a")`,
 		expectedError: `GETPATH: expected path array, but got !!str instead`,
 	},
+	{
+		skipDoc:    true,
+		document:   `{a: {b: 1}, c: 2}`,
+		expression: `del(.a | getpath(["missing"]))`,
+		expected: []string{
+			"D0, P[], (!!map)::{a: {b: 1}, c: 2}\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: {b: 1}, c: 2}`,
+		expression: `del(getpath(["a", "b"]))`,
+		expected: []string{
+			"D0, P[], (!!map)::{a: {}, c: 2}\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: [1]}`,
+		expression: `select(getpath(["a", 3]) == null)`,
+		expected: []string{
+			"D0, P[], (!!map)::{a: [1]}\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: [1]}`,
+		expression: `select(getpath(["a", 999999999]) == null)`,
+		expected: []string{
+			"D0, P[], (!!map)::{a: [1]}\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: [1]}`,
+		expression: `getpath(["a", -5])`,
+		expected: []string{
+			"D0, P[], (!!null)::null\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: [1, 2]}`,
+		expression: `getpath(["a", -1])`,
+		expected: []string{
+			"D0, P[a 1], (!!int)::2\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: [1]}`,
+		expression: `(getpath(["a", 1])) = 2`,
+		expected: []string{
+			"D0, P[], (!!map)::{a: [1, 2]}\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: &a {x: 1}, b: *a}`,
+		expression: `getpath(["b", "x"])`,
+		expected: []string{
+			"D0, P[a x], (!!int)::1\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: &a {x: 1}, b: {x: 1}}`,
+		expression: `getpath(["b", "x"])`,
+		expected: []string{
+			"D0, P[b x], (!!int)::1\n",
+		},
+	},
+	{
+		skipDoc:       true,
+		document:      `{a: [1]}`,
+		expression:    `getpath(["a", "x"])`,
+		expectedError: `GETPATH: cannot index array with 'x'`,
+	},
 }
 
 func TestPathOperatorsScenarios(t *testing.T) {

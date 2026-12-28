@@ -51,6 +51,16 @@ func compoundAssignFunction(d *dataTreeNavigator, context Context, expressionNod
 	return context, nil
 }
 
+// createUnattachedNull is for when there is no matching node. Unlike a replacement, it does not take
+// the place of the candidate in the document, so e.g. deleting it does not delete the candidate.
+func createUnattachedNull(candidate *CandidateNode) *CandidateNode {
+	null := createScalarNode(nil, "null")
+	null.SetDocument(candidate.GetDocument())
+	null.SetFilename(candidate.GetFilename())
+	null.SetFileIndex(candidate.GetFileIndex())
+	return null
+}
+
 func emptyOperator(_ *dataTreeNavigator, context Context, _ *ExpressionNode) (Context, error) {
 	context.MatchingNodes = list.New()
 	return context, nil

@@ -711,6 +711,14 @@ var addOperatorScenarios = []expressionScenario{
 		expression:    `.a | add`,
 		expectedError: `cannot add the elements of !!null, can only operate on arrays and maps`,
 	},
+	{
+		skipDoc:    true,
+		document:   `{x: &x {a: 1}, y: &y {b: 2}, l: [{<<: *x, <<: *y, c: 1}, {c: 2, d: 3}]}`,
+		expression: `.l | add`,
+		expected: []string{
+			"D0, P[l], (!!map)::{<<: *x, <<: *y, c: 2, d: 3}\n",
+		},
+	},
 }
 
 func TestAddOperatorScenarios(t *testing.T) {

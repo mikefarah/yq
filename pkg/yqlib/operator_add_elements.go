@@ -90,10 +90,19 @@ func concatenateArrays(nodes []*CandidateNode) *CandidateNode {
 }
 
 func mergeMaps(nodes []*CandidateNode) (*CandidateNode, error) {
-	total := nodes[0].CopyWithoutContent()
+	// a map can have the same key more than once, e.g. `<<`, so keep the first map as it is
+	total := nodes[0].Copy()
 	scalarKeys := map[string]int{}
+	for index := 0; index < len(total.Content)-1; index += 2 {
+		if key := total.Content[index]; key.Kind == ScalarNode {
+			lookup := scalarKeyLookup(key)
+			if _, exists := scalarKeys[lookup]; !exists {
+				scalarKeys[lookup] = index
+			}
+		}
+	}
 
-	for _, node := range nodes {
+	for _, node := range nodes[1:] {
 		if node.Kind != MappingNode {
 			return nil, fmt.Errorf("%v (%v) cannot be added to a %v (%v)", node.Tag, node.GetNicePath(), total.Tag, total.GetNicePath())
 		}

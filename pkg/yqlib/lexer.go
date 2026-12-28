@@ -112,8 +112,12 @@ func hasArgument(tokens []*token, index int) bool {
 	if next.TokenType == openBracket {
 		return index+2 < len(tokens) && tokens[index+2].TokenType != closeBracket
 	}
-	// these work without brackets, e.g. `first $x`
-	return tokenIsOpType(next, selfReferenceOpType) || tokenIsOpType(next, getVariableOpType)
+	if next.TokenType != operationToken || tokenIsOpType(next, traversePathOpType) {
+		return false
+	}
+	// some arguments work without brackets, e.g. `first $x` and `first select(.a)`
+	nextType := next.Operation.OperationType
+	return nextType.NumArgs < 2 && nextType.Precedence >= firstOpType.Precedence
 }
 
 func handleToken(tokens []*token, index int, postProcessedTokens []*token) (tokensAccum []*token, skipNextToken bool) {

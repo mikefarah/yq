@@ -117,18 +117,68 @@ func pathValueOperator(d *dataTreeNavigator, context Context, expressionNode *Ex
 				return Context{}, err
 			}
 
-			traversal := createTraversalTree(path, traversePreferences{ExactKeyMatch: true}, false)
-			matches, err := d.GetMatchingNodes(context.SingleChildContext(candidate), traversal)
+			// Traversing pads arrays with nulls, even when the context is read only, so look for the node first.
+			match, canCreate, err := findNodeAtPath(context, candidate, path)
 			if err != nil {
 				return Context{}, err
 			}
-			if matches.MatchingNodes.Len() == 0 {
-				results.PushBack(candidate.CreateReplacement(ScalarNode, "!!null", "null"))
+			if match != nil {
+				results.PushBack(match)
+				continue
 			}
-			results.PushBackList(matches.MatchingNodes)
+			if context.DontAutoCreate || !canCreate {
+				results.PushBack(createUnattachedNull(candidate))
+				continue
+			}
+
+			// create it, so that it can be assigned to
+			traversal := createTraversalTree(path, traversePreferences{ExactKeyMatch: true}, false)
+			created, err := d.GetMatchingNodes(context.SingleChildContext(candidate), traversal)
+			if err != nil {
+				return Context{}, err
+			}
+			results.PushBackList(created.MatchingNodes)
 		}
 	}
 	return context.ChildContext(results), nil
+}
+
+// findNodeAtPath returns nil when there is nothing at the path, and whether something could be created there.
+func findNodeAtPath(context Context, node *CandidateNode, path []interface{}) (match *CandidateNode, canCreate bool, err error) {
+	for _, pathElement := range path {
+		node, err = resolveAliasChain(node)
+		if err != nil {
+			return nil, false, err
+		}
+
+		switch {
+		case node.Kind == MappingNode:
+			key := createStringScalarNode(fmt.Sprintf("%v", pathElement))
+			matches, err := traverseMap(context, node, key, traversePreferences{ExactKeyMatch: true, DontAutoCreate: true}, false)
+			if err != nil {
+				return nil, false, err
+			}
+			if matches.Len() == 0 {
+				return nil, true, nil
+			}
+			node = matches.Front().Value.(*CandidateNode)
+		case node.Kind == SequenceNode:
+			index, err := parseInt(fmt.Sprintf("%v", pathElement))
+			if err != nil {
+				return nil, false, fmt.Errorf("GETPATH: cannot index array with '%v'", pathElement)
+			}
+			if index < 0 {
+				index += len(node.Content)
+			}
+			if index < 0 || index >= len(node.Content) {
+				return nil, index >= 0, nil
+			}
+			node = node.Content[index]
+		default:
+			return nil, node.Tag == "!!null" || node.Kind == 0, nil
+		}
+	}
+	return node, false, nil
 }
 
 func delPathsOperator(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {
