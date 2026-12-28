@@ -80,7 +80,7 @@ testSortKeysAliasBeforeAnchor() {
   printf 'c: &c 0\na: *c\n' >test.yml
   X=$(./yq -i -S '.' test.yml 2>&1)
   assertEquals 1 "$?"
-  assertEquals 'Error: cannot sort keys, as alias *c would no longer come after its anchor; expand the aliases first with explode(.)' "$X"
+  assertEquals 'Error: cannot sort keys, as alias *c would refer to a different anchor or come before its own; expand the aliases first with explode(.)' "$X"
   assertEquals 'c: &c 0
 a: *c' "$(cat test.yml)"
   assertEquals 'a: 0

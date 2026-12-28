@@ -48,18 +48,16 @@ func sortKeys(node *CandidateNode) {
 	node.Content = sortedContent
 }
 
-// sortAllKeys sorts the keys of every map in the node. It fails if an alias would no longer refer to the same anchor,
-// which has to come before it.
-func sortAllKeys(node *CandidateNode) error {
-	anchorsBefore := resolveAliases(node)
+// sortAllKeys sorts the keys of every map in the node. It fails if an alias would then refer to another anchor, or no
+// longer come after its own. anchorsBefore is the result of resolveAliases before anything was sorted.
+func sortAllKeys(node *CandidateNode, anchorsBefore map[*CandidateNode]*CandidateNode) error {
 	sortKeysRecursively(node)
 	if len(anchorsBefore) == 0 {
 		return nil
 	}
-	anchorsAfter := resolveAliases(node)
-	for alias, anchor := range anchorsBefore {
-		if anchor != nil && anchorsAfter[alias] != anchor {
-			return fmt.Errorf("cannot sort keys, as alias *%v would no longer come after its anchor; expand the aliases first with explode(.)", alias.Value)
+	for alias, anchor := range resolveAliases(node) {
+		if anchorBefore, existed := anchorsBefore[alias]; existed && anchorBefore != anchor {
+			return fmt.Errorf("cannot sort keys, as alias *%v would refer to a different anchor or come before its own; expand the aliases first with explode(.)", alias.Value)
 		}
 	}
 	return nil

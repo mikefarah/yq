@@ -134,6 +134,17 @@ func (p *resultsPrinter) PrintResults(matchingNodes *list.List) error {
 		p.firstTimePrinting = false
 	}
 
+	// Results can share nodes, so sorting one can affect another: look up the aliases of all of them first.
+	anchorsBeforeSorting := map[*CandidateNode]map[*CandidateNode]*CandidateNode{}
+	if p.sortKeys {
+		for el := matchingNodes.Front(); el != nil; el = el.Next() {
+			node := el.Value.(*CandidateNode)
+			if _, resolved := anchorsBeforeSorting[node]; !resolved {
+				anchorsBeforeSorting[node] = resolveAliases(node)
+			}
+		}
+	}
+
 	for el := matchingNodes.Front(); el != nil; el = el.Next() {
 
 		mappedDoc := el.Value.(*CandidateNode)
@@ -144,7 +155,7 @@ func (p *resultsPrinter) PrintResults(matchingNodes *list.List) error {
 			return errorWriting
 		}
 		if p.sortKeys {
-			if err := sortAllKeys(mappedDoc); err != nil {
+			if err := sortAllKeys(mappedDoc, anchorsBeforeSorting[mappedDoc]); err != nil {
 				return err
 			}
 		}
