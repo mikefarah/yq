@@ -2,7 +2,9 @@
 
 Returns the first matching element in an array, or first matching value in a map.
 
-Can be given an expression to match with, otherwise will just return the first.
+Can be given an expression to match with, otherwise will just return the first. This is different to `jq`, where `first(f)` returns the first result of `f`.
+
+See [last](https://mikefarah.gitbook.io/yq/operators/last) for the other end.
 
 ## First matching element from array
 Given a sample.yml file of:
@@ -315,5 +317,21 @@ yq 'first' sample.yml
 will output
 ```yaml
 a: 10
+```
+
+## First element after a pipe
+Given a sample.yml file of:
+```yaml
+a:
+  - cat
+  - dog
+```
+then
+```bash
+yq '.a | first' sample.yml
+```
+will output
+```yaml
+cat
 ```
 

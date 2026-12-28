@@ -407,6 +407,76 @@ var minOperatorScenarios = []expressionScenario{
 		expression:  `min`,
 		expected:    []string{},
 	},
+	{
+		description: "Smallest by a field",
+		document:    `[{a: 2, b: x}, {a: 1, b: y}, {a: 1, b: z}, {a: 2, b: w}]`,
+		expression:  `min_by(.a)`,
+		expected: []string{
+			"D0, P[1], (!!map)::{a: 1, b: y}\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `[]`,
+		expression: `min_by(.a)`,
+		expected: []string{
+			"D0, P[], (!!null)::null\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `[{a: 1}, {b: 1}]`,
+		expression: `min_by(.a)`,
+		expected: []string{
+			"D0, P[1], (!!map)::{b: 1}\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `[{a: 2, b: x}, {a: 1, b: y}, {a: 1, b: z}, {a: 2, b: w}]`,
+		expression: `min_by(.a).b`,
+		expected: []string{
+			"D0, P[1 b], (!!str)::y\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `[{a: 1, b: y}, {a: 1, b: x}]`,
+		expression: `min_by(.a, .b)`,
+		expected: []string{
+			"D0, P[1], (!!map)::{a: 1, b: x}\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{x: horse, y: cat}`,
+		expression: `minby(length)`,
+		expected: []string{
+			"D0, P[y], (!!str)::cat\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: [{x: 3}, {x: 2}]}`,
+		expression: `(.a | min_by(.x) | .x) = 5`,
+		expected: []string{
+			"D0, P[], (!!map)::{a: [{x: 3}, {x: 5}]}\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: &a [3, 1], b: *a}`,
+		expression: `.b | min_by(.)`,
+		expected: []string{
+			"D0, P[a 1], (!!int)::1\n",
+		},
+	},
+	{
+		skipDoc:       true,
+		document:      `cat`,
+		expression:    `min_by(.a)`,
+		expectedError: "node at path [] is not an array or map (it's a !!str)",
+	},
 }
 
 func TestMinOperatorScenarios(t *testing.T) {
@@ -438,6 +508,30 @@ var maxOperatorScenarios = []expressionScenario{
 		document:    "[]\n",
 		expression:  `max`,
 		expected:    []string{},
+	},
+	{
+		description: "Largest by a field",
+		document:    `[{a: 2, b: x}, {a: 1, b: y}, {a: 1, b: z}, {a: 2, b: w}]`,
+		expression:  `max_by(.a)`,
+		expected: []string{
+			"D0, P[3], (!!map)::{a: 2, b: w}\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `[]`,
+		expression: `max_by(.a)`,
+		expected: []string{
+			"D0, P[], (!!null)::null\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `[9223372036854775806, 9223372036854775807, 1.5]`,
+		expression: `max_by(.)`,
+		expected: []string{
+			"D0, P[1], (!!int)::9223372036854775807\n",
+		},
 	},
 }
 

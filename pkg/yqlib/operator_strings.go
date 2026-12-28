@@ -523,6 +523,43 @@ func affixOperator(d *dataTreeNavigator, context Context, expressionNode *Expres
 	return context.ChildContext(results), nil
 }
 
+type trimAffixPreferences struct {
+	Name string
+	Trim func(s, affix string) string
+}
+
+func trimAffixOperator(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {
+	prefs := expressionNode.Operation.Preferences.(trimAffixPreferences)
+	results := list.New()
+
+	for el := context.MatchingNodes.Front(); el != nil; el = el.Next() {
+		node := el.Value.(*CandidateNode)
+
+		rhs, err := d.GetMatchingNodes(context.SingleReadonlyChildContext(node), expressionNode.RHS)
+		if err != nil {
+			return Context{}, err
+		}
+		if rhs.MatchingNodes.Front() == nil {
+			return Context{}, fmt.Errorf("%v requires a string argument", prefs.Name)
+		}
+		affix := rhs.MatchingNodes.Front().Value.(*CandidateNode)
+		if affix.guessTagFromCustomType() != "!!str" {
+			return Context{}, fmt.Errorf("%v requires a string argument, received %v", prefs.Name, affix.Tag)
+		}
+
+		if node.guessTagFromCustomType() != "!!str" {
+			// jq leaves values that aren't strings alone
+			results.PushBack(node)
+			continue
+		}
+		result := node.CreateReplacement(ScalarNode, node.Tag, prefs.Trim(node.Value, affix.Value))
+		result.Style = node.Style
+		results.PushBack(result)
+	}
+
+	return context.ChildContext(results), nil
+}
+
 func joinStringOperator(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {
 	log.Debugf("joinStringOperator")
 	joinStr := ""

@@ -8,6 +8,7 @@ Add behaves differently according to the type of the LHS:
 
 Use `+=` as a relative append assign for things like increment. Note that `.a += .x` is equivalent to running `.a = .a + .x`.
 
+Use `add` to add all the elements of an array, or all the values of a map, together. Nulls are ignored.
 
 ## Concatenate arrays
 Given a sample.yml file of:
@@ -332,5 +333,79 @@ will output
 ```yaml
 a: !horse 3.5
 b: !goat 2.3
+```
+
+## Add up all the elements of an array
+Given a sample.yml file of:
+```yaml
+- 1
+- 2
+- 3
+```
+then
+```bash
+yq 'add' sample.yml
+```
+will output
+```yaml
+6
+```
+
+## Add up strings, arrays and maps
+Each type is added in the same way as it is with `+`. For a map, it is the values that are added.
+
+Given a sample.yml file of:
+```yaml
+a:
+  - cat
+  - ' '
+  - dog
+b:
+  - - 1
+  - - 2
+    - 3
+c:
+  - x: 1
+    y: 2
+  - y: 3
+d:
+  x: 1
+  y: 2
+```
+then
+```bash
+yq '.[] |= add' sample.yml
+```
+will output
+```yaml
+a: cat dog
+b:
+  - 1
+  - 2
+  - 3
+c:
+  x: 1
+  y: 3
+d: 3
+```
+
+## Adding up nulls and empty arrays
+Nulls are ignored, and there is nothing to add in an empty array.
+
+Given a sample.yml file of:
+```yaml
+- - 1
+  - null
+  - 2
+- []
+```
+then
+```bash
+yq 'map(add)' sample.yml
+```
+will output
+```yaml
+- 3
+- null
 ```
 

@@ -98,6 +98,39 @@ func setPathOperator(d *dataTreeNavigator, context Context, expressionNode *Expr
 	return context, nil
 }
 
+// GETPATH(pathArray)
+func pathValueOperator(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {
+	log.Debugf("GetPathValue")
+	results := list.New()
+
+	for el := context.MatchingNodes.Front(); el != nil; el = el.Next() {
+		candidate := el.Value.(*CandidateNode)
+
+		paths, err := d.GetMatchingNodes(context.SingleReadonlyChildContext(candidate), expressionNode.RHS)
+		if err != nil {
+			return Context{}, err
+		}
+
+		for pathEl := paths.MatchingNodes.Front(); pathEl != nil; pathEl = pathEl.Next() {
+			path, err := getPathArrayFromNode("GETPATH", pathEl.Value.(*CandidateNode))
+			if err != nil {
+				return Context{}, err
+			}
+
+			traversal := createTraversalTree(path, traversePreferences{ExactKeyMatch: true}, false)
+			matches, err := d.GetMatchingNodes(context.SingleChildContext(candidate), traversal)
+			if err != nil {
+				return Context{}, err
+			}
+			if matches.MatchingNodes.Len() == 0 {
+				results.PushBack(candidate.CreateReplacement(ScalarNode, "!!null", "null"))
+			}
+			results.PushBackList(matches.MatchingNodes)
+		}
+	}
+	return context.ChildContext(results), nil
+}
+
 func delPathsOperator(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {
 	log.Debugf("delPaths")
 	// single RHS expression that returns an array of paths (array of arrays)

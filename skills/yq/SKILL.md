@@ -27,6 +27,7 @@ Without the brackets, only the matching item is left in the file. Edit one file 
 - Undefined variables, including `$ENV`, are empty.
 - `==` matches wildcards: `"fred" == "f*"` is true.
 - `sub` replaces every match.
+- `first(f)` and `last(f)` return the element that matches `f`, not the result of `f`.
 - `|` binds tighter than `,`. Use `(.a, .b) | f`.
 - JSON integers above 2^53 can change, even if the expression doesn't touch them. Add `-p=yaml -o=json` to keep them.
 
@@ -40,7 +41,7 @@ v=bob yq '.name = strenv(v) | .name' file.yaml  # => bob
 yq -o=json -I=0 '.items[0] | {"id": .id}' file.yaml  # => {"id":1}
 yq -o=json -I=0 '.items[0] | pick(["id", "tag"])' file.yaml  # => {"id":1,"tag":"x"}
 
-# reduce, also used instead of add
+# reduce
 yq '.items[].id as $i ireduce (0; . + $i)' file.yaml  # => 3
 
 # .a // empty
@@ -56,6 +57,6 @@ yq ea 'select(fi == 0) * select(fi == 1)' a.yaml b.yaml
 yq '.count line_comment = "why"' file.yaml
 ```
 
-There is no `def`, `try`, `limit`, `walk`, `last` or `min_by`. If an expression gets that complex, write a short program instead.
+There is no `def`, `try`, `limit` or `walk`. If an expression gets that complex, write a short program instead.
 
 For other operators, find the page in the [docs index](https://mikefarah.gitbook.io/yq/llms.txt).

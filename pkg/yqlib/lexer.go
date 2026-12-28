@@ -102,11 +102,29 @@ func tokenIsOpType(token *token, opType *operationType) bool {
 	return token.TokenType == operationToken && token.Operation.OperationType == opType
 }
 
+// hasArgument is for operators with an optional argument. Without this check, they would use
+// whatever came before them in the expression, e.g. `.a | first` would be missing the left side of its pipe.
+func hasArgument(tokens []*token, index int) bool {
+	if index+1 >= len(tokens) {
+		return false
+	}
+	next := tokens[index+1]
+	if next.TokenType == openBracket {
+		return index+2 < len(tokens) && tokens[index+2].TokenType != closeBracket
+	}
+	// these work without brackets, e.g. `first $x`
+	return tokenIsOpType(next, selfReferenceOpType) || tokenIsOpType(next, getVariableOpType)
+}
+
 func handleToken(tokens []*token, index int, postProcessedTokens []*token) (tokensAccum []*token, skipNextToken bool) {
 	skipNextToken = false
 	currentToken := tokens[index]
 
 	log.Debugf("processing %v", currentToken.toString(true))
+
+	if tokenIsOpType(currentToken, firstOpType) && !hasArgument(tokens, index) {
+		currentToken.Operation.OperationType = firstElementOpType
+	}
 
 	if currentToken.TokenType == traverseArrayCollect {
 		// `.[exp]`` works by creating a traversal array of [self, exp] and piping that into the traverse array operator
