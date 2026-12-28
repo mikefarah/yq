@@ -472,6 +472,15 @@ EOL
   assertEquals "$expected" "$(cat test.yml)"
 }
 
+testTomlRootValuesStayInRoot() {
+  for command in e ea; do
+    printf 'k = [{x = 1}, {x = 2}]\nz = 1\n' >test.yml
+    ./yq "$command" -i -p=toml -o=toml '.' test.yml
+    assertEquals 0 "$?"
+    assertEquals '{"k":[{"x":1},{"x":2}],"z":1}' "$(./yq -p=toml -o=json -I=0 'sort_keys(.)' test.yml)"
+  done
+}
+
 testHclRejectsInvalidIdentifiers() {
   result=$(echo '{"a = 1\nb": 1}' | ./yq -p=json -o=hcl '.' 2>&1)
   assertEquals 1 "$?"
