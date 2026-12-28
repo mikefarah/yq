@@ -30,6 +30,8 @@ EOL
   echo '{"name": "fred", "ids": [1, 2]}' >"$scratchDir/file.json"
   echo 'a: 1' >"$scratchDir/a.yaml"
   echo 'b: 2' >"$scratchDir/b.yaml"
+  printf -- '---\ntitle: Old title\n---\n# Body\n' >"$scratchDir/page.md"
+  printf 'kind: Deployment\n---\nkind: Service\nmetadata:\n  name: old\n' >"$scratchDir/manifests.yaml"
 }
 
 runExamples() {
