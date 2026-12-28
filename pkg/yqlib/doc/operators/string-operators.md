@@ -1,3 +1,7 @@
+---
+description: Change, search, split and join strings with upcase, downcase, trim, sub, test, match, capture, startswith, endswith, split, join and to_string
+---
+
 # String Operators
 
 ## RegEx
