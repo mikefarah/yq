@@ -9,7 +9,7 @@ var jqUsersItems = "name: fred\nitems:\n  - id: 1\n    tag: x\n  - id: 2\n    ta
 var yqForJqUsersScenarios = []expressionScenario{
 	{
 		description:    "Update matching items",
-		subdescription: "The brackets around the path make the expression return the whole document.",
+		subdescription: "The brackets around the path make the expression return the whole document, which is what you need when updating a file with `-i`.",
 		document:       jqUsersItems,
 		expression:     `(.items[] | select(.id == 2) | .tag) = "z"`,
 		expected: []string{
@@ -27,7 +27,7 @@ var yqForJqUsersScenarios = []expressionScenario{
 	},
 	{
 		description:          "Use a variable from the shell",
-		subdescription:       "Instead of `--arg`.",
+		subdescription:       "Instead of `--arg`. `strenv` always gives you a string; use `env` to parse the value, like `--argjson`.",
 		environmentVariables: map[string]string{"new_name": "bob"},
 		document:             "name: fred\n",
 		expression:           `.name = strenv(new_name)`,
@@ -45,29 +45,26 @@ var yqForJqUsersScenarios = []expressionScenario{
 		},
 	},
 	{
-		description:    "Reduce",
-		subdescription: "The collection goes first, and the operator is called `ireduce`. See [reduce](https://mikefarah.gitbook.io/yq/operators/reduce).",
-		document:       jqUsersItems,
-		expression:     `.items[].id as $i ireduce (0; . + $i)`,
+		skipDoc:    true,
+		document:   jqUsersItems,
+		expression: `.items[].id as $i ireduce (0; . + $i)`,
 		expected: []string{
 			"D0, P[], (!!int)::3\n",
 		},
 	},
 	{
-		description:    "Create a map",
-		subdescription: "Keys need quotes.",
-		document:       jqUsersItems,
-		expression:     `.items[] | {"id": .id}`,
+		skipDoc:    true,
+		document:   jqUsersItems,
+		expression: `.items[] | {"id": .id}`,
 		expected: []string{
 			"D0, P[], (!!map)::id: 1\n",
 			"D0, P[], (!!map)::id: 2\n",
 		},
 	},
 	{
-		description:    "Pick some of the keys",
-		subdescription: "Instead of `{id}`.",
-		document:       jqUsersItems,
-		expression:     `.items[0] | pick(["id"])`,
+		skipDoc:    true,
+		document:   jqUsersItems,
+		expression: `.items[0] | pick(["id"])`,
 		expected: []string{
 			"D0, P[items 0], (!!map)::id: 1\n",
 		},
@@ -82,10 +79,9 @@ var yqForJqUsersScenarios = []expressionScenario{
 		},
 	},
 	{
-		description:    "Sub replaces every match",
-		subdescription: "This is the same as `gsub` in `jq`. The arguments can be separated by `,` or `;`.",
-		document:       "a-b-c\n",
-		expression:     `sub("-", "_")`,
+		skipDoc:    true,
+		document:   "a-b-c\n",
+		expression: `sub("-", "_")`,
 		expected: []string{
 			"D0, P[], (!!str)::a_b_c\n",
 		},

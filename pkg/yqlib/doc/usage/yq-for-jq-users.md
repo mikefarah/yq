@@ -28,27 +28,11 @@ Some flags have the same name in both tools, but do different things:
 | `-s` | read all the inputs into an array | split the results into separate files | `yq ea '[.]'` |
 | `-c` | compact output | compact YAML sequence indentation | `-o=json -I=0` |
 | `-f` | read the expression from a file | process front matter | `--from-file` |
-
-`--arg` and `--argjson` don't exist. Use environment variables instead; `strenv` always gives you a string, and `env` parses the value:
-
-```bash
-v=bob yq '.name = strenv(v)' file.yaml
-v=5 yq '.count = env(v)' file.yaml
-```
+| `--arg`, `--argjson` | set a variable | not supported | [environment variables](#use-a-variable-from-the-shell) |
 
 When the output is JSON (the default for `.json` files) strings are printed with quotes, like `jq`. Use `-r` to remove them. When the output is YAML, they are unwrapped by default.
 
-## Updating files in place
-
-`-i` updates the file with the result of the expression, so make sure the expression returns the whole document. Put brackets around the path you are updating:
-
-```bash
-yq -i '(.items[] | select(.id == 2) | .tag) = "z"' file.yaml
-```
-
-Without the brackets, the result is only the matching item, and that is all that will be left in the file.
-
-Only the first file is updated. If you give `-i` several files, the results for all of them are written to the first one, so run `yq` once per file.
+`-i` only updates the first file. If you give it several, the results for all of them are written to the first one, so run `yq` once per file.
 
 ## Operators
 
@@ -63,7 +47,7 @@ Only the first file is updated. If you give `-i` several files, the results for 
 | `any(f)`, `all(f)` | `any_c(f)`, `all_c(f)` |
 | `min_by(f)`, `max_by(f)` | `sort_by(f) \| .[0]`, `sort_by(f) \| .[-1]` |
 | `.a // empty` | `.a \| select(.)` |
-| `gsub("a"; "b")` | `sub("a", "b")` |
+| `gsub("a"; "b")` | `sub("a", "b")` (always replaces every match) |
 | `ltrimstr("a")` | `sub("^a", "")` |
 | `ascii_downcase`, `ascii_upcase` | `downcase`, `upcase` |
 | `tojson` | `to_json(0)` |
@@ -74,7 +58,7 @@ Only the first file is updated. If you give `-i` several files, the results for 
 `def`, `try`/`catch` and `walk` are not supported.
 
 ## Update matching items
-The brackets around the path make the expression return the whole document.
+The brackets around the path make the expression return the whole document, which is what you need when updating a file with `-i`.
 
 Given a sample.yml file of:
 ```yaml
@@ -122,7 +106,7 @@ tag: z
 ```
 
 ## Use a variable from the shell
-Instead of `--arg`.
+Instead of `--arg`. `strenv` always gives you a string; use `env` to parse the value, like `--argjson`.
 
 Given a sample.yml file of:
 ```yaml
@@ -153,70 +137,6 @@ will output
 name: fred
 ```
 
-## Reduce
-The collection goes first, and the operator is called `ireduce`. See [reduce](https://mikefarah.gitbook.io/yq/operators/reduce).
-
-Given a sample.yml file of:
-```yaml
-name: fred
-items:
-  - id: 1
-    tag: x
-  - id: 2
-    tag: y
-```
-then
-```bash
-yq '.items[].id as $i ireduce (0; . + $i)' sample.yml
-```
-will output
-```yaml
-3
-```
-
-## Create a map
-Keys need quotes.
-
-Given a sample.yml file of:
-```yaml
-name: fred
-items:
-  - id: 1
-    tag: x
-  - id: 2
-    tag: y
-```
-then
-```bash
-yq '.items[] | {"id": .id}' sample.yml
-```
-will output
-```yaml
-id: 1
-id: 2
-```
-
-## Pick some of the keys
-Instead of `{id}`.
-
-Given a sample.yml file of:
-```yaml
-name: fred
-items:
-  - id: 1
-    tag: x
-  - id: 2
-    tag: y
-```
-then
-```bash
-yq '.items[0] | pick(["id"])' sample.yml
-```
-will output
-```yaml
-id: 1
-```
-
 ## Equals matches wildcards
 `*` and `?` on the right hand side are wildcards. See [equals](https://mikefarah.gitbook.io/yq/operators/equals).
 
@@ -231,22 +151,6 @@ yq '.name == "f*"' sample.yml
 will output
 ```yaml
 true
-```
-
-## Sub replaces every match
-This is the same as `gsub` in `jq`. The arguments can be separated by `,` or `;`.
-
-Given a sample.yml file of:
-```yaml
-a-b-c
-```
-then
-```bash
-yq 'sub("-", "_")' sample.yml
-```
-will output
-```yaml
-a_b_c
 ```
 
 ## Union needs brackets before a pipe

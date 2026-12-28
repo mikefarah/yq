@@ -28,27 +28,11 @@ Some flags have the same name in both tools, but do different things:
 | `-s` | read all the inputs into an array | split the results into separate files | `yq ea '[.]'` |
 | `-c` | compact output | compact YAML sequence indentation | `-o=json -I=0` |
 | `-f` | read the expression from a file | process front matter | `--from-file` |
-
-`--arg` and `--argjson` don't exist. Use environment variables instead; `strenv` always gives you a string, and `env` parses the value:
-
-```bash
-v=bob yq '.name = strenv(v)' file.yaml
-v=5 yq '.count = env(v)' file.yaml
-```
+| `--arg`, `--argjson` | set a variable | not supported | [environment variables](#use-a-variable-from-the-shell) |
 
 When the output is JSON (the default for `.json` files) strings are printed with quotes, like `jq`. Use `-r` to remove them. When the output is YAML, they are unwrapped by default.
 
-## Updating files in place
-
-`-i` updates the file with the result of the expression, so make sure the expression returns the whole document. Put brackets around the path you are updating:
-
-```bash
-yq -i '(.items[] | select(.id == 2) | .tag) = "z"' file.yaml
-```
-
-Without the brackets, the result is only the matching item, and that is all that will be left in the file.
-
-Only the first file is updated. If you give `-i` several files, the results for all of them are written to the first one, so run `yq` once per file.
+`-i` only updates the first file. If you give it several, the results for all of them are written to the first one, so run `yq` once per file.
 
 ## Operators
 
@@ -63,7 +47,7 @@ Only the first file is updated. If you give `-i` several files, the results for 
 | `any(f)`, `all(f)` | `any_c(f)`, `all_c(f)` |
 | `min_by(f)`, `max_by(f)` | `sort_by(f) \| .[0]`, `sort_by(f) \| .[-1]` |
 | `.a // empty` | `.a \| select(.)` |
-| `gsub("a"; "b")` | `sub("a", "b")` |
+| `gsub("a"; "b")` | `sub("a", "b")` (always replaces every match) |
 | `ltrimstr("a")` | `sub("^a", "")` |
 | `ascii_downcase`, `ascii_upcase` | `downcase`, `upcase` |
 | `tojson` | `to_json(0)` |
