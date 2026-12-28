@@ -36,7 +36,6 @@ func NewPrinter(encoder Encoder, printerWriter PrinterWriter) Printer {
 }
 
 // NewSortKeysPrinter returns a printer that sorts the keys of every map in each result before printing it.
-// The results themselves are changed.
 func NewSortKeysPrinter(encoder Encoder, printerWriter PrinterWriter) Printer {
 	printer := newResultsPrinter(encoder, printerWriter)
 	printer.sortKeys = true
@@ -134,17 +133,6 @@ func (p *resultsPrinter) PrintResults(matchingNodes *list.List) error {
 		p.firstTimePrinting = false
 	}
 
-	// Results can share nodes, so sorting one can affect another: look up the aliases of all of them first.
-	anchorsBeforeSorting := map[*CandidateNode]map[*CandidateNode]*CandidateNode{}
-	if p.sortKeys {
-		for el := matchingNodes.Front(); el != nil; el = el.Next() {
-			node := el.Value.(*CandidateNode)
-			if _, resolved := anchorsBeforeSorting[node]; !resolved {
-				anchorsBeforeSorting[node] = resolveAliases(node)
-			}
-		}
-	}
-
 	for el := matchingNodes.Front(); el != nil; el = el.Next() {
 
 		mappedDoc := el.Value.(*CandidateNode)
@@ -155,7 +143,9 @@ func (p *resultsPrinter) PrintResults(matchingNodes *list.List) error {
 			return errorWriting
 		}
 		if p.sortKeys {
-			if err := sortAllKeys(mappedDoc, anchorsBeforeSorting[mappedDoc]); err != nil {
+			// results can share nodes, so sorting one must not affect the others
+			mappedDoc = mappedDoc.Copy()
+			if err := sortAllKeys(mappedDoc); err != nil {
 				return err
 			}
 		}

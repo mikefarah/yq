@@ -70,6 +70,14 @@ a: y
 d: 1' "$(cat test_1_d_y.yml)"
 }
 
+testSortKeysSplitNamesOfNestedResults() {
+  printf 'b: {z: 1, y: 2}\na: 3\n' >test.yml
+  ./yq -S -s '"test_" + $index + "_" + (keys | .[0])' '., .b' test.yml
+  assertEquals 'a: 3
+b: {y: 2, z: 1}' "$(cat test_0_b.yml)"
+  assertEquals '{y: 2, z: 1}' "$(cat test_1_z.yml)"
+}
+
 testSortKeysKeepsMergedValues() {
   printf 'x: &x {k: 1, j: 2}\na:\n  k: 3\n  <<: *x\n' >test.yml
   assertEquals '{"a":{"j":2,"k":1},"x":{"j":2,"k":1}}' "$(./yq -S -o=json -I=0 --yaml-fix-merge-anchor-to-spec=false '.' test.yml 2>/dev/null)"
