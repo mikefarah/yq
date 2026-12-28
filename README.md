@@ -34,7 +34,7 @@ NAME=mike yq -i '.a.b[0].c = strenv(NAME)' file.yaml
 
 ### Using yq with AI
 
-AI agents often mix up `yq` and `jq` syntax. Install the [yq skill](skills/yq/SKILL.md) in your project to help them get it right:
+Install the [yq skill](skills/yq/SKILL.md) in your project:
 ```bash
 npx skills add mikefarah/yq --skill yq
 ```
