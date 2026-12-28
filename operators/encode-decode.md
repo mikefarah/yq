@@ -1,3 +1,7 @@
+---
+description: Convert to and from strings of JSON, YAML, XML, CSV, properties, base64 and more, with operators like to_json, from_json and @base64d
+---
+
 # Encoder / Decoder
 
 Encode operators will take the piped in object structure and encode it as a string in the desired format. The decode operators do the opposite, they take a formatted string and decode it into the relevant object structure.
