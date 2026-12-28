@@ -304,6 +304,14 @@ var firstOperatorScenarios = []expressionScenario{
 			"D0, P[x 1], (!!map)::{a: cat}\n",
 		},
 	},
+	{
+		skipDoc:    true,
+		document:   "[{b: 1}, {a: 2}]",
+		expression: `first(.a == null)`,
+		expected: []string{
+			"D0, P[0], (!!map)::{b: 1}\n",
+		},
+	},
 }
 
 func TestFirstOperatorScenarios(t *testing.T) {

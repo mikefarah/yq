@@ -485,6 +485,22 @@ var minOperatorScenarios = []expressionScenario{
 			"D0, P[], (!!map)::{a: [], b: 1}\n",
 		},
 	},
+	{
+		skipDoc:    true,
+		document:   "{x: &big 1, l: [{p: *big}, {p: 2}]}",
+		expression: `.l | min_by(.p)`,
+		expected: []string{
+			"D0, P[l 0], (!!map)::{p: *big}\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   "{d: &d {x: {p: 1}}, m: {<<: *d, y: {p: 2}}}",
+		expression: `.m | min_by(.p)`,
+		expected: []string{
+			"D0, P[d x], (!!map)::{p: 1}\n",
+		},
+	},
 }
 
 func TestMinOperatorScenarios(t *testing.T) {

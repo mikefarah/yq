@@ -28,8 +28,21 @@ func sortByOperator(d *dataTreeNavigator, context Context, expressionNode *Expre
 	for el := context.MatchingNodes.Front(); el != nil; el = el.Next() {
 		candidate := el.Value.(*CandidateNode)
 
-		sortableArray, err := newSortableNodeArray(d, context, candidate, expressionNode.RHS)
-		if err != nil {
+		if !candidate.CanVisitValues() {
+			return context, notAnArrayOrMapError(candidate)
+		}
+
+		sortableArray := make(sortableNodeArray, 0)
+		visitor := func(valueNode *CandidateNode) error {
+			compareContext, err := d.GetMatchingNodes(context.SingleReadonlyChildContext(valueNode), expressionNode.RHS)
+			if err != nil {
+				return err
+			}
+			sortableNode := sortableNode{Node: valueNode, CompareContext: compareContext, dateTimeLayout: context.GetDateTimeLayout()}
+			sortableArray = append(sortableArray, sortableNode)
+			return nil
+		}
+		if err := candidate.VisitValues(visitor); err != nil {
 			return context, err
 		}
 
@@ -67,9 +80,29 @@ func minOrMaxByOperator(d *dataTreeNavigator, context Context, expressionNode *E
 			return Context{}, err
 		}
 
-		sortableArray, err := newSortableNodeArray(d, context, candidate, expressionNode.RHS)
+		if !candidate.CanVisitValues() {
+			return Context{}, notAnArrayOrMapError(candidate)
+		}
+
+		// unlike sort_by, this includes the values of merged maps
+		values, err := splat(context.SingleReadonlyChildContext(candidate), traversePreferences{})
 		if err != nil {
 			return Context{}, err
+		}
+
+		sortableArray := make(sortableNodeArray, 0, values.MatchingNodes.Len())
+		for valueEl := values.MatchingNodes.Front(); valueEl != nil; valueEl = valueEl.Next() {
+			value := valueEl.Value.(*CandidateNode)
+			compareContext, err := d.GetMatchingNodes(context.SingleReadonlyChildContext(value), expressionNode.RHS)
+			if err != nil {
+				return Context{}, err
+			}
+			for resultEl := compareContext.MatchingNodes.Front(); resultEl != nil; resultEl = resultEl.Next() {
+				if resultEl.Value, err = resolveAliasChain(resultEl.Value.(*CandidateNode)); err != nil {
+					return Context{}, err
+				}
+			}
+			sortableArray = append(sortableArray, sortableNode{Node: value, CompareContext: compareContext, dateTimeLayout: context.GetDateTimeLayout()})
 		}
 		if len(sortableArray) == 0 {
 			results.PushBack(createUnattachedNull(candidate))
@@ -88,26 +121,8 @@ func minOrMaxByOperator(d *dataTreeNavigator, context Context, expressionNode *E
 	return context.ChildContext(results), nil
 }
 
-// newSortableNodeArray evaluates the expression against each value of an array or map, to compare them by
-func newSortableNodeArray(d *dataTreeNavigator, context Context, candidate *CandidateNode, expression *ExpressionNode) (sortableNodeArray, error) {
-	if !candidate.CanVisitValues() {
-		return nil, fmt.Errorf("node at path [%v] is not an array or map (it's a %v)", candidate.GetNicePath(), candidate.Tag)
-	}
-
-	sortableArray := make(sortableNodeArray, 0)
-	visitor := func(valueNode *CandidateNode) error {
-		compareContext, err := d.GetMatchingNodes(context.SingleReadonlyChildContext(valueNode), expression)
-		if err != nil {
-			return err
-		}
-		sortableNode := sortableNode{Node: valueNode, CompareContext: compareContext, dateTimeLayout: context.GetDateTimeLayout()}
-		sortableArray = append(sortableArray, sortableNode)
-		return nil
-	}
-	if err := candidate.VisitValues(visitor); err != nil {
-		return nil, err
-	}
-	return sortableArray, nil
+func notAnArrayOrMapError(candidate *CandidateNode) error {
+	return fmt.Errorf("node at path [%v] is not an array or map (it's a %v)", candidate.GetNicePath(), candidate.Tag)
 }
 
 type sortableNode struct {

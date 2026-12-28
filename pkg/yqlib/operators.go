@@ -51,6 +51,17 @@ func compoundAssignFunction(d *dataTreeNavigator, context Context, expressionNod
 	return context, nil
 }
 
+// copyAsReplacementWithoutComments also leaves out the anchor
+func copyAsReplacementWithoutComments(candidate *CandidateNode, replacement *CandidateNode) *CandidateNode {
+	result := candidate.CopyAsReplacement(replacement)
+	result.Anchor = ""
+	result.LeadingContent = ""
+	result.HeadComment = ""
+	result.LineComment = ""
+	result.FootComment = ""
+	return result
+}
+
 // createUnattachedNull is for when there is no matching node. Unlike a replacement, it does not take
 // the place of the candidate in the document, so e.g. deleting it does not delete the candidate.
 func createUnattachedNull(candidate *CandidateNode) *CandidateNode {

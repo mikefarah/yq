@@ -136,6 +136,15 @@ var roundOperatorScenarios = []expressionScenario{
 		expression:    `ceil`,
 		expectedError: `cannot use ceil on !!map, can only operate on numbers`,
 	},
+	{
+		skipDoc:      true,
+		skipForGoccy: true,
+		document:     "a: &a 3 # price\nb: *a # copy\n",
+		expression:   `.b |= abs`,
+		expected: []string{
+			"D0, P[], (!!map)::a: &a 3 # price\nb: 3 # copy\n",
+		},
+	},
 }
 
 func TestRoundOperatorScenarios(t *testing.T) {

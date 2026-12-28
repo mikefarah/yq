@@ -85,6 +85,22 @@ var lastOperatorScenarios = []expressionScenario{
 			"D0, P[last], (!!str)::cat\n",
 		},
 	},
+	{
+		skipDoc:    true,
+		document:   "{a: [{ok: true}, {id: 2}]}",
+		expression: `(.a | last(.ok) | .x) = 1`,
+		expected: []string{
+			"D0, P[], (!!map)::{a: [{ok: true, x: 1}, {id: 2}]}\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   "{d: &d {x: 1}, m: {y: 2, <<: *d}}",
+		expression: `.m | last`,
+		expected: []string{
+			"D0, P[d x], (!!int)::1\n",
+		},
+	},
 }
 
 func TestLastOperatorScenarios(t *testing.T) {

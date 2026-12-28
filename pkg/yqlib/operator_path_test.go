@@ -504,14 +504,6 @@ var pathOperatorScenarios = []expressionScenario{
 	},
 	{
 		skipDoc:    true,
-		document:   `{a: [1]}`,
-		expression: `getpath(["a", -5])`,
-		expected: []string{
-			"D0, P[], (!!null)::null\n",
-		},
-	},
-	{
-		skipDoc:    true,
 		document:   `{a: [1, 2]}`,
 		expression: `getpath(["a", -1])`,
 		expected: []string{
@@ -547,6 +539,20 @@ var pathOperatorScenarios = []expressionScenario{
 		document:      `{a: [1]}`,
 		expression:    `getpath(["a", "x"])`,
 		expectedError: `GETPATH: cannot index array with 'x'`,
+	},
+	{
+		skipDoc:       true,
+		document:      "{a: [1]}",
+		expression:    `(getpath(["a", -5])) = 9`,
+		expectedError: `GETPATH: index [-5] out of range, array size is 1`,
+	},
+	{
+		skipDoc:    true,
+		document:   "{k: &k x, p: &p [*k], items: [{path: *p, x: 1}]}",
+		expression: `.items[] | getpath(.path)`,
+		expected: []string{
+			"D0, P[items 0 x], (!!int)::1\n",
+		},
 	},
 }
 

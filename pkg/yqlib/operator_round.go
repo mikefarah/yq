@@ -75,8 +75,7 @@ func mapNumbers(context Context, name string, calculate func(node *CandidateNode
 
 		result := calculate(node, tag, value)
 		if node != candidate {
-			result = candidate.CopyAsReplacement(result)
-			result.Anchor = ""
+			result = copyAsReplacementWithoutComments(candidate, result)
 		}
 		results.PushBack(result)
 	}

@@ -18,10 +18,20 @@ func firstOrLastOperator(d *dataTreeNavigator, context Context, expressionNode *
 
 		// If no RHS expression is provided, simply return the first (or last) entry in candidate.Content
 		if expressionNode.RHS == nil {
-			if len(candidate.Content) > 0 && prefs.Last {
-				results.PushBack(candidate.Content[len(candidate.Content)-1])
-			} else if len(candidate.Content) > 0 {
+			if len(candidate.Content) == 0 {
+				continue
+			}
+			if !prefs.Last {
 				results.PushBack(candidate.Content[0])
+				continue
+			}
+			// includes the values of merged maps
+			splatted, err := splat(context.SingleReadonlyChildContext(candidate), traversePreferences{})
+			if err != nil {
+				return Context{}, err
+			}
+			if last := splatted.MatchingNodes.Back(); last != nil {
+				results.PushBack(last.Value)
 			}
 			continue
 		}
@@ -52,7 +62,7 @@ func firstOrLastMatch(d *dataTreeNavigator, context Context, candidate *Candidat
 
 	for ; el != nil; el = next(el) {
 		splatCandidate := el.Value.(*CandidateNode)
-		rhs, err := d.GetMatchingNodes(context.SingleChildContext(splatCandidate), expression)
+		rhs, err := d.GetMatchingNodes(context.SingleReadonlyChildContext(splatCandidate), expression)
 		if err != nil {
 			return nil, err
 		}

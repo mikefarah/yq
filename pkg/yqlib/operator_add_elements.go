@@ -37,14 +37,8 @@ func addElementsOperator(_ *dataTreeNavigator, context Context, _ *ExpressionNod
 			continue
 		}
 
-		result := candidate.CopyAsReplacement(sum)
-		// these belong to the first element rather than to the total
-		result.Anchor = ""
-		result.LeadingContent = ""
-		result.HeadComment = ""
-		result.LineComment = ""
-		result.FootComment = ""
-		results.PushBack(result)
+		// the comments belong to the first element rather than to the total
+		results.PushBack(copyAsReplacementWithoutComments(candidate, sum))
 	}
 
 	return context.ChildContext(results), nil
