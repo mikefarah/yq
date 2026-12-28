@@ -28,7 +28,6 @@ Some flags have the same name in both tools, but do different things:
 | `-s` | read all the inputs into an array | split the results into separate files | `yq ea '[.]'` |
 | `-c` | compact output | compact YAML sequence indentation | `-o=json -I=0` |
 | `-f` | read the expression from a file | process front matter | `--from-file` |
-| `--arg`, `--argjson` | set a variable | not supported | [environment variables](#use-a-variable-from-the-shell) |
 
 When the output is JSON (the default for `.json` files) strings are printed with quotes, like `jq`. Use `-r` to remove them. When the output is YAML, they are unwrapped by default.
 
