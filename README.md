@@ -32,6 +32,14 @@ If the input is a symbolic link, yq _replaces_ the link and leaves its target un
 NAME=mike yq -i '.a.b[0].c = strenv(NAME)' file.yaml
 ```
 
+### Using yq with AI
+
+AI agents often mix up `yq` and `jq` syntax. Install the [yq skill](skills/yq/SKILL.md) in your project to help them get it right:
+```bash
+npx skills add mikefarah/yq --skill yq
+```
+Add `-g` to install it for all your projects. Or, without `npx`, copy the [`skills/yq`](skills/yq) folder to where your agent keeps its skills (e.g. `.claude/skills/` for Claude Code).
+
 ### Advanced Operations
 
 **Merge multiple files:**
