@@ -331,6 +331,7 @@ func TestNew_FlagCompletions(t *testing.T) {
 		"front-matter",
 		"expression",
 		"split-exp",
+		"sort-keys",
 		"security-allow-load-any-path",
 		"security-allow-load-dir",
 		"security-allow-write-any-path",

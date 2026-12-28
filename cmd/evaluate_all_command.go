@@ -96,7 +96,7 @@ func evaluateAll(cmd *cobra.Command, args []string) (cmdError error) {
 		return err
 	}
 
-	printer := yqlib.NewPrinter(encoder, printerWriter)
+	printer := configurePrinter(encoder, printerWriter)
 	if nulSepOutput {
 		printer.SetNulSepOutput(true)
 	}

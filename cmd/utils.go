@@ -202,6 +202,13 @@ func configurePrinterWriter(format *yqlib.Format, out io.Writer) (yqlib.PrinterW
 	return printerWriter, nil
 }
 
+func configurePrinter(encoder yqlib.Encoder, printerWriter yqlib.PrinterWriter) yqlib.Printer {
+	if sortKeys {
+		return yqlib.NewSortKeysPrinter(encoder, printerWriter)
+	}
+	return yqlib.NewPrinter(encoder, printerWriter)
+}
+
 func configureEncoder() (yqlib.Encoder, error) {
 	yqlibOutputFormat, err := yqlib.FormatFromString(outputFormat)
 	if err != nil {

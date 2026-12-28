@@ -1,6 +1,7 @@
 package yqlib
 
 import (
+	"fmt"
 	"sort"
 )
 
@@ -28,26 +29,69 @@ func sortKeysOperator(d *dataTreeNavigator, context Context, expressionNode *Exp
 }
 
 func sortKeys(node *CandidateNode) {
-	keys := make([]string, len(node.Content)/2)
-	keyBucket := map[string]*CandidateNode{}
-	valueBucket := map[string]*CandidateNode{}
-	var contents = node.Content
-	for index := 0; index < len(contents); index = index + 2 {
-		key := contents[index]
-		value := contents[index+1]
-		keys[index/2] = key.Value
-		keyBucket[key.Value] = key
-		valueBucket[key.Value] = value
+	type entry struct{ key, value *CandidateNode }
+	entries := make([]entry, len(node.Content)/2)
+	for index := range entries {
+		entries[index] = entry{node.Content[index*2], node.Content[index*2+1]}
 	}
-	sort.Strings(keys)
-	sortedContent := make([]*CandidateNode, len(node.Content))
-	for index := 0; index < len(keys); index = index + 1 {
-		keyString := keys[index]
-		sortedContent[index*2] = keyBucket[keyString]
-		sortedContent[1+(index*2)] = valueBucket[keyString]
+	// stable, so that entries with the same key string (duplicates, or keys that are maps or arrays) stay in order
+	sort.SliceStable(entries, func(i, j int) bool {
+		return entries[i].key.Value < entries[j].key.Value
+	})
+	sortedContent := make([]*CandidateNode, 0, len(node.Content))
+	for _, entry := range entries {
+		sortedContent = append(sortedContent, entry.key, entry.value)
 	}
 
 	// re-arranging children, no need to update their parent
 	// relationship
 	node.Content = sortedContent
+}
+
+// sortAllKeys sorts the keys of every map in the node. It fails if an alias would no longer refer to the same anchor,
+// which has to come before it.
+func sortAllKeys(node *CandidateNode) error {
+	anchorsBefore := resolveAliases(node)
+	sortKeysRecursively(node)
+	if len(anchorsBefore) == 0 {
+		return nil
+	}
+	anchorsAfter := resolveAliases(node)
+	for alias, anchor := range anchorsBefore {
+		if anchor != nil && anchorsAfter[alias] != anchor {
+			return fmt.Errorf("cannot sort keys, as alias *%v would no longer come after its anchor; expand the aliases first with explode(.)", alias.Value)
+		}
+	}
+	return nil
+}
+
+func sortKeysRecursively(node *CandidateNode) {
+	if node.Kind == MappingNode {
+		sortKeys(node)
+	}
+	for _, child := range node.Content {
+		sortKeysRecursively(child)
+	}
+}
+
+// resolveAliases finds the anchored node that each alias refers to when the node is written out and read again.
+// It is nil if the anchor isn't in the node.
+func resolveAliases(node *CandidateNode) map[*CandidateNode]*CandidateNode {
+	anchors := map[string]*CandidateNode{}
+	aliases := map[*CandidateNode]*CandidateNode{}
+	var visit func(node *CandidateNode)
+	visit = func(node *CandidateNode) {
+		if node.Kind == AliasNode {
+			aliases[node] = anchors[node.Value]
+			return
+		}
+		if node.Anchor != "" {
+			anchors[node.Anchor] = node
+		}
+		for _, child := range node.Content {
+			visit(child)
+		}
+	}
+	visit(node)
+	return aliases
 }

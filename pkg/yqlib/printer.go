@@ -27,11 +27,20 @@ type resultsPrinter struct {
 	treeNavigator     DataTreeNavigator
 	appendixReader    io.Reader
 	nulSepOutput      bool
+	sortKeys          bool
 	aliasExpansion    *aliasExpansionBudget // when nil, each call to PrintResults has its own
 }
 
 func NewPrinter(encoder Encoder, printerWriter PrinterWriter) Printer {
 	return newResultsPrinter(encoder, printerWriter)
+}
+
+// NewSortKeysPrinter returns a printer that sorts the keys of every map in each result before printing it.
+// The results themselves are changed.
+func NewSortKeysPrinter(encoder Encoder, printerWriter PrinterWriter) Printer {
+	printer := newResultsPrinter(encoder, printerWriter)
+	printer.sortKeys = true
+	return printer
 }
 
 func newResultsPrinter(encoder Encoder, printerWriter PrinterWriter) *resultsPrinter {
@@ -133,6 +142,11 @@ func (p *resultsPrinter) PrintResults(matchingNodes *list.List) error {
 		writer, finishWriting, errorWriting := p.resultWriter(mappedDoc)
 		if errorWriting != nil {
 			return errorWriting
+		}
+		if p.sortKeys {
+			if err := sortAllKeys(mappedDoc); err != nil {
+				return err
+			}
 		}
 
 		commentsStartWithSepExp := regexp.MustCompile(`^\$yqDocSeparator\$`)
