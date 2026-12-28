@@ -1,3 +1,7 @@
+---
+description: Tell files apart when merging, with filename and fileIndex (fi)
+---
+
 # File Operators
 
 File operators are most often used with merge when needing to merge specific files together. Note that when doing this, you will need to use `eval-all` to ensure all yaml documents are loaded into memory before performing the merge (as opposed to `eval` which runs the expression once per document).
