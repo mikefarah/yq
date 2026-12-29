@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -72,6 +73,15 @@ func readDocument(content string, fakefilename string, fakeFileIndex int) (*list
 
 	return readDocuments(reader, fakefilename, fakeFileIndex, testingDecoder)
 }
+
+// docDirectory is absolute so documentation is written correctly by tests that change directory.
+var docDirectory = func() string {
+	directory, err := filepath.Abs("doc")
+	if err != nil {
+		panic(err)
+	}
+	return directory
+}()
 
 func testScenario(t *testing.T, s *expressionScenario) {
 	if s.skipForGoccy {
@@ -223,7 +233,7 @@ func formatYaml(yaml string, filename string) string {
 type documentScenarioFunc func(t *testing.T, writer *bufio.Writer, scenario interface{})
 
 func documentScenarios(t *testing.T, folder string, title string, scenarios []interface{}, documentScenario documentScenarioFunc) {
-	filename := fmt.Sprintf("doc/%v/%v.md", folder, title)
+	filename := filepath.Join(docDirectory, folder, title+".md")
 	f, err := os.Create(filename)
 
 	if err != nil {
@@ -232,14 +242,14 @@ func documentScenarios(t *testing.T, folder string, title string, scenarios []in
 	}
 	defer f.Close()
 
-	source := fmt.Sprintf("doc/%v/headers/%v.md", folder, title)
+	source := filepath.Join(docDirectory, folder, "headers", title+".md")
 	err = copySnippet(source, f)
 	if err != nil {
 		t.Error(err)
 		return
 	}
 
-	err = copySnippet("doc/notification-snippet.md", f)
+	err = copySnippet(filepath.Join(docDirectory, "notification-snippet.md"), f)
 	if err != nil {
 		t.Error(err)
 		return
@@ -255,7 +265,7 @@ func documentScenarios(t *testing.T, folder string, title string, scenarios []in
 }
 
 func appendOperatorDocumentScenario(t *testing.T, title string, scenarios []expressionScenario) {
-	filename := fmt.Sprintf("doc/%v/%v.md", "operators", title)
+	filename := filepath.Join(docDirectory, "operators", title+".md")
 	f, err := os.OpenFile(filename, os.O_CREATE|os.O_RDWR|os.O_APPEND, fs.ModeAppend)
 	if err != nil {
 		t.Error(err)

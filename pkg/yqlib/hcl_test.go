@@ -6,6 +6,8 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"io"
+	"strings"
 	"testing"
 
 	"github.com/mikefarah/yq/v4/test"
@@ -174,6 +176,41 @@ var hclFormatScenarios = []formatScenario{
 		skipDoc:      true,
 		input:        `obj = { a = 1, b = "two" }`,
 		expected:     "obj: {a: 1, b: \"two\"}\n",
+		scenarioType: "decode",
+	},
+	{
+		description:  "object with integer keys",
+		skipDoc:      true,
+		input:        `obj = { 1 = "one", 2 = "two" }`,
+		expected:     "obj: {1: \"one\", 2: \"two\"}\n",
+		scenarioType: "decode",
+	},
+	{
+		description:  "object with boolean keys",
+		skipDoc:      true,
+		input:        `obj = { (true) = "yes", (false) = "no" }`,
+		expected:     "obj: {true: \"yes\", false: \"no\"}\n",
+		scenarioType: "decode",
+	},
+	{
+		description:  "object with float keys",
+		skipDoc:      true,
+		input:        `obj = { (3.14) = "pi" }`,
+		expected:     "obj: {3.14: \"pi\"}\n",
+		scenarioType: "decode",
+	},
+	{
+		description:  "object with mixed scalar keys",
+		skipDoc:      true,
+		input:        `obj = { a = 1, 1 = "one", (true) = "yes" }`,
+		expected:     "obj: {a: 1, 1: \"one\", true: \"yes\"}\n",
+		scenarioType: "decode",
+	},
+	{
+		description:  "nested object with integer keys",
+		skipDoc:      true,
+		input:        `config = { levels = { 1 = "debug", 2 = "info" } }`,
+		expected:     "config: {levels: {1: \"debug\", 2: \"info\"}}\n",
 		scenarioType: "decode",
 	},
 	{
@@ -472,16 +509,583 @@ var hclFormatScenarios = []formatScenario{
 		expected:     "service {\n  optional_field = null\n}\n",
 		scenarioType: "roundtrip",
 	},
+	{
+		description:  "object with integer key and empty value",
+		skipDoc:      true,
+		input:        `intdict = { 1 = {} }`,
+		expected:     "intdict: {1: {}}\n",
+		scenarioType: "decode",
+	},
+	{
+		description:  "Roundtrip: expressions that are not simple calls or traversals",
+		skipDoc:      true,
+		input:        "a = var.list[0]\nb = x ? \"y\" : \"z\"\nc = \"${lookup(m, \"}\")}-s\"",
+		expected:     "a = var.list[0]\nb = x ? \"y\" : \"z\"\nc = \"${lookup(m, \"}\")}-s\"\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: copied expressions stay unquoted",
+		skipDoc:      true,
+		input:        simpleSample,
+		expression:   `.copy = .shouty_message | .greeting = .message`,
+		expected:     simpleSampleExpected + "copy = upper(message)\ngreeting = \"Hello, ${name}!\"\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "A copied expression also keeps its style in YAML",
+		skipDoc:      true,
+		input:        "a = \"x-${v}\"\nb = foo.bar",
+		expression:   `.a = .b`,
+		expected:     "a: foo.bar\nb: foo.bar\n",
+		scenarioType: "decode",
+	},
+	{
+		description:  "Roundtrip: assigned strings are quoted",
+		skipDoc:      true,
+		input:        simpleSample,
+		expression:   `.shouty_message = "upper(other)" | .extra = "hello world"`,
+		expected:     "# Arithmetic with literals and application-provided variables\nsum = 1 + addend\n# String interpolation and templates\nmessage = \"Hello, ${name}!\"\n# Application-provided functions\nshouty_message = \"upper(other)\"\nextra = \"hello world\"\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: escaped template sequences stay escaped",
+		skipDoc:      true,
+		input:        `literal = "$${not_interpolated} %%{not_a_directive}"`,
+		expected:     "literal = \"$${not_interpolated} %%{not_a_directive}\"\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:    "Encode YAML to HCL",
+		subdescription: "Strings from formats other than HCL are always written as quoted string literals, so they cannot inject HCL expressions, interpolations or blocks. Use `--security-allow-unquoted-hcl-expressions` to write them as raw expressions.",
+		input:          "name: my-bucket\nregion: us-east-1\nshouty: upper(var.name)\ngreeting: \"Hello, ${var.name}!\"\ntags:\n  env: prod\n",
+		expected:       "name = \"my-bucket\"\nregion = \"us-east-1\"\nshouty = \"upper(var.name)\"\ngreeting = \"Hello, $${var.name}!\"\ntags {\n  env = \"prod\"\n}\n",
+		scenarioType:   "encode",
+	},
+	{
+		description:    "Encode YAML to HCL with unquoted expressions",
+		subdescription: "**UNSAFE** for untrusted input: `--security-allow-unquoted-hcl-expressions` writes plain strings as raw HCL expressions, and double-quoted strings containing `${...}` as templates. Tools such as Terraform will evaluate these. Strings that are not valid HCL expressions are still quoted.",
+		input:          "shouty: upper(var.name)\ngreeting: \"Hello, ${var.name}!\"\nliteral: 'not an expression'\n",
+		expected:       "shouty = upper(var.name)\ngreeting = \"Hello, ${var.name}!\"\nliteral = \"not an expression\"\n",
+		scenarioType:   "encode-unquoted",
+	},
+	{
+		description:  "Roundtrip: quoted for as the first object key stays quoted",
+		skipDoc:      true,
+		input:        "o = {\n  \"for\" = 1\n  b = var.x\n}\n",
+		expected:     "o = {\n  \"for\" = 1\n  b = var.x\n}\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "HCL roundtrip via YAML needs unquoted expressions",
+		skipDoc:      true,
+		input:        "sum: 1 + addend\nmessage: \"Hello, ${name}!\"\nshouty_message: upper(message)\n",
+		expected:     "sum = 1 + addend\nmessage = \"Hello, ${name}!\"\nshouty_message = upper(message)\n",
+		scenarioType: "encode-unquoted",
+	},
+	{
+		description:  "HCL via YAML is quoted by default",
+		skipDoc:      true,
+		input:        "sum: 1 + addend\nmessage: \"Hello, ${name}!\"\nshouty_message: upper(message)\n",
+		expected:     "sum = \"1 + addend\"\nmessage = \"Hello, $${name}!\"\nshouty_message = \"upper(message)\"\n",
+		scenarioType: "encode",
+	},
+	{
+		description:  "JSON strings are quoted",
+		skipDoc:      true,
+		input:        `{"a": "file(var.secret)", "url": "https://example.com/path", "name": "my-bucket", "t": "${var.x}"}`,
+		expected:     "a = \"file(var.secret)\"\nurl = \"https://example.com/path\"\nname = \"my-bucket\"\nt = \"$${var.x}\"\n",
+		scenarioType: "encode-json",
+	},
+	{
+		description:   "JSON key cannot inject blocks",
+		skipDoc:       true,
+		input:         `{"app = \"a\"\nresource \"null_resource\" \"marker_block\" {\n}\n#": "val"}`,
+		expectedError: `cannot encode "app = \"a\"\nresource \"null_resource\" \"marker_block\" {\n}\n#" as an HCL attribute name or block type: it is not a valid HCL identifier`,
+		scenarioType:  "encode-json",
+	},
+	{
+		description:  "Unicode identifiers are valid",
+		skipDoc:      true,
+		input:        "café: 1\nnaïve:\n  größe: 2\n",
+		expected:     "café = 1\nnaïve {\n  größe = 2\n}\n",
+		scenarioType: "encode",
+	},
+	{
+		description:  "Block labels are escaped",
+		skipDoc:      true,
+		input:        "resource:\n  aws_s3_bucket:\n    \"b\\\" {}\\ninjected\":\n      bucket: my-bucket\n",
+		expected:     "resource \"aws_s3_bucket\" \"b\\\" {}\\ninjected\" {\n  bucket = \"my-bucket\"\n}\n",
+		scenarioType: "encode",
+	},
+	{
+		description:  "Double quoted string cannot break out of template",
+		skipDoc:      true,
+		input:        `msg: "hello\"\ninjected_attr = \"extra\"\nother = \"${var.name}"` + "\n",
+		expected:     `msg = "hello\"\ninjected_attr = \"extra\"\nother = \"$${var.name}"` + "\n",
+		scenarioType: "encode",
+	},
+	{
+		description:  "Double quoted string cannot break out of template with unquoted expressions",
+		skipDoc:      true,
+		input:        `msg: "hello\"\ninjected_attr = \"extra\"\n%{ if true }\tother = \"${var.name}"` + "\n",
+		expected:     `msg = "hello\"\ninjected_attr = \"extra\"\n%%{ if true }\tother = \"$${var.name}"` + "\n",
+		scenarioType: "encode-unquoted",
+	},
+	{
+		description:  "Unclosed interpolation is quoted",
+		skipDoc:      true,
+		input:        "a: \"${\"\nb: \"prefix ${\"\nc: \"prefix ${unclosed\"\n",
+		expected:     "a = \"$${\"\nb = \"prefix $${\"\nc = \"prefix $${unclosed\"\n",
+		scenarioType: "encode",
+	},
+	{
+		description:  "Multiline properties comment",
+		skipDoc:      true,
+		input:        "# header line\n# injected_attr = \"extra\"\napp_name = demo\n",
+		expected:     "# header line\n# injected_attr = \"extra\"\napp_name = \"demo\"\n",
+		scenarioType: "encode-props",
+	},
+	{
+		description:  "Head comments containing regex replacement references",
+		skipDoc:      true,
+		input:        "x: 1\n# note $0 ${1} $$\napp_name: \"x\"\n",
+		expected:     "x = 1\n# note $0 ${1} $$\napp_name = \"x\"\n",
+		scenarioType: "encode",
+	},
+	{
+		description:   "Invalid top level attribute name",
+		skipDoc:       true,
+		input:         "\"bad key\": 1\n",
+		expectedError: `cannot encode "bad key" as an HCL attribute name or block type: it is not a valid HCL identifier`,
+		scenarioType:  "encode",
+	},
+	{
+		description:  "Mappings with keys that are not identifiers are written as objects",
+		skipDoc:      true,
+		input:        "service:\n  \"bad key\": 1\n  ok: 2\n  \"x {}\\ninjected\":\n    a: 1\nmetadata:\n  labels:\n    app.kubernetes.io/name: web\n",
+		expected:     "service = {\n  \"bad key\" = 1\n  ok = 2\n  \"x {}\\ninjected\" = {\n    a = 1\n  }\n}\nmetadata {\n  labels = {\n    \"app.kubernetes.io/name\" = \"web\"\n  }\n}\n",
+		scenarioType: "encode",
+	},
+	{
+		description:  "Roundtrip: object with quoted keys inside a block",
+		skipDoc:      true,
+		input:        "r \"a\" {\n  tags = { \"k.io/x\" = 1 }\n}",
+		expected:     "r \"a\" {\n  tags = {\n    \"k.io/x\" = 1\n  }\n}\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: modified expressions are quoted",
+		skipDoc:      true,
+		input:        "x = foo",
+		expression:   `.x += " + file(\"/etc/passwd\")"`,
+		expected:     "x = \"foo + file(\\\"/etc/passwd\\\")\"\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: modified templates are quoted",
+		skipDoc:      true,
+		input:        `x = "a ${b}"`,
+		expression:   `.x |= sub("a"; "z")`,
+		expected:     "x = \"z $${b}\"\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: templates, directives and heredocs are preserved",
+		skipDoc:      true,
+		input:        "a = \"50%${var.u}\"\nb = \"%{ if var.x }yes%{ endif }\"\nc = \"$${lit} ${v}\"\nd = <<EOT\nhi ${n}\nEOT\nblk \"l\" {\n  h = <<-EOT\n    in ${z}\n    EOT\n}",
+		expected:     "a = \"50%${var.u}\"\nb = \"%{ if var.x }yes%{ endif }\"\nc = \"$${lit} ${v}\"\nd = <<EOT\nhi ${n}\nEOT\nblk \"l\" {\n  h = <<-EOT\n    in ${z}\n    EOT\n}\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: multi-line expression with comments",
+		skipDoc:      true,
+		input:        "e = foo(\n  1, # one\n  2,\n)",
+		expected:     "e = foo(\n  1, # one\n  2,\n)\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Percent before interpolation with unquoted expressions",
+		skipDoc:      true,
+		input:        "a: \"50%${var.u}\"\n",
+		expected:     "a = \"50%${var.u}\"\n",
+		scenarioType: "encode-unquoted",
+	},
+	{
+		description:  "Strings that are not valid expressions are quoted with unquoted expressions",
+		skipDoc:      true,
+		input:        "a: \"prefix ${\"\nb: \"${\"\nc: \"prefix ${unclosed\"\nd: foo((\ne: |\n  var.x\n  injected = 1\nf: hello world\ng: 1.2.3\nh: \"$${x}\"\nok: upper(x)\n",
+		expected:     "a = \"prefix $${\"\nb = \"$${\"\nc = \"prefix $${unclosed\"\nd = \"foo((\"\ne = \"var.x\\ninjected = 1\\n\"\nf = \"hello world\"\ng = \"1.2.3\"\nh = \"$$${x}\"\nok = upper(x)\n",
+		scenarioType: "encode-unquoted",
+	},
+	{
+		description:  "Strings with comments are quoted with unquoted expressions",
+		skipDoc:      true,
+		input:        "a: foo # yaml comment\nb: \"foo # evil\"\nc: foo // evil\nd: foo /* evil */\n",
+		expected:     "a = foo\nb = \"foo # evil\"\nc = \"foo // evil\"\nd = \"foo /* evil */\"\n",
+		scenarioType: "encode-unquoted",
+	},
+	{
+		description:   "Invalid key in a block read from HCL",
+		skipDoc:       true,
+		input:         "resource \"aws_instance\" \"web\" {\n  ami = var.ami\n}",
+		expression:    `.resource.aws_instance.web["Name tag"] = "x"`,
+		expectedError: `cannot encode "Name tag" as an HCL attribute name or block type: it is not a valid HCL identifier`,
+		scenarioType:  "roundtrip",
+	},
+	{
+		description:  "Roundtrip: expressions inside objects and lists",
+		skipDoc:      true,
+		input:        "resource \"aws_s3_bucket\" \"b\" {\n  tags = { Name = var.name, z = 1, b = \"lit\" }\n}\nl = [var.a, \"lit\", 1, { k = upper(x) }]",
+		expected:     "l = [var.a, \"lit\", 1, {\n  k = upper(x)\n}]\nresource \"aws_s3_bucket\" \"b\" {\n  tags = {\n    Name = var.name\n    z = 1\n    b = \"lit\"\n  }\n}\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: quoted styles quote expressions",
+		skipDoc:      true,
+		input:        "x = foo\ny = upper(a)\nz = \"hi ${n}\"",
+		expression:   `.x style="double" | .y style="single" | .z style="single"`,
+		expected:     "x = \"foo\"\ny = \"upper(a)\"\nz = \"hi $${n}\"\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: clearing styles keeps the meaning of templates, expressions and strings",
+		skipDoc:      true,
+		input:        "name = \"${var.env}-app\"\nsize = var.size\nwrap = \"${var.x}\"\nnum = \"n${1}\"\ndir = \"%{ if var.x }yes%{ endif }\"\nstr = \"var.a\"\nlit = \"$${var.x}\"\nmix = \"a$${b}${var.c}%%{d}\"\nl = [\"${var.c}\", var.d, \"$${e}\", [\"x-${f}\"]]\nh = <<EOT\n{\"a\": \"${var.a}\"}\n$${lit}\nEOT\nblk \"c\" {\n  z = \"${var.z}s\"\n  tags = { Name = \"web-${var.env}\", s = \"var.b\" }\n}",
+		expression:   `... style=""`,
+		expected:     "name = \"${var.env}-app\"\nsize = var.size\nwrap = \"${var.x}\"\nnum = \"n${1}\"\ndir = \"%{ if var.x }yes%{ endif }\"\nstr = \"var.a\"\nlit = \"$${var.x}\"\nmix = \"a$${b}${var.c}%%{d}\"\nl = [\"${var.c}\", var.d, \"$${e}\", [\"x-${f}\"]]\nh = <<EOT\n{\"a\": \"${var.a}\"}\n$${lit}\nEOT\nblk \"c\" {\n  z = \"${var.z}s\"\n  tags {\n    Name = \"web-${var.env}\"\n    s = \"var.b\"\n  }\n}\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: pretty printing keeps the meaning of templates, expressions and strings",
+		skipDoc:      true,
+		input:        "name = \"${var.env}-app\"\nsize = var.size\nwrap = \"${var.x}\"\nnum = \"n${1}\"\ndir = \"%{ if var.x }yes%{ endif }\"\nstr = \"var.a\"\nlit = \"$${var.x}\"\nmix = \"a$${b}${var.c}%%{d}\"\nl = [\"${var.c}\", var.d, \"$${e}\", [\"x-${f}\"]]\nh = <<EOT\n{\"a\": \"${var.a}\"}\n$${lit}\nEOT\nblk \"c\" {\n  z = \"${var.z}s\"\n  tags = { Name = \"web-${var.env}\", s = \"var.b\" }\n}",
+		expression:   PrettyPrintExp,
+		expected:     "name = \"${var.env}-app\"\nsize = var.size\nwrap = \"${var.x}\"\nnum = \"n${1}\"\ndir = \"%{ if var.x }yes%{ endif }\"\nstr = \"var.a\"\nlit = \"$${var.x}\"\nmix = \"a$${b}${var.c}%%{d}\"\nl = [\"${var.c}\", var.d, \"$${e}\", [\"x-${f}\"]]\nh = <<EOT\n{\"a\": \"${var.a}\"}\n$${lit}\nEOT\nblk \"c\" {\n  z = \"${var.z}s\"\n  tags {\n    Name = \"web-${var.env}\"\n    s = \"var.b\"\n  }\n}\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: clearing styles with unquoted expressions keeps templates and unquotes strings",
+		skipDoc:      true,
+		input:        "name = \"${var.env}-app\"\nsize = var.size\nwrap = \"${var.x}\"\nnum = \"n${1}\"\ndir = \"%{ if var.x }yes%{ endif }\"\nstr = \"var.a\"\nlit = \"$${var.x}\"\nmix = \"a$${b}${var.c}%%{d}\"\nl = [\"${var.c}\", var.d, \"$${e}\", [\"x-${f}\"]]\nh = <<EOT\n{\"a\": \"${var.a}\"}\n$${lit}\nEOT\nblk \"c\" {\n  z = \"${var.z}s\"\n  tags = { Name = \"web-${var.env}\", s = \"var.b\" }\n}",
+		expression:   `... style=""`,
+		expected:     "name = \"${var.env}-app\"\nsize = var.size\nwrap = \"${var.x}\"\nnum = \"n${1}\"\ndir = \"%{ if var.x }yes%{ endif }\"\nstr = var.a\nlit = \"$${var.x}\"\nmix = \"a$${b}${var.c}%%{d}\"\nl = [\"${var.c}\", var.d, \"$${e}\", [\"x-${f}\"]]\nh = <<EOT\n{\"a\": \"${var.a}\"}\n$${lit}\nEOT\nblk \"c\" {\n  z = \"${var.z}s\"\n  tags {\n    Name = \"web-${var.env}\"\n    s = var.b\n  }\n}\n",
+		scenarioType: "roundtrip-unquoted",
+	},
+	{
+		description:  "Roundtrip: values changed before clearing styles are quoted",
+		skipDoc:      true,
+		input:        "a = \"x-${b}\"\nc = d\ne = [\"${f}\"]\ng = \"$${h}\"\ni = \"var.i\"",
+		expression:   `.a |= sub("x"; "y") | .c += "(x)" | .e[0] = "${z}" | .g = "${g}" | .i = "var.j" | ... style=""`,
+		expected:     "a = \"y-$${b}\"\nc = \"d(x)\"\ne = [\"$${z}\"]\ng = \"$${g}\"\ni = \"var.j\"\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: heredocs without interpolation keep their form when styles are cleared",
+		skipDoc:      true,
+		input:        "a = <<EOT\nvar.a\nEOT\nb = [<<EOT\nhi\nEOT\n, 1]",
+		expression:   `... style=""`,
+		expected:     "a = <<EOT\nvar.a\nEOT\nb = [<<EOT\nhi\nEOT\n, 1]\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Strings inside objects and lists are quoted",
+		skipDoc:      true,
+		input:        "a:\n  - file(var.secret)\n  - {k: upper(x), \"bad key\": \"${y}\"}\n",
+		expected:     "a = [\"file(var.secret)\", {\n  k = \"upper(x)\"\n  \"bad key\" = \"$${y}\"\n}]\n",
+		scenarioType: "encode",
+	},
+	{
+		description:  "Roundtrip: escaped literals stay escaped with unquoted expressions",
+		skipDoc:      true,
+		input:        "a = \"$${x}\"\nb = \"50%%{x}\"\nc = \"x${y}\"\nd = [\"$${z}\"]",
+		expected:     "a = \"$${x}\"\nb = \"50%%{x}\"\nc = \"x${y}\"\nd = [\"$${z}\"]\n",
+		scenarioType: "roundtrip-unquoted",
+	},
+	{
+		description:  "Unclosed interpolations and directives with unquoted expressions",
+		skipDoc:      true,
+		input:        "a: \"x ${\"\nb: \"${a} ${\"\nc: \"%{ if x }${y}\"\n",
+		expected:     "a = \"x $${\"\nb = \"$${a} $${\"\nc = \"%%{ if x }$${y}\"\n",
+		scenarioType: "encode-unquoted",
+	},
+	{
+		description:  "Template directives with unquoted expressions",
+		skipDoc:      true,
+		input:        "a: \"%{ for x in xs }${x}%{ endfor }!\"\nb: \"%{ if c }yes%{ endif }\"\n",
+		expected:     "a = \"%{ for x in xs }${x}%{ endfor }!\"\nb = \"%{ if c }yes%{ endif }\"\n",
+		scenarioType: "encode-unquoted",
+	},
+	{
+		description:  "Roundtrip: expression copied onto a quoted string",
+		skipDoc:      true,
+		input:        "message = \"Hello, ${name}!\"\nlit = \"plain\"\nshouty = upper(message)",
+		expression:   `.message = .shouty | .lit = .message`,
+		expected:     "message = upper(message)\nlit = upper(message)\nshouty = upper(message)\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: multi-line comments in blocks keep their indentation",
+		skipDoc:      true,
+		input:        "blk {\n  # one\n  # two $1\n  a = 1\n}",
+		expected:     "blk {\n  # one\n  # two $1\n  a = 1\n}\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: comments stay with their own attribute when blocks share attribute names",
+		skipDoc:      true,
+		input:        "variable \"a\" {\n  # type of a\n  type = string\n  # default of a\n  default = \"x\"\n}\nvariable \"b\" {\n  # type of b\n  type = number\n  default = 1\n}\nvariable \"c\" {\n  type = bool\n}\n",
+		expected:     "variable \"a\" {\n  # type of a\n  type = string\n  # default of a\n  default = \"x\"\n}\nvariable \"b\" {\n  # type of b\n  type = number\n  default = 1\n}\nvariable \"c\" {\n  type = bool\n}\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: comments are not copied into lists, objects or function calls",
+		skipDoc:      true,
+		input:        "# top\nx = 1\n# the name\nname = \"a\"\nlist = [{ name = \"b\" }]\nobj = { name = \"c\" }\ncall = merge(var.t, {\n  name = \"d\"\n})\n",
+		expected:     "# top\nx = 1\n# the name\nname = \"a\"\nlist = [{\n  name = \"b\"\n}]\nobj = {\n  name = \"c\"\n}\ncall = merge(var.t, {\n  name = \"d\"\n})\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Comments on repeated keys at different levels",
+		skipDoc:      true,
+		input:        "x: 1\n# top\n# of file\nname: a\nblk:\n  # in block\n  # name\n  name: b\n  obj: {\n    # in object\n    name: c}\n",
+		expected:     "x = 1\n# top\n# of file\nname = \"a\"\nblk {\n  # in block\n  # name\n  name = \"b\"\n  obj = {\n    # in object\n    name = \"c\"\n  }\n}\n",
+		scenarioType: "encode",
+	},
+	{
+		description:  "Comments on repeated properties keys",
+		skipDoc:      true,
+		input:        "x = 1\n# first type\na.type = one\n# second type\nb.type = two\nc.type = three\n",
+		expected:     "x = \"1\"\na {\n  # first type\n  type = \"one\"\n}\nb {\n  # second type\n  type = \"two\"\n}\nc {\n  type = \"three\"\n}\n",
+		scenarioType: "encode-props",
+	},
+	{
+		description:  "Comments on block keys are not copied to an attribute with the same name",
+		skipDoc:      true,
+		input:        "x: 1\n# the server block\nserver:\n  port: 80\nother:\n  server: web\n",
+		expected:     "x = 1\nserver {\n  port = 80\n}\nother {\n  server = \"web\"\n}\n",
+		scenarioType: "encode",
+	},
+	{
+		description:  "Roundtrip: comments are not copied into expressions split over lines",
+		skipDoc:      true,
+		input:        "# top\nx = 1\n# doc\nfoo = 1\nl = (var.a ||\n  foo == 2)\nm = [(var.a ||\n  foo == 2)]\n",
+		expected:     "# top\nx = 1\n# doc\nfoo = 1\nl = (var.a ||\n  foo == 2)\nm = [(var.a ||\n  foo == 2)]\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: comments between heredocs and strings that look like attributes",
+		skipDoc:      true,
+		input:        "blk {\n  a = <<EOT\nb = 1\nEOT\n  # about b, $1\n  b = \"b    = ${x}\"\n  # about c    = 3\n  c = [1, \"c = 2\"]\n}\n",
+		expected:     "blk {\n  a = <<EOT\nb = 1\nEOT\n  # about b, $1\n  b = \"b    = ${x}\"\n  # about c    = 3\n  c = [1, \"c = 2\"]\n}\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: heredocs inside lists and objects",
+		skipDoc:      true,
+		input:        "c = [<<EOT\nhi\nEOT\n, \"x\"]\no = { k = <<EOT\nyo\nEOT\n }",
+		expected:     "c = [<<EOT\nhi\nEOT\n, \"x\"]\no = {\n  k = <<EOT\nyo\nEOT\n\n}\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Unquoted expressions keep the previous output for expressions and templates",
+		skipDoc:      true,
+		input:        "env: prod\nd: \"${a}\"\nref: var.x\ncall: upper(var.x)\nsum: 1 + addend\n",
+		expected:     "env = prod\nd = \"${a}\"\nref = var.x\ncall = upper(var.x)\nsum = 1 + addend\n",
+		scenarioType: "encode-unquoted",
+	},
+	{
+		description:  "Roundtrip: heredocs and strings are not changed by spacing or comments",
+		skipDoc:      true,
+		input:        "x = <<EOT\nhello    = world\n  foo = 2\nEOT\nfoo = 3\ns = \"a    = b\"",
+		expression:   `(.foo | key) head_comment = "c"`,
+		expected:     "x = <<EOT\nhello    = world\n  foo = 2\nEOT\n# c\nfoo = 3\ns = \"a    = b\"\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: expression ending in a heredoc inside a list",
+		skipDoc:      true,
+		input:        "b = [var.a ? \"x\" : <<EOT\nhi\nEOT\n, 2]",
+		expected:     "b = [var.a ? \"x\" : <<EOT\nhi\nEOT\n, 2]\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: expression split over lines in a list is put in parentheses",
+		skipDoc:      true,
+		input:        "a = 1\nl = [\n  var.a\n    ? 1 : 2,\n]",
+		expression:   ".a = 2",
+		expected:     "a = 2\nl = [(var.a\n    ? 1 : 2)]\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: split expression moved out of a list",
+		skipDoc:      true,
+		input:        "l = [\n  var.a # why\n    || var.b, # trailing\n]",
+		expression:   ".b = .l[0]",
+		expected:     "l = [(var.a # why\n    || var.b)]\nb = (var.a # why\n    || var.b)\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: split expression ending in a heredoc",
+		skipDoc:      true,
+		input:        "l = [\n  var.a\n    ? 1 : <<EOT\nhi\nEOT\n  , 2,\n]",
+		expected:     "l = [(\nvar.a\n    ? 1 : <<EOT\nhi\nEOT\n), 2]\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: expression that is valid over several lines gets no parentheses",
+		skipDoc:      true,
+		input:        "a = (var.a # why\n  == var.b)\nl = [f(\n  var.a\n  || var.b\n)]",
+		expected:     "a = (var.a # why\n  == var.b)\nl = [f(\n  var.a\n  || var.b\n)]\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: line starting with == is not joined on to the previous line",
+		skipDoc:      true,
+		input:        "a = (var.a\n  == var.b)\nb = (<<EOT\nhi\nEOT\n  == var.b)\nc = { k   = 1 }",
+		expected:     "a = (var.a\n  == var.b)\nb = (<<EOT\nhi\nEOT\n  == var.b)\nc = {\n  k = 1\n}\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: changed split expression is quoted",
+		skipDoc:      true,
+		input:        "l = [\n  var.a\n    || var.b,\n]",
+		expression:   `.l[0] |= sub("var.b"; "var.c")`,
+		expected:     "l = [\"var.a\\n    || var.c\"]\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Split strings from other formats are quoted with unquoted expressions",
+		skipDoc:      true,
+		input:        "l:\n  - |-\n    var.a\n      || var.b\n",
+		expected:     "l = [\"var.a\\n  || var.b\"]\n",
+		scenarioType: "encode-unquoted",
+	},
+	{
+		description:  "Roundtrip: heredocs inside nested lists and objects",
+		skipDoc:      true,
+		input:        "a = [[<<EOT\nhi\nEOT\n, [{ k = [<<EOT\nyo\nEOT\n] }, 1]], 2]",
+		expected:     "a = [[<<EOT\nhi\nEOT\n  , [{\n    k = [<<EOT\nyo\nEOT\n    ]\n}, 1]], 2]\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:   "Invalid key in a block of plain values read from HCL",
+		skipDoc:       true,
+		input:         "locals {\n  a = 1\n}",
+		expression:    `.locals["c d"] = 1`,
+		expectedError: `cannot encode "c d" as an HCL attribute name or block type: it is not a valid HCL identifier`,
+		scenarioType:  "roundtrip",
+	},
+	{
+		description:  "Interpolation only string decode",
+		skipDoc:      true,
+		input:        `c = "${var.x}"`,
+		expected:     "c: \"${var.x}\"\n",
+		scenarioType: "decode",
+	},
+	{
+		description:  "Roundtrip: interpolation only string",
+		skipDoc:      true,
+		input:        `c = "${var.x}"`,
+		expected:     "c = \"${var.x}\"\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Roundtrip: modified interpolation only string is quoted",
+		skipDoc:      true,
+		input:        `c = "${var.x}"`,
+		expression:   `.c |= sub("x"; "y")`,
+		expected:     "c = \"$${var.y}\"\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "TOML tables with keys that are not identifiers are written as objects",
+		skipDoc:      true,
+		input:        "[server]\nname = \"x\"\n\"bad key\" = 1\n",
+		expected:     "server = {\n  name = \"x\"\n  \"bad key\" = 1\n}\n",
+		scenarioType: "encode-toml",
+	},
+	{
+		description:  "Object keys keep their order",
+		skipDoc:      true,
+		input:        "flow: {z: 1, a: 2}\nlist: [{z: 1, a: 2}]\n",
+		expected:     "flow = {\n  z = 1\n  a = 2\n}\nlist = [{\n  z = 1\n  a = 2\n}]\n",
+		scenarioType: "encode",
+	},
+	{
+		description:  "Repeated object keys keep their first position and last value",
+		skipDoc:      true,
+		input:        `{"a": [{"y": 1, "z": 2, "y": 3}]}`,
+		expected:     "a = [{\n  y = 3\n  z = 2\n}]\n",
+		scenarioType: "encode-json",
+	},
+	{
+		description:  "Flow mappings are attributes, not block labels",
+		skipDoc:      true,
+		input:        "a:\n  b: {c: 1}\n",
+		expected:     "a {\n  b = {\n    c = 1\n  }\n}\n",
+		scenarioType: "encode",
+	},
+	{
+		description:  "Roundtrip: object of values read from HCL with keys that are not identifiers",
+		skipDoc:      true,
+		input:        "name = \"web\"\nblk {\n}",
+		expression:   `.labels = {"app.io/name": .name, "ref": .name} | .blk.tags = {"k.io/a": "v"}`,
+		expected:     "name = \"web\"\nblk {\n  tags = {\n    \"k.io/a\" = \"v\"\n  }\n}\nlabels = {\n  \"app.io/name\" = \"web\"\n  ref = \"web\"\n}\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		description:  "Single child mapping with keys that are not identifiers is not a block label",
+		skipDoc:      true,
+		input:        "a:\n  n:\n    \"x y\": 1\n",
+		expected:     "a {\n  n = {\n    \"x y\" = 1\n  }\n}\n",
+		scenarioType: "encode",
+	},
+}
+
+func unquotedExpressionsHclPreferences() HclPreferences {
+	prefs := ConfiguredHclPreferences.Copy()
+	prefs.SecurityAllowUnquotedExpressions = true
+	return prefs
 }
 
 func testHclScenario(t *testing.T, s formatScenario) {
+	var decoder Decoder
+	encoder := NewHclEncoder(ConfiguredHclPreferences)
 	switch s.scenarioType {
 	case "decode":
 		result := mustProcessFormatScenario(s, NewHclDecoder(), NewYamlEncoder(ConfiguredYamlPreferences))
 		test.AssertResultWithContext(t, s.expected, result, s.description)
+		return
 	case "roundtrip":
-		test.AssertResultWithContext(t, s.expected, mustProcessFormatScenario(s, NewHclDecoder(), NewHclEncoder(ConfiguredHclPreferences)), s.description)
+		decoder = NewHclDecoder()
+	case "roundtrip-unquoted":
+		decoder = NewHclDecoder()
+		encoder = NewHclEncoder(unquotedExpressionsHclPreferences())
+	case "encode":
+		decoder = NewYamlDecoder(ConfiguredYamlPreferences)
+	case "encode-unquoted":
+		decoder = NewYamlDecoder(ConfiguredYamlPreferences)
+		encoder = NewHclEncoder(unquotedExpressionsHclPreferences())
+	case "encode-json":
+		decoder = NewJSONDecoder()
+	case "encode-props":
+		decoder = NewPropertiesDecoder()
+	case "encode-toml":
+		decoder = NewTomlDecoder()
+	default:
+		panic(fmt.Sprintf("unhandled scenario type %q", s.scenarioType))
 	}
+
+	if s.expectedError != "" {
+		_, err := processFormatScenario(s, decoder, encoder)
+		if err == nil {
+			t.Errorf("%v: expected error containing %q, got none", s.description, s.expectedError)
+		} else if !strings.Contains(err.Error(), s.expectedError) {
+			t.Errorf("%v: expected error containing %q, got %q", s.description, s.expectedError, err.Error())
+		}
+		return
+	}
+	test.AssertResultWithContext(t, s.expected, mustProcessFormatScenario(s, decoder, encoder), s.description)
 }
 
 func documentHclScenario(_ *testing.T, w *bufio.Writer, i interface{}) {
@@ -495,6 +1099,10 @@ func documentHclScenario(_ *testing.T, w *bufio.Writer, i interface{}) {
 		documentHclDecodeScenario(w, s)
 	case "roundtrip":
 		documentHclRoundTripScenario(w, s)
+	case "encode":
+		documentHclEncodeScenario(w, s, "", NewHclEncoder(ConfiguredHclPreferences))
+	case "encode-unquoted":
+		documentHclEncodeScenario(w, s, " --security-allow-unquoted-hcl-expressions", NewHclEncoder(unquotedExpressionsHclPreferences()))
 	default:
 		panic(fmt.Sprintf("unhandled scenario type %q", s.scenarioType))
 	}
@@ -544,6 +1152,169 @@ func documentHclRoundTripScenario(w *bufio.Writer, s formatScenario) {
 	writeOrPanic(w, fmt.Sprintf("```hcl\n%v```\n\n", mustProcessFormatScenario(s, NewHclDecoder(), NewHclEncoder(ConfiguredHclPreferences))))
 }
 
+func documentHclEncodeScenario(w *bufio.Writer, s formatScenario, flags string, encoder Encoder) {
+	writeOrPanic(w, fmt.Sprintf("## %v\n", s.description))
+
+	if s.subdescription != "" {
+		writeOrPanic(w, s.subdescription)
+		writeOrPanic(w, "\n\n")
+	}
+
+	writeOrPanic(w, "Given a sample.yml file of:\n")
+	writeOrPanic(w, fmt.Sprintf("```yaml\n%v```\n", s.input))
+
+	writeOrPanic(w, "then\n")
+	writeOrPanic(w, fmt.Sprintf("```bash\nyq -o=hcl%v sample.yml\n```\n", flags))
+	writeOrPanic(w, "will output\n")
+
+	writeOrPanic(w, fmt.Sprintf("```hcl\n%v```\n\n", mustProcessFormatScenario(s, NewYamlDecoder(ConfiguredYamlPreferences), encoder)))
+}
+
+func encodeHclForWarningTest(t *testing.T, prefs HclPreferences, input string) string {
+	t.Helper()
+	result, err := processFormatScenario(formatScenario{input: input}, NewYamlDecoder(ConfiguredYamlPreferences), NewHclEncoder(prefs))
+	test.AssertResult(t, nil, err)
+	return result
+}
+
+func TestHclEncoderWarnsOnceWhenQuotingExpressions(t *testing.T) {
+	defer func() { showHclQuotedExpressionWarning = true }()
+
+	showHclQuotedExpressionWarning = true
+	encodeHclForWarningTest(t, unquotedExpressionsHclPreferences(), "a: upper(x)\n")
+	test.AssertResult(t, true, showHclQuotedExpressionWarning)
+	encodeHclForWarningTest(t, ConfiguredHclPreferences, "a: hello world\nb: 'upper(x)'\n")
+	test.AssertResult(t, true, showHclQuotedExpressionWarning)
+
+	test.AssertResult(t, "a = \"upper(x)\"\n", encodeHclForWarningTest(t, ConfiguredHclPreferences, "a: upper(x)\n"))
+	test.AssertResult(t, false, showHclQuotedExpressionWarning)
+}
+
+func TestHclEncoderDoesNotWarnForBareIdentifiersOrHclLiterals(t *testing.T) {
+	defer func() { showHclQuotedExpressionWarning = true }()
+
+	showHclQuotedExpressionWarning = true
+	test.AssertResult(t, "env = \"prod\"\nname = \"my-bucket\"\nregion = \"us-east-1\"\n",
+		encodeHclForWarningTest(t, ConfiguredHclPreferences, "env: prod\nname: my-bucket\nregion: us-east-1\n"))
+	result, err := processFormatScenario(formatScenario{input: `a = "$${x}"`}, NewHclDecoder(), NewHclEncoder(ConfiguredHclPreferences))
+	test.AssertResult(t, nil, err)
+	test.AssertResult(t, "a = \"$${x}\"\n", result)
+	test.AssertResult(t, true, showHclQuotedExpressionWarning)
+}
+
+func TestHclObjectKeysNamedForCanBeReadBack(t *testing.T) {
+	jsonPrefs := NewDefaultJsonPreferences()
+	jsonPrefs.Indent = 0
+	jsonPrefs.ColorsEnabled = false
+
+	for _, s := range []struct{ input, expected, readBack string }{
+		{`{"o":[{"for":1,"b":2}]}`, "o = [{\n  \"for\" = 1\n  b = 2\n}]\n", `{"o":[{"for":1,"b":2}]}`},
+		{`{"o":[{"b":1,"for":2}]}`, "o = [{\n  b = 1\n  for = 2\n}]\n", `{"o":[{"b":1,"for":2}]}`},
+		{`{"o":[{"for":1,"b":2,"for":3}]}`, "o = [{\n  \"for\" = 3\n  b = 2\n}]\n", `{"o":[{"for":3,"b":2}]}`},
+		{`{"o":[{"a":{"for":{"for":1}}}]}`, "o = [{\n  a = {\n    \"for\" = {\n      \"for\" = 1\n    }\n  }\n}]\n", `{"o":[{"a":{"for":{"for":1}}}]}`},
+		{`{"o":{"for":1,"x/y":2}}`, "o = {\n  \"for\" = 1\n  \"x/y\" = 2\n}\n", `{"o":{"for":1,"x/y":2}}`},
+		{`{"o":{"for":1,"b":2}}`, "o {\n  for = 1\n  b = 2\n}\n", `{"o":{"for":1,"b":2}}`},
+	} {
+		encoded, err := processFormatScenario(formatScenario{input: s.input}, NewJSONDecoder(), NewHclEncoder(ConfiguredHclPreferences))
+		test.AssertResult(t, nil, err)
+		test.AssertResult(t, s.expected, encoded)
+
+		readBack, err := processFormatScenario(formatScenario{input: encoded}, NewHclDecoder(), NewJSONEncoder(jsonPrefs))
+		test.AssertResult(t, nil, err)
+		test.AssertResult(t, s.readBack+"\n", readBack)
+	}
+}
+
+// The YAML quoting style records which strings were text and which were expressions, so
+// with the flag both must survive HCL -> YAML -> HCL wherever they are.
+func TestHclRoundTripViaYamlWithUnquotedExpressions(t *testing.T) {
+	for _, s := range []struct{ name, input string }{
+		{"top level", "a = var.a\nb = \"us-east-1a\"\nc = \"x-${var.c}\"\n"},
+		{"block", "resource \"aws_instance\" \"web\" {\n  a = data.x.id\n  b = \"t2\"\n  c = \"x-${var.c}\"\n}\n"},
+		{"list", "zones = [var.a, \"us-east-1a\", \"x-${var.c}\", upper(var.d)]\n"},
+		{"inline object", "tags = {\n  a = var.a\n  b = \"prod\"\n  c = \"x-${var.c}\"\n}\n"},
+		{"list in block", "web {\n  sgs = [aws_sg.main.id, \"sg\", \"x-${var.c}\"]\n}\n"},
+		{"inline object in block", "web {\n  tags = {\n    a = var.a\n    b = \"prod\"\n  }\n}\n"},
+	} {
+		t.Run(s.name, func(t *testing.T) {
+			yaml, err := processFormatScenario(formatScenario{input: s.input}, NewHclDecoder(), NewYamlEncoder(ConfiguredYamlPreferences))
+			test.AssertResult(t, nil, err)
+
+			result, err := processFormatScenario(formatScenario{input: yaml}, NewYamlDecoder(ConfiguredYamlPreferences), NewHclEncoder(unquotedExpressionsHclPreferences()))
+			test.AssertResult(t, nil, err)
+			test.AssertResult(t, s.input, result)
+		})
+	}
+}
+
+func TestHclEncoderLargeTemplateCandidates(t *testing.T) {
+	input := "a: \"${(" + strings.Repeat("}", 40000) + "\"\n"
+	for _, prefs := range []HclPreferences{ConfiguredHclPreferences, unquotedExpressionsHclPreferences()} {
+		result, err := processFormatScenario(formatScenario{input: input}, NewYamlDecoder(ConfiguredYamlPreferences), NewHclEncoder(prefs))
+		test.AssertResult(t, nil, err)
+		test.AssertResult(t, "a = \"$${("+strings.Repeat("}", 40000)+"\"\n", result)
+	}
+}
+
+func TestHclEncoderWarnsOnceWhenWritingObjects(t *testing.T) {
+	defer func() { showHclObjectFallbackWarning = true }()
+
+	showHclObjectFallbackWarning = true
+	encodeHclForWarningTest(t, ConfiguredHclPreferences, "labels:\n  ok: 1\n")
+	test.AssertResult(t, true, showHclObjectFallbackWarning)
+
+	encodeHclForWarningTest(t, ConfiguredHclPreferences, "labels:\n  app.kubernetes.io/name: 1\n")
+	test.AssertResult(t, false, showHclObjectFallbackWarning)
+}
+
+func TestHclEncoderCommentsCannotEmitHcl(t *testing.T) {
+	key := createStringScalarNode("app_name")
+	key.HeadComment = "# note $0\rinjected = 1\r\n  # indented\nother = 2"
+	root := &CandidateNode{Kind: MappingNode, HeadComment: "root\nroot_injected = 1"}
+	root.AddKeyValueChild(createStringScalarNode("x"), createScalarNode(1, "1"))
+	root.AddKeyValueChild(key, createStringScalarNode("demo"))
+
+	var buf bytes.Buffer
+	err := NewHclEncoder(ConfiguredHclPreferences).Encode(&buf, root)
+
+	test.AssertResult(t, nil, err)
+	test.AssertResult(t, "# root\n# root_injected = 1\nx = 1\n# note $0\n# injected = 1\n# indented\n# other = 2\napp_name = \"demo\"\n", buf.String())
+}
+
+func TestHclExpressionAssignmentKeepsNonHclStyle(t *testing.T) {
+	decoded, err := processFormatScenario(formatScenario{input: "b = foo"}, NewHclDecoder(), NewYamlEncoder(ConfiguredYamlPreferences))
+	test.AssertResult(t, nil, err)
+	test.AssertResult(t, "b: foo\n", decoded)
+
+	decoder := NewHclDecoder()
+	test.AssertResult(t, nil, decoder.Init(strings.NewReader("b = foo")))
+	hclRoot, err := decoder.Decode()
+	test.AssertResult(t, nil, err)
+	source := hclRoot.Content[1]
+
+	target := createScalarNode("keep", "keep")
+	target.Style = DoubleQuotedStyle
+	target.UpdateFrom(source, assignPreferences{})
+
+	test.AssertResult(t, "foo", target.Value)
+	test.AssertResult(t, DoubleQuotedStyle, target.Style)
+}
+
+func TestHclAttributeOnlyUpdateDoesNotCopyRawExpression(t *testing.T) {
+	decoder := NewHclDecoder()
+	test.AssertResult(t, nil, decoder.Init(strings.NewReader("lit = \"$${x}\"\ntpl = \"${x}\"")))
+	root, err := decoder.Decode()
+	test.AssertResult(t, nil, err)
+	lit, tpl := root.Content[1], root.Content[3]
+	test.AssertResult(t, lit.Value, tpl.Value)
+
+	lit.UpdateAttributesFrom(tpl, assignPreferences{})
+
+	var buf bytes.Buffer
+	test.AssertResult(t, nil, NewHclEncoder(ConfiguredHclPreferences).Encode(&buf, root))
+	test.AssertResult(t, "lit = \"$${x}\"\ntpl = \"${x}\"\n", buf.String())
+}
+
 func TestHclEncoderPrintDocumentSeparator(t *testing.T) {
 	encoder := NewHclEncoder(ConfiguredHclPreferences)
 	var buf bytes.Buffer
@@ -582,4 +1353,113 @@ func TestHclFormatScenarios(t *testing.T) {
 		genericScenarios[i] = s
 	}
 	documentScenarios(t, "usage", "hcl", genericScenarios, documentHclScenario)
+}
+
+func TestHclSplitListExpressionsRoundTrip(t *testing.T) {
+	for _, expression := range []string{
+		"var.a\n  ? 1 : 2",
+		"var.a\n  || var.b",
+		"var.a ||\n  var.b",
+		"var.a !=\n  var.b",
+		"var.a\n  == var.b",
+		"var.a # why\n  == var.b",
+		"<<EOT\nhi\nEOT\n  == var.b",
+		"var.a // why\n  || var.b",
+		"var.a /* why\n  */ || var.b",
+		"var.a\n  .c",
+		"var.a\n  [0]",
+		"var.a\n  [*].id",
+		"f(1)\n  .c",
+		"-\n  var.a",
+		"var.a\r\n  || var.b",
+		"var.a\n  ? 1 : <<EOT\n  hi\nEOT\n",
+	} {
+		for _, format := range []string{"l = [%v]", "l = [[%v], { k = [%v] }]", "l = [f(%v), (%v)]"} {
+			input := strings.ReplaceAll(format, "%v", expression)
+			for _, clearStyle := range []string{".", `... style=""`} {
+				s := formatScenario{input: input, expression: clearStyle}
+				once, err := processFormatScenario(s, NewHclDecoder(), NewHclEncoder(ConfiguredHclPreferences))
+				if err != nil {
+					t.Errorf("%q: %v", input, err)
+					continue
+				}
+				if strings.Count(once, expression) != strings.Count(input, expression) {
+					t.Errorf("%q: expression changed in %q", input, once)
+				}
+				s.input = once
+				twice, err := processFormatScenario(s, NewHclDecoder(), NewHclEncoder(ConfiguredHclPreferences))
+				if err != nil {
+					t.Errorf("%q: cannot read back %q: %v", input, once, err)
+				}
+				test.AssertResultWithContext(t, once, twice, input)
+			}
+		}
+	}
+}
+
+func TestHclExpressionTokensOnlyAcceptsOneExpression(t *testing.T) {
+	for _, source := range []string{
+		"a) || (b",
+		"a)\nb = (c",
+		"a\nb = c",
+		"a\nb {\n}",
+		"a\nb",
+		"a, b",
+		"a /*",
+		"",
+	} {
+		if tokens, err := hclExpressionTokens(source, true); err == nil {
+			t.Errorf("expected %q to be rejected, got %q", source, tokens.Bytes())
+		}
+	}
+}
+
+func TestHclNestedOutputChecksHeredocOnce(t *testing.T) {
+	for name, brackets := range map[string][]string{"lists": {"[", "]"}, "objects": {"{ b = ", "}"}} {
+		t.Run(name, func(t *testing.T) {
+			allocations := func(depth int, value string) float64 {
+				decoder := NewHclDecoder()
+				source := "a = " + strings.Repeat(brackets[0], depth) + value + strings.Repeat(brackets[1], depth) + "\n"
+				test.AssertResult(t, nil, decoder.Init(strings.NewReader(source)))
+				root, err := decoder.Decode()
+				test.AssertResult(t, nil, err)
+				encoder := &hclEncoder{prefs: NewDefaultHclPreferences()}
+				return testing.AllocsPerRun(5, func() {
+					if _, err := encoder.hclValueTokens(root.Content[1]); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			// the extra work for a heredoc, compared with a number, should not depend on how deeply it is nested
+			heredocCost := func(depth int) float64 {
+				return allocations(depth, "<<EOT\nhi\nEOT\n") - allocations(depth, "1")
+			}
+			shallow, deep := heredocCost(50), heredocCost(200)
+			if deep > 2*shallow {
+				t.Errorf("a heredoc took %v extra allocations at 50 levels but %v at 200", shallow, deep)
+			}
+		})
+	}
+}
+
+func TestHclCommentsAreAddedInOnePass(t *testing.T) {
+	allocations := func(attributes int) float64 {
+		root := &CandidateNode{Kind: MappingNode}
+		for i := range attributes {
+			key := createStringScalarNode(fmt.Sprintf("k%d", i))
+			key.HeadComment = "# about this"
+			root.AddKeyValueChild(key, createStringScalarNode("v"))
+		}
+		encoder := NewHclEncoder(NewDefaultHclPreferences())
+		return testing.AllocsPerRun(5, func() {
+			if err := encoder.Encode(io.Discard, root); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	// four times the comments should take about four times the work, not sixteen
+	few, many := allocations(50), allocations(200)
+	if many > 6*few {
+		t.Errorf("writing 50 comments took %v allocations but 200 took %v", few, many)
+	}
 }

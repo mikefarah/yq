@@ -6,6 +6,25 @@ import (
 
 var collectOperatorScenarios = []expressionScenario{
 	{
+		skipDoc:     true,
+		description: "Missing index still selects all items",
+		document:    "{items: [1, 2]}",
+		expression:  ".items[.missing]",
+		expected: []string{
+			"D0, P[items 0], (!!int)::1\n",
+			"D0, P[items 1], (!!int)::2\n",
+		},
+	},
+	{
+		skipDoc:     true,
+		description: "Collect a missing key across documents",
+		document:    "{a: 1}\n---\n{b: 2}",
+		expression:  "[.a]",
+		expected: []string{
+			"D0, P[], (!!seq)::- 1\n- null\n",
+		},
+	},
+	{
 		// https://github.com/mikefarah/yq/issues/2782: collects in read-only
 		// contexts materialise missing keys as nulls (jq-aligned) without
 		// modifying the input

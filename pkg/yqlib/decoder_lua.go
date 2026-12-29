@@ -27,20 +27,20 @@ func (dec *luaDecoder) Init(reader io.Reader) error {
 	return nil
 }
 
-func (dec *luaDecoder) convertToYamlNode(ls *lua.LState, lv lua.LValue) *CandidateNode {
+func (dec *luaDecoder) convertToYamlNode(ls *lua.LState, lv lua.LValue, visiting map[*lua.LTable]bool) (*CandidateNode, error) {
 	switch lv.Type() {
 	case lua.LTNil:
 		return &CandidateNode{
 			Kind:  ScalarNode,
 			Tag:   "!!null",
 			Value: "",
-		}
+		}, nil
 	case lua.LTBool:
 		return &CandidateNode{
 			Kind:  ScalarNode,
 			Tag:   "!!bool",
 			Value: lv.String(),
-		}
+		}, nil
 	case lua.LTNumber:
 		n := float64(lua.LVAsNumber(lv))
 		// various special case floats
@@ -49,21 +49,21 @@ func (dec *luaDecoder) convertToYamlNode(ls *lua.LState, lv lua.LValue) *Candida
 				Kind:  ScalarNode,
 				Tag:   "!!float",
 				Value: ".nan",
-			}
+			}, nil
 		}
 		if math.IsInf(n, 1) {
 			return &CandidateNode{
 				Kind:  ScalarNode,
 				Tag:   "!!float",
 				Value: ".inf",
-			}
+			}, nil
 		}
 		if math.IsInf(n, -1) {
 			return &CandidateNode{
 				Kind:  ScalarNode,
 				Tag:   "!!float",
 				Value: "-.inf",
-			}
+			}, nil
 		}
 
 		// does it look like an integer?
@@ -72,26 +72,26 @@ func (dec *luaDecoder) convertToYamlNode(ls *lua.LState, lv lua.LValue) *Candida
 				Kind:  ScalarNode,
 				Tag:   "!!int",
 				Value: lv.String(),
-			}
+			}, nil
 		}
 
 		return &CandidateNode{
 			Kind:  ScalarNode,
 			Tag:   "!!float",
 			Value: lv.String(),
-		}
+		}, nil
 	case lua.LTString:
 		return &CandidateNode{
 			Kind:  ScalarNode,
 			Tag:   "!!str",
 			Value: lv.String(),
-		}
+		}, nil
 	case lua.LTFunction:
 		return &CandidateNode{
 			Kind:  ScalarNode,
 			Tag:   "tag:lua.org,2006,function",
 			Value: lv.String(),
-		}
+		}, nil
 	case lua.LTTable:
 		// Simultaneously create a sequence and a map, pick which one to return
 		// based on whether all keys were consecutive integers
@@ -105,6 +105,11 @@ func (dec *luaDecoder) convertToYamlNode(ls *lua.LState, lv lua.LValue) *Candida
 			Tag:  "!!map",
 		}
 		t := lv.(*lua.LTable)
+		if visiting[t] {
+			return nil, fmt.Errorf("circular reference detected in Lua table")
+		}
+		visiting[t] = true
+		defer delete(visiting, t)
 		k, v := ls.Next(t, lua.LNil)
 		for k != lua.LNil {
 			if ki, ok := k.(lua.LNumber); i != 0 && ok && math.Mod(float64(ki), 1) == 0 && int(ki) == i {
@@ -112,9 +117,15 @@ func (dec *luaDecoder) convertToYamlNode(ls *lua.LState, lv lua.LValue) *Candida
 			} else {
 				i = 0
 			}
-			newKey := dec.convertToYamlNode(ls, k)
+			newKey, err := dec.convertToYamlNode(ls, k, visiting)
+			if err != nil {
+				return nil, err
+			}
 
-			yv := dec.convertToYamlNode(ls, v)
+			yv, err := dec.convertToYamlNode(ls, v, visiting)
+			if err != nil {
+				return nil, err
+			}
 			yaml_map.AddKeyValueChild(newKey, yv)
 
 			if i != 0 {
@@ -123,25 +134,25 @@ func (dec *luaDecoder) convertToYamlNode(ls *lua.LState, lv lua.LValue) *Candida
 			k, v = ls.Next(t, k)
 		}
 		if i != 0 {
-			return yaml_sequence
+			return yaml_sequence, nil
 		}
-		return yaml_map
+		return yaml_map, nil
 	default:
 		return &CandidateNode{
 			Kind:        ScalarNode,
 			LineComment: fmt.Sprintf("Unhandled Lua type: %s", lv.Type().String()),
 			Tag:         "!!null",
 			Value:       lv.String(),
-		}
+		}, nil
 	}
 }
 
-func (dec *luaDecoder) decideTopLevelNode(ls *lua.LState) *CandidateNode {
+func (dec *luaDecoder) decideTopLevelNode(ls *lua.LState) (*CandidateNode, error) {
 	if ls.GetTop() == 0 {
 		// no items were explicitly returned, encode the globals table instead
-		return dec.convertToYamlNode(ls, ls.Get(lua.GlobalsIndex))
+		return dec.convertToYamlNode(ls, ls.Get(lua.GlobalsIndex), map[*lua.LTable]bool{})
 	}
-	return dec.convertToYamlNode(ls, ls.Get(1))
+	return dec.convertToYamlNode(ls, ls.Get(1), map[*lua.LTable]bool{})
 }
 
 func (dec *luaDecoder) Decode() (*CandidateNode, error) {
@@ -159,7 +170,10 @@ func (dec *luaDecoder) Decode() (*CandidateNode, error) {
 	if err != nil {
 		return nil, err
 	}
-	firstNode := dec.decideTopLevelNode(ls)
+	firstNode, err := dec.decideTopLevelNode(ls)
+	if err != nil {
+		return nil, err
+	}
 	dec.finished = true
 	return firstNode, nil
 }

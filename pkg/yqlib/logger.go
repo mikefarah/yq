@@ -48,7 +48,7 @@ func (l *Logger) Debug(msg string) {
 
 func (l *Logger) Debugf(format string, args ...interface{}) {
 	if l.IsEnabledFor(slog.LevelDebug) {
-		l.slogger.Debug(fmt.Sprintf(format, args...))
+		l.slogger.Debug(fmt.Sprintf(format, args...)) // #nosec G706 -- yq's text handler quotes messages containing newlines
 	}
 }
 

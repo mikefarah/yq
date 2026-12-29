@@ -6,8 +6,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"math"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -44,76 +44,12 @@ func (o *CandidateNode) setScalarFromJson(value interface{}) error {
 	return nil
 }
 
+// UnmarshalJSON reads maps and arrays token by token, in a single pass over data. Unmarshalling each child
+// separately would copy it once per level of nesting.
 func (o *CandidateNode) UnmarshalJSON(data []byte) error {
 	log.Debug("UnmarshalJSON")
-	switch data[0] {
-	case '{':
-		log.Debug("UnmarshalJSON -  its a map!")
-		// its a map
-		o.Kind = MappingNode
-		o.Tag = "!!map"
-
-		dec := json.NewDecoder(bytes.NewReader(data))
-		_, err := dec.Token() // open object
-		if err != nil {
-			return err
-		}
-
-		// cycle through k/v
-		var tok json.Token
-		for tok, err = dec.Token(); err == nil; tok, err = dec.Token() {
-			// we can expect two types: string or Delim. Delim automatically means
-			// that it is the closing bracket of the object, whereas string means
-			// that there is another key.
-			if _, ok := tok.(json.Delim); ok {
-				break
-			}
-
-			childKey := o.CreateChild()
-			childKey.IsMapKey = true
-			childKey.Value = tok.(string)
-			childKey.Kind = ScalarNode
-			childKey.Tag = "!!str"
-
-			childValue := o.CreateChild()
-			childValue.Key = childKey
-
-			if err := dec.Decode(childValue); err != nil {
-				return err
-			}
-			o.Content = append(o.Content, childKey, childValue)
-		}
-		// unexpected error
-		if err != nil && !errors.Is(err, io.EOF) {
-			return err
-		}
-		return nil
-	case '[':
-		o.Kind = SequenceNode
-		o.Tag = "!!seq"
-		log.Debug("UnmarshalJSON -  its an array!")
-		var children []*CandidateNode
-		if err := json.Unmarshal(data, &children); err != nil {
-			return err
-		}
-		// now we put the children into the content, and set a key value for them
-		for i, child := range children {
-
-			if child == nil {
-				// need to represent it as a null scalar
-				child = createScalarNode(nil, "null")
-			}
-			childKey := o.CreateChild()
-			childKey.Kind = ScalarNode
-			childKey.Tag = "!!int"
-			childKey.Value = fmt.Sprintf("%v", i)
-			childKey.IsMapKey = true
-
-			child.Parent = o
-			child.Key = childKey
-			o.Content = append(o.Content, child)
-		}
-		return nil
+	if data[0] == '{' || data[0] == '[' {
+		return o.unmarshalJSONCollection(data)
 	}
 	log.Debug("UnmarshalJSON -  its a scalar!")
 	// otherwise, must be a scalar
@@ -129,61 +65,179 @@ func (o *CandidateNode) UnmarshalJSON(data []byte) error {
 
 }
 
+// MarshalJSON is for callers handing nodes to a JSON library, the yq encoder uses jsonNodeWriter directly.
 func (o *CandidateNode) MarshalJSON() ([]byte, error) {
-	log.Debugf("MarshalJSON %v", NodeToString(o))
+	maxDepth, err := ConfiguredSecurityPreferences.effectiveMaxNestingDepth()
+	if err != nil {
+		return nil, err
+	}
 	buf := new(bytes.Buffer)
-	enc := json.NewEncoder(buf)
-	enc.SetIndent("", " ")
-	enc.SetEscapeHTML(false) // do not escape html chars e.g. &, <, >
+	// The line breaks and one space indent are what this method has always returned.
+	writer := newJSONNodeWriter(buf, " ", maxDepth)
 
 	switch o.Kind {
-	case AliasNode:
-		log.Debugf("MarshalJSON AliasNode")
-		err := enc.Encode(o.Alias)
-		return buf.Bytes(), err
-	case ScalarNode:
-		log.Debugf("MarshalJSON ScalarNode")
-		if o.guessTagFromCustomType() == "!!float" {
-			if raw, ok := jsonFloatLiteral(o.Value); ok {
-				buf.WriteString(raw)
-				return buf.Bytes(), nil
-			}
-		}
-		value, err := o.GetValueRep()
-		if err != nil {
-			return buf.Bytes(), err
-		}
-		err = enc.Encode(value)
-		return buf.Bytes(), err
 	case MappingNode:
-		log.Debugf("MarshalJSON MappingNode")
+		// each value is laid out as a document of its own
+		writer.outerDepth = 1
 		buf.WriteByte('{')
 		for i := 0; i < len(o.Content); i += 2 {
-			if err := enc.Encode(o.Content[i].Value); err != nil {
+			if err := writer.scalars.Encode(o.Content[i].Value); err != nil {
 				return nil, err
 			}
 			buf.WriteByte(':')
-			if err := enc.Encode(o.Content[i+1]); err != nil {
-				return nil, err
+			if err := writer.writeChild(o.Content[i+1], 0); err != nil {
+				return nil, wrapJSONError(o.Content[i+1], err)
 			}
+			buf.WriteByte('\n')
 			if i != len(o.Content)-2 {
 				buf.WriteByte(',')
 			}
 		}
 		buf.WriteByte('}')
 		return buf.Bytes(), nil
-	case SequenceNode:
-		log.Debugf("MarshalJSON SequenceNode, %v, len: %v", o.Content, len(o.Content))
-		var err error
-		if len(o.Content) == 0 {
-			buf.WriteString("[]")
-		} else {
-			err = enc.Encode(o.Content)
+	case SequenceNode, AliasNode:
+		if err := writer.writeNode(o, 0); err != nil {
+			return nil, wrapJSONError(o, err)
 		}
-		return buf.Bytes(), err
+		if o.Kind == AliasNode || len(o.Content) > 0 {
+			buf.WriteByte('\n')
+		}
+		return buf.Bytes(), nil
 	default:
-		err := enc.Encode(nil)
+		err := writer.writeScalar(o)
 		return buf.Bytes(), err
+	}
+}
+
+// jsonNodeWriter writes a tree of nodes as JSON into one shared buffer, taking time proportional to the size
+// of the output. The output is on a single line when indent is empty.
+type jsonNodeWriter struct {
+	buf              *bytes.Buffer
+	scalars          *json.Encoder
+	indent           string
+	maxDepth         int
+	outerDepth       int
+	expandingAliases map[*CandidateNode]bool
+}
+
+func newJSONNodeWriter(buf *bytes.Buffer, indent string, maxDepth int) *jsonNodeWriter {
+	scalars := json.NewEncoder(buf)
+	scalars.SetEscapeHTML(false) // do not escape html chars e.g. &, <, >
+	return &jsonNodeWriter{buf: buf, scalars: scalars, indent: indent, maxDepth: maxDepth}
+}
+
+// wrapJSONError adds the context the JSON library gives errors from MarshalJSON. It is added once, not once
+// per level of nesting, so that messages stay readable. Nesting errors already name the format and flag.
+func wrapJSONError(node *CandidateNode, err error) error {
+	var depthError *nestingDepthError
+	if errors.As(err, &depthError) {
+		return depthError
+	}
+	return &json.MarshalerError{Type: reflect.TypeOf(node), Err: err}
+}
+
+// writeChild writes a node nested in depth collections.
+func (w *jsonNodeWriter) writeChild(node *CandidateNode, depth int) error {
+	if node == nil {
+		w.buf.WriteString("null")
+		return nil
+	}
+	return w.writeNode(node, depth)
+}
+
+func (w *jsonNodeWriter) writeNode(node *CandidateNode, depth int) error {
+	log.Debugf("MarshalJSON %v", NodeToString(node))
+	switch node.Kind {
+	case AliasNode:
+		log.Debugf("MarshalJSON AliasNode")
+		if w.expandingAliases[node.Alias] {
+			return errors.New("cannot expand cyclic YAML alias")
+		}
+		if w.expandingAliases == nil {
+			w.expandingAliases = make(map[*CandidateNode]bool)
+		}
+		w.expandingAliases[node.Alias] = true
+		err := w.writeChild(node.Alias, depth)
+		delete(w.expandingAliases, node.Alias)
+		return err
+	case MappingNode:
+		log.Debugf("MarshalJSON MappingNode")
+		return w.writeCollection('{', '}', len(node.Content), 2, depth, func(i int) error {
+			if err := w.scalars.Encode(node.Content[i].Value); err != nil {
+				return err
+			}
+			w.removeNewline()
+			w.buf.WriteByte(':')
+			if w.indent != "" {
+				w.buf.WriteByte(' ')
+			}
+			return w.writeChild(node.Content[i+1], depth+1)
+		})
+	case SequenceNode:
+		log.Debugf("MarshalJSON SequenceNode, %v, len: %v", node.Content, len(node.Content))
+		return w.writeCollection('[', ']', len(node.Content), 1, depth, func(i int) error {
+			return w.writeChild(node.Content[i], depth+1)
+		})
+	default:
+		err := w.writeScalar(node)
+		w.removeNewline()
+		return err
+	}
+}
+
+func (w *jsonNodeWriter) writeCollection(open, closing byte, length, step, depth int, writeEntry func(i int) error) error {
+	if w.maxDepth != unlimitedNestingDepth && w.outerDepth+depth >= w.maxDepth {
+		return &nestingDepthError{"JSON", w.maxDepth}
+	}
+	w.buf.WriteByte(open)
+	for i := 0; i < length; i += step {
+		if i > 0 {
+			w.buf.WriteByte(',')
+		}
+		w.startLine(depth + 1)
+		if err := writeEntry(i); err != nil {
+			return err
+		}
+	}
+	if length > 0 {
+		w.startLine(depth)
+	}
+	w.buf.WriteByte(closing)
+	return nil
+}
+
+func (w *jsonNodeWriter) startLine(depth int) {
+	if w.indent == "" {
+		return
+	}
+	w.buf.WriteByte('\n')
+	for i := 0; i < depth; i++ {
+		w.buf.WriteString(w.indent)
+	}
+}
+
+// writeScalar writes a node without children, followed by a newline unless it is a float literal.
+func (w *jsonNodeWriter) writeScalar(node *CandidateNode) error {
+	if node.Kind != ScalarNode {
+		return w.scalars.Encode(nil)
+	}
+	log.Debugf("MarshalJSON ScalarNode")
+	if node.guessTagFromCustomType() == "!!float" {
+		if raw, ok := jsonFloatLiteral(node.Value); ok {
+			w.buf.WriteString(raw)
+			return nil
+		}
+	}
+	value, err := node.GetValueRep()
+	if err != nil {
+		return err
+	}
+	return w.scalars.Encode(value)
+}
+
+func (w *jsonNodeWriter) removeNewline() {
+	if written := w.buf.Bytes(); len(written) > 0 && written[len(written)-1] == '\n' {
+		w.buf.Truncate(len(written) - 1)
 	}
 }
 

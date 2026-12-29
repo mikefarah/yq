@@ -158,7 +158,24 @@ func (e *xmlEncoder) encodeTopLevelMap(encoder *xml.Encoder, node *CandidateNode
 	return e.encodeComment(encoder, footComment(node))
 }
 
+// validateXMLName rejects names that would change the structure of the document, as the XML library writes names
+// without escaping them. Other names that are not valid XML, such as "1", are still written as they are.
+func validateXMLName(kind string, name string) error {
+	unsafe := strings.HasPrefix(name, "!") || strings.HasPrefix(name, "?") ||
+		(kind == "element" && (strings.HasPrefix(name, "/") || strings.HasSuffix(name, "/"))) ||
+		strings.ContainsFunc(name, func(r rune) bool {
+			return r <= ' ' || strings.ContainsRune(`<>"'`, r)
+		})
+	if unsafe {
+		return fmt.Errorf("cannot use %q as an XML %v name", name, kind)
+	}
+	return nil
+}
+
 func (e *xmlEncoder) encodeStart(encoder *xml.Encoder, node *CandidateNode, start xml.StartElement) error {
+	if err := validateXMLName("element", start.Name.Local); err != nil {
+		return err
+	}
 	err := encoder.EncodeToken(start)
 	if err != nil {
 		return err
@@ -271,6 +288,9 @@ func (e *xmlEncoder) encodeMap(encoder *xml.Encoder, node *CandidateNode, start 
 		if e.isAttribute(key.Value) {
 			if value.Kind == ScalarNode {
 				attributeName := strings.Replace(key.Value, e.prefs.AttributePrefix, "", 1)
+				if err := validateXMLName("attribute", attributeName); err != nil {
+					return err
+				}
 				start.Attr = append(start.Attr, xml.Attr{Name: xml.Name{Local: attributeName}, Value: value.Value})
 			} else {
 				return fmt.Errorf("cannot use %v as attribute, only scalars are supported", value.Tag)

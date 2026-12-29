@@ -81,6 +81,9 @@ var participleYqRules = []*participleYqRule{
 	{"TSVDecode", `from_?tsv|@tsvd`, decodeOp(TSVFormat), 0},
 	{"TSVEncode", `to_?tsv|@tsv`, encodeWithIndent(TSVFormat, 0), 0},
 
+	{"Base64Urld", `@base64urld`, decodeOp(Base64UrlFormat), 0},
+	{"Base64Url", `@base64url`, encodeWithIndent(Base64UrlFormat, 0), 0},
+
 	{"Base64d", `@base64d`, decodeOp(Base64Format), 0},
 	{"Base64", `@base64`, encodeWithIndent(Base64Format, 0), 0},
 
@@ -88,7 +91,7 @@ var participleYqRules = []*participleYqRule{
 	{"Uri", `@uri`, encodeWithIndent(UriFormat, 0), 0},
 	{"SH", `@sh`, encodeWithIndent(ShFormat, 0), 0},
 
-	{"LoadXML", `load_?xml|xml_?load`, loadOp(NewXMLDecoder(ConfiguredXMLPreferences)), 0},
+	{"LoadXML", `load_?xml|xml_?load`, loadXMLOp(ConfiguredXMLPreferences), 0},
 
 	{"LoadBase64", `load_?base64`, loadOp(NewBase64Decoder()), 0},
 
@@ -117,6 +120,8 @@ var participleYqRules = []*participleYqRule{
 	simpleOp("match", matchOpType),
 	simpleOp("capture", captureOpType),
 	simpleOp("test", testOpType),
+	simpleOp("startswith", startsWithOpType),
+	simpleOp("endswith", endsWithOpType),
 
 	simpleOp("sort_?by", sortByOpType),
 	simpleOp("sort", sortOpType),
@@ -164,6 +169,12 @@ var participleYqRules = []*participleYqRule{
 
 	{"ALL_COMMENTS", `comments\s*=`, assignAllCommentsOp(false), 0},
 	{"ALL_COMMENTS_ASSIGN_RELATIVE", `comments\s*\|=`, assignAllCommentsOp(true), 0},
+
+	{"If", `if`, literalTokenWithCloser(openBracket, false, "end"), 0},
+	{"Then", `then`, opToken(ifThenOpType), 0},
+	{"Elif", `elif`, opToken(ifElseOpType), 0},
+	{"Else", `else`, opToken(ifElseOpType), 0},
+	{"End", `end`, literalToken(closeBracket, true), 0},
 
 	{"Block", `;`, opToken(blockOpType), 0},
 	{"Alternative", `\/\/`, opToken(alternativeOpType), 0},
@@ -561,6 +572,13 @@ func loadOp(decoder Decoder) yqAction {
 	return opTokenWithPrefs(loadOpType, nil, prefs)
 }
 
+// loadXMLOp creates a decoder for each expression, as decoders hold state that concurrent evaluations must not share.
+func loadXMLOp(prefs XmlPreferences) yqAction {
+	return func(rawToken lexer.Token) (*token, error) {
+		return loadOp(NewXMLDecoder(prefs))(rawToken)
+	}
+}
+
 func opToken(op *operationType) yqAction {
 	return opTokenWithPrefs(op, nil, nil)
 }
@@ -568,6 +586,12 @@ func opToken(op *operationType) yqAction {
 func literalToken(tt tokenType, checkForPost bool) yqAction {
 	return func(rawToken lexer.Token) (*token, error) {
 		return &token{TokenType: tt, CheckForPostTraverse: checkForPost, Match: rawToken.Value}, nil
+	}
+}
+
+func literalTokenWithCloser(tt tokenType, checkForPost bool, expectedCloser string) yqAction {
+	return func(rawToken lexer.Token) (*token, error) {
+		return &token{TokenType: tt, CheckForPostTraverse: checkForPost, Match: rawToken.Value, ExpectedCloser: expectedCloser}, nil
 	}
 }
 

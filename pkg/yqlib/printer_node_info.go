@@ -32,6 +32,7 @@ func (p *nodeInfoPrinter) PrintedAnything() bool {
 }
 
 func (p *nodeInfoPrinter) PrintResults(matchingNodes *list.List) error {
+	shareAliasExpansionWithWriter(&aliasExpansionBudget{}, p.printerWriter)
 
 	for el := matchingNodes.Front(); el != nil; el = el.Next() {
 		mappedDoc := el.Value.(*CandidateNode)

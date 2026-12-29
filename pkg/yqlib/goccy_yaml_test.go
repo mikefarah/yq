@@ -1,3 +1,5 @@
+//go:build !yq_noyaml
+
 package yqlib
 
 import (

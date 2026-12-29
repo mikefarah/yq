@@ -20,6 +20,7 @@ func main() {
 	}
 
 	if err := cmd.Execute(); err != nil {
+		command.PrintEnvNotes(cmd, err)
 		os.Exit(1)
 	}
 }

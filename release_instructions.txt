@@ -1,24 +1,20 @@
+// the "release" skill (.claude/skills/release) does the preparation and checks the steps after publishing
+// ./scripts/release-status.sh shows what each channel currently ships
+
 - update release notes
+- update README.md if needed (the flag list is a copy of yq --help)
 - make sure local build passes
-- run ./scripts/copy-docs.sh (and commit the changed in the yq-book branch)
-- run ./scripts/bump-version.sh
-- git push
-// to move the v4 branch
-- git push origin -d v4
-- git push --tags
-- use github actions to publish docker and make github release
+- run ./scripts/bump-version.sh <version> (only edits files)
+- commit, git push origin master, and wait for the build to pass
+- run ./scripts/tag-release.sh <version> (checks everything, then tags locally)
+- git push origin <version>
+// this starts the release build. Don't use git push --tags, it pushes every local tag
+- check the draft GitHub release it creates, add the release notes and publish it
+- once the release is published, run ./scripts/copy-docs.sh (and commit the changes in the gitbook branch)
+- publishing the release runs the "Release Docker" workflow. It publishes yq, then updates the GitHub Action:
+  builds and tests its image, pins the digests on master, and moves the v4 tag to that commit
+    to redo only the action part, run the "Release Docker GitHub Action" workflow manually
 - check github updated yq action in marketplace
-- update github-action/Dockerfile to pin the newly published docker image digest (must match the mikefarah/yq:4 manifest digest):
-    docker buildx imagetools inspect docker.io/mikefarah/yq:4 --format '{{printf "%s" .Manifest.Digest}}'
-  then update the FROM line in github-action/Dockerfile with the new digest:
-    FROM mikefarah/yq:4@<digest-from-above>
-- commit the Dockerfile change, then manually run the "Release Docker GitHub Action" workflow
-  (Actions -> Release Docker GitHub Action -> Run workflow)
-- update action.yml to pin the newly published github-action image digest (must match the mikefarah/yq:4-githubaction manifest digest):
-    docker buildx imagetools inspect docker.io/mikefarah/yq:4-githubaction --format '{{printf "%s" .Manifest.Digest}}'
-  then update the image line in action.yml with the new digest:
-    image: 'docker://mikefarah/yq:4-githubaction@<digest-from-above>'
-- commit the action.yml change and push
 
 // release artifacts are signed with cosign keyless signing (Sigstore)
 // users can verify with:
@@ -27,15 +23,19 @@
 
 
 - snapcraft
-  - update snapcraft version
-  - https://snapcraft.io/yq/builds
-  - will auto create a candidate, test it works then promote
-  - !! need to update v4/stable as well as latest
-  
-  sudo snap remove yq
-  sudo snap install --edge yq
-  
-  then use the UI (https://snapcraft.io/yq/release)
+  - snapcraft.io builds master about once a day (around 05:30 UTC, if it has changed) and puts it on
+    latest/edge. To avoid the wait, start a build from https://snapcraft.io/yq/builds
+  - publishing a release starts the "Release Snap" workflow. It waits 36 hours, tests the new version from edge,
+    then moves it to latest/stable and v4/stable
+  - if some architectures aren't on edge by then, it promotes the others, then fails and names the missing ones.
+    Check the builds, then run the workflow manually from master to promote the rest
+  - to skip the wait, run the workflow manually from master
+  - setup: the snap-wait environment needs a wait timer of 2160 minutes
+  - setup: the snap-stable environment needs to allow only the master branch and v4.* tags,
+    and have a SNAP_STABLE_LOGIN secret made with
+      snapcraft export-login --snaps yq --acls package_release --channels latest/stable,v4/stable --expires <date> <file>
+    (renew it before it expires)
+  - if that's broken, use the UI (https://snapcraft.io/yq/release). Update v4/stable as well as latest
 
 - brew
   - brew bump-formula-pr --url=https://github.com/mikefarah/yq/archive/2.2.0.tar.gz yq

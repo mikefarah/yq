@@ -5,17 +5,22 @@ package yqlib
 import (
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 )
 
+var luaIntegerLiteral = regexp.MustCompile(`(?i)\A-?(?:[0-9]+|0x[0-9a-f]+)\z`)
+var luaNumberLiteral = regexp.MustCompile(`(?i)\A-?(?:(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[+-]?[0-9]+)?|0x(?:[0-9a-f]+(?:\.[0-9a-f]*)?|\.[0-9a-f]+)(?:p[+-]?[0-9]+)?)\z`)
+
 type luaEncoder struct {
-	docPrefix string
-	docSuffix string
-	indent    int
-	indentStr string
-	unquoted  bool
-	globals   bool
-	escape    *strings.Replacer
+	docPrefix          string
+	docSuffix          string
+	indent             int
+	indentStr          string
+	unquoted           bool
+	globals            bool
+	escape             *strings.Replacer
+	allowUnsafeScalars bool
 }
 
 func (le *luaEncoder) CanHandleAliases() bool {
@@ -69,7 +74,7 @@ func NewLuaEncoder(prefs LuaPreferences) Encoder {
 		"\\t", "\t",
 		"\\\\", "\\",
 	)
-	return &luaEncoder{unescape.Replace(prefs.DocPrefix), unescape.Replace(prefs.DocSuffix), 0, "\t", prefs.UnquotedKeys, prefs.Globals, escape}
+	return &luaEncoder{unescape.Replace(prefs.DocPrefix), unescape.Replace(prefs.DocSuffix), 0, "\t", prefs.UnquotedKeys, prefs.Globals, escape, prefs.SecurityAllowUnsafeScalars}
 }
 
 func (le *luaEncoder) PrintDocumentSeparator(_ io.Writer) error {
@@ -137,7 +142,7 @@ func (le *luaEncoder) encodeArray(writer io.Writer, node *CandidateNode) error {
 		}
 		if child.LineComment != "" {
 			sansPrefix, _ := strings.CutPrefix(child.LineComment, "#")
-			err = writeString(writer, " --"+sansPrefix)
+			err = writeString(writer, " "+luaLineComment(sansPrefix))
 			if err != nil {
 				return err
 			}
@@ -239,7 +244,7 @@ func (le *luaEncoder) encodeMap(writer io.Writer, node *CandidateNode, global bo
 		}
 		if child.LineComment != "" {
 			sansPrefix, _ := strings.CutPrefix(child.LineComment, "#")
-			err := writeString(writer, strings.Repeat(" ", i%2)+"--"+sansPrefix)
+			err := writeString(writer, strings.Repeat(" ", i%2)+luaLineComment(sansPrefix))
 			if err != nil {
 				return err
 			}
@@ -265,6 +270,21 @@ func (le *luaEncoder) encodeMap(writer io.Writer, node *CandidateNode, global bo
 	return writeString(writer, "}")
 }
 
+func luaLineComment(comment string) string {
+	var result strings.Builder
+	result.WriteString("--")
+	if strings.HasPrefix(comment, "[") {
+		result.WriteByte(' ')
+	}
+	for _, char := range comment {
+		result.WriteRune(char)
+		if char == '\r' || char == '\n' {
+			result.WriteString("-- ")
+		}
+	}
+	return result.String()
+}
+
 func (le *luaEncoder) encodeAny(writer io.Writer, node *CandidateNode) error {
 	switch node.Kind {
 	case SequenceNode:
@@ -281,14 +301,23 @@ func (le *luaEncoder) encodeAny(writer io.Writer, node *CandidateNode) error {
 		case "!!bool":
 			// Yaml 1.2 has case variation e.g. True, FALSE etc but Lua only has
 			// lower case
+			if !le.allowUnsafeScalars && strings.ToLower(node.Value) != "true" && strings.ToLower(node.Value) != "false" {
+				return invalidLuaScalar(node)
+			}
 			return writeString(writer, strings.ToLower(node.Value))
 		case "!!int":
 			if strings.HasPrefix(node.Value, "0o") {
 				_, octalValue, err := parseInt64(node.Value)
 				if err != nil {
+					if !le.allowUnsafeScalars {
+						return invalidLuaScalar(node)
+					}
 					return err
 				}
 				return writeString(writer, fmt.Sprintf("%d", octalValue))
+			}
+			if !le.allowUnsafeScalars && !luaIntegerLiteral.MatchString(node.Value) {
+				return invalidLuaScalar(node)
 			}
 			return writeString(writer, strings.ToLower(node.Value))
 		case "!!float":
@@ -300,6 +329,9 @@ func (le *luaEncoder) encodeAny(writer io.Writer, node *CandidateNode) error {
 			case ".nan":
 				return writeString(writer, "(0/0)")
 			default:
+				if !le.allowUnsafeScalars && !luaNumberLiteral.MatchString(node.Value) {
+					return invalidLuaScalar(node)
+				}
 				return writeString(writer, node.Value)
 			}
 		default:
@@ -308,6 +340,10 @@ func (le *luaEncoder) encodeAny(writer io.Writer, node *CandidateNode) error {
 	default:
 		return fmt.Errorf("lua encoder NYI -- %s", node.Tag)
 	}
+}
+
+func invalidLuaScalar(node *CandidateNode) error {
+	return fmt.Errorf("invalid Lua %s scalar %q; use --security-allow-unsafe-lua-scalars to restore the unsafe legacy behaviour with trusted input", node.Tag, node.Value)
 }
 
 func (le *luaEncoder) encodeTopLevel(writer io.Writer, node *CandidateNode) error {

@@ -66,7 +66,7 @@ func getUniqueKeyValue(rhs Context) (string, error) {
 		keyCandidate := first.Value.(*CandidateNode)
 		keyValue = keyCandidate.Value
 		if keyCandidate.Kind != ScalarNode {
-			keyValue, err = encodeToString(keyCandidate, encoderPreferences{YamlFormat, 0})
+			keyValue, err = encodeToString(keyCandidate, encoderPreferences{YamlFormat, 0}, nil)
 		}
 	}
 	return keyValue, err

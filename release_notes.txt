@@ -1,3 +1,58 @@
+4.55.1:
+  - Added jq-style `startswith(str)` and `endswith(str)` operators (#2990) Thanks @eliasehmann
+  - Fixed build workflow compatibility with the Go 1.27 scanner (#3035)
+  - Bumped dependencies
+
+4.54.3:
+  - Fixed preservation of YAML aliases across documents within the same input stream, without leaking anchors between files (#2956) Thanks @ingydotnet
+  - Restricted `--split-exp` output paths to the current directory by default. Use `--security-allow-write-any-path` with trusted input to restore the previous behaviour (#2965)
+  - Fixed `--inplace` to reject direct updates to read-only files and replace symbolic links instead of modifying their targets. A link to a read-only target can still be replaced, preserving the target's permissions (#2973)
+
+4.54.2:
+  - Fixed command injection risk in shell output with `-o=shell -r`: unsafe values are now quoted and a warning is logged. Use `--security-force-never-escape-shell-output` to restore the previous unsafe behaviour (GHSA-h2cv-65fq-jgrp)
+  - Fixed YAML structure being changed when assigning head comments (#2847) Thanks @rootsec1
+  - Fixed `ireduce` to run per pipeline input, matching jq's `reduce` behaviour (#2869) Thanks @00200200
+  - Fixed `map_values` to remove entries when the expression returns nothing (#2862) Thanks @yuefdev
+  - Fixed preservation of comments on TOML inline table values (#2879) Thanks @iamhuman-cheolheelee
+  - Fixed INI keys containing colons (#2886)
+  - Fixed YAML line numbers after header preprocessing (#2939) Thanks @imharjot
+  - Fixed an extra leading comment blank line with CRLF input (#2856) Thanks @cestercian
+  - Cleaned up failed in-place edits (#2920) Thanks @Boulea7
+  - Bumped dependencies
+
+4.54.1:
+  - Added jq style `if-then-elif-else-end` conditional operator (#2871) Thanks @anandghegde
+  - Added `@base64url`/`@base64urld` operators (RFC 4648 §5) (#2827) Thanks @MsfPablo
+  - Fixed: preserve explicit assignments in read-only expressions (#2850) Thanks @RRXXZZYY
+  - Fixed: error on int64 overflow in +, -, * instead of silently wrapping (#2826) Thanks @MsfPablo
+  - Fixed(toml): quote empty keys (#2870) Thanks @jakezwang
+  - Fixed: /dev/null was triggering colour output (#2852) Thanks @laraibg786
+  - Fixed dead snapcraft confinement link in README (#2840) Thanks @ShurongCAO
+  - Bumped dependencies
+
+4.53.6:
+  - Fixing release build issue
+  
+4.53.5:
+  - Fixed line wrapping bug (#2824, #2823) Thanks mxey
+  - Bumped dependencies 
+
+4.53.4:
+- Close input files after processing each one (#2796) (#2808) Thanks @MsfPablo
+- Fixed non string HCL string keys (#2795)
+- Fixed heap allocation bug (#2809) Thanks @MsfPablo
+- Fix deleting commented empty list YAML output (#2765) Thanks @dpersek
+- Fix (has) return false for negative array indices (#2769) Thanks @maximilize
+- Fix (sort): avoid int64 overflow comparing large integers (#2771) Thanks @maximilize
+- Fix: preserve correct parent references in explode merge anchor reconstruction (#2730) Thanks @vomba
+- Improve Guard ExpressionParser initialization with sync.Once (#2789) Thanks @arcaven
+- Fix: reject negative indent instead of panicking (#2746) Thanks @StressTestor
+- Fix: parse signed hex and octal integers (#2749) Thanks @StressTestor
+- Fix: skip UTF-8 BOM when processing front matter (#2751) Thanks @StressTestor
+- Fix !!merge tag regression for yq  (#2705) Thanks @W-Floyd
+- Default to yaml when a file's extension is not a recognised format (#2785) Thanks @devthedevil
+- Bumped dependencies
+
 4.53.3:
   - Add `--ini-preserve-quotes` flag for INI round-trip quote preservation (#2728) Thanks @toller892!
   - Fix: reset INI decoder state on init (#2719) Thanks @xieby1!

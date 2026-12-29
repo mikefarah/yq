@@ -4,6 +4,7 @@
 *.so
 
 # Folders
+.claude
 _obj
 _test
 bin
@@ -34,6 +35,7 @@ vendor/
 tmp/
 cover/
 yq
+!/skills/yq/
 
 # snapcraft
 parts/

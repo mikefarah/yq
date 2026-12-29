@@ -141,6 +141,30 @@ var deleteOperatorScenarios = []expressionScenario{
 	},
 	{
 		skipDoc:     true,
+		description: "Delete all entries from list with inline key comment",
+		document: `testList: # A comment
+- name: test1
+  value: 123
+- name: test2
+  value: 456`,
+		expression: `del(.testList[])`,
+		expected: []string{
+			"D0, P[], (!!map)::testList: [] # A comment\n",
+		},
+	},
+	{
+		skipDoc:     true,
+		description: "Delete all entries from map with inline key comment",
+		document: `testMap: # A comment
+  name: test1
+  value: 123`,
+		expression: `del(.testMap[])`,
+		expected: []string{
+			"D0, P[], (!!map)::testMap: {} # A comment\n",
+		},
+	},
+	{
+		skipDoc:     true,
 		description: "Delete entry appended to an array",
 		document:    `[1,2]`,
 		expression:  `. += [3] | del(.[2])`,
@@ -261,6 +285,39 @@ var deleteOperatorScenarios = []expressionScenario{
 		expected: []string{
 			"D0, P[], (!!map)::a: [2, 3]\n",
 		},
+	},
+	{
+		description: "Delete the same array element twice",
+		skipDoc:     true,
+		document:    `[a, b, c, d]`,
+		expression:  `del(.[1], .[1])`,
+		expected: []string{
+			"D0, P[], (!!seq)::[a, c, d]\n",
+		},
+	},
+	{
+		description: "Delete a splat and one of its elements",
+		skipDoc:     true,
+		document:    `[a, b, c, d]`,
+		expression:  `del((.[] | select(. == "b" or . == "c")), .[-3])`,
+		expected: []string{
+			"D0, P[], (!!seq)::[a, d]\n",
+		},
+	},
+	{
+		description: "Delete an entry and then the document",
+		skipDoc:     true,
+		document:    `[a, b, c, d]`,
+		expression:  `del(.[0], .)`,
+		expected:    []string{},
+	},
+	{
+		description: "Delete several whole documents",
+		skipDoc:     true,
+		document:    `a: fast`,
+		document2:   `a: slow`,
+		expression:  `del(.)`,
+		expected:    []string{},
 	},
 }
 

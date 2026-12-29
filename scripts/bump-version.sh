@@ -1,4 +1,5 @@
 #!/bin/bash
+# Updates the version strings. Doesn't touch git: see tag-release.sh for tagging.
 set -e
 
 if [ "$1" == "" ]; then
@@ -50,7 +51,5 @@ else
     echo "snapcraft updated"
 fi
 
-git add cmd/version.go snap/snapcraft.yaml
-git commit -m 'Bumping version'
-git tag $version -m "releasing"
-git tag -f v4 -m "releasing $version"
+echo "Nothing has been committed or tagged. Next: review and commit the changes, push master,"
+echo "then run ./scripts/tag-release.sh $version"

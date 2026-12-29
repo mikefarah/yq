@@ -1,3 +1,7 @@
+---
+description: Use environment variables in expressions with env, strenv and envsubst
+---
+
 # Env Variable Operators
 
 These operators are used to handle environment variables usage in expressions and documents. While environment variables can, of course, be passed in via your CLI with string interpolation, this often comes with complex quote escaping and can be tricky to write and read. 

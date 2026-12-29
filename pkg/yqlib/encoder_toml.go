@@ -73,6 +73,9 @@ func (te *tomlEncoder) CanHandleAliases() bool {
 // in a TOML bare key. TOML bare keys may only contain ASCII letters, ASCII
 // digits, underscores, and dashes.
 func tomlKey(key string) string {
+	if key == "" {
+		return `""`
+	}
 	for _, r := range key {
 		if (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' && r != '-' {
 			return fmt.Sprintf("%q", key)
@@ -132,22 +135,15 @@ func (te *tomlEncoder) encodeRootMapping(w io.Writer, node *CandidateNode) error
 		}
 	}
 
-	for i := 0; i < len(node.Content); i += 2 {
-		keyNode := node.Content[i]
-		valNode := node.Content[i+1]
-		if isTomlAttribute(valNode) {
-			if err := te.encodeTopLevelEntry(w, []string{keyNode.Value}, valNode); err != nil {
-				return err
-			}
-		}
-	}
-
-	for i := 0; i < len(node.Content); i += 2 {
-		keyNode := node.Content[i]
-		valNode := node.Content[i+1]
-		if !isTomlAttribute(valNode) {
-			if err := te.encodeTopLevelEntry(w, []string{keyNode.Value}, valNode); err != nil {
-				return err
+	// Anything written after a table header belongs to that table, so tables have to come last.
+	for _, kind := range []tomlRootEntryKind{tomlRootAttribute, tomlRootInlineTable, tomlRootInlineTableArray, tomlRootTable} {
+		for i := 0; i < len(node.Content); i += 2 {
+			keyNode := node.Content[i]
+			valNode := node.Content[i+1]
+			if tomlRootEntryKindOf(valNode) == kind {
+				if err := te.encodeTopLevelEntry(w, []string{keyNode.Value}, valNode); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -226,11 +222,38 @@ func isTomlArrayOfTables(seq *CandidateNode) bool {
 	return true
 }
 
-func isTomlAttribute(node *CandidateNode) bool {
-	if node.Kind == ScalarNode {
-		return true
+type tomlRootEntryKind int
+
+const (
+	tomlRootAttribute tomlRootEntryKind = iota
+	tomlRootInlineTable
+	tomlRootInlineTableArray // written with [[key]] headers at the root
+	tomlRootTable
+)
+
+func tomlRootEntryKindOf(node *CandidateNode) tomlRootEntryKind {
+	switch node.Kind {
+	case ScalarNode:
+		return tomlRootAttribute
+	case MappingNode:
+		if node.EncodeHint == EncodeHintInline {
+			return tomlRootInlineTable
+		}
+	case SequenceNode:
+		if len(node.Content) == 0 {
+			return tomlRootAttribute
+		}
+		if isTomlArrayOfTables(node) {
+			return tomlRootTable
+		}
+		for _, item := range node.Content {
+			if item.Kind != MappingNode {
+				return tomlRootAttribute
+			}
+		}
+		return tomlRootInlineTableArray
 	}
-	return node.Kind == SequenceNode && !isTomlArrayOfTables(node)
+	return tomlRootTable
 }
 
 func (te *tomlEncoder) writeAttribute(w io.Writer, key string, value *CandidateNode) error {
@@ -463,7 +486,23 @@ func (te *tomlEncoder) writeInlineTableAttribute(w io.Writer, key string, m *Can
 	if err != nil {
 		return err
 	}
-	_, err = w.Write([]byte(tomlKey(key) + " = " + inline + "\n"))
+
+	te.wroteRootAttr = true
+
+	if err := te.writeComment(w, m.HeadComment); err != nil {
+		return err
+	}
+
+	line := tomlKey(key) + " = " + inline
+	if m.LineComment != "" {
+		lineComment := strings.TrimSpace(m.LineComment)
+		if !strings.HasPrefix(lineComment, "#") {
+			lineComment = "# " + lineComment
+		}
+		line += "  " + lineComment
+	}
+
+	_, err = w.Write([]byte(line + "\n"))
 	return err
 }
 
@@ -677,7 +716,7 @@ func (te *tomlEncoder) colorizeToml(input []byte) []byte {
 
 		// Table sections - [section] or [[array]]
 		// Only treat '[' as a table section if it appears at the start of the line
-        // (possibly after whitespace). This avoids incorrectly colouring inline arrays like
+		// (possibly after whitespace). This avoids incorrectly colouring inline arrays like
 		// "ports = [8000, 8001]" as table sections.
 		if ch == '[' {
 			isSectionHeader := true

@@ -4,11 +4,15 @@ import (
 	"container/list"
 )
 
+type collectPreferences struct {
+	indices bool
+}
+
 func collectTogether(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (*CandidateNode, error) {
 	collectedNode := &CandidateNode{Kind: SequenceNode, Tag: "!!seq"}
 	for el := context.MatchingNodes.Front(); el != nil; el = el.Next() {
 		candidate := el.Value.(*CandidateNode)
-		collectExpResults, err := d.GetMatchingNodes(context.CollectingReadonlyChildContext(candidate), expressionNode)
+		collectExpResults, err := d.GetMatchingNodes(context.SingleReadonlyChildContext(candidate), expressionNode)
 		if err != nil {
 			return nil, err
 		}
@@ -38,9 +42,12 @@ func collectOperator(d *dataTreeNavigator, context Context, expressionNode *Expr
 		}
 	}
 
+	prefs, _ := expressionNode.Operation.Preferences.(collectPreferences)
 	if evaluateAllTogether {
 		log.Debugf("collect together")
-		collectedNode, err := collectTogether(d, context, expressionNode.RHS)
+		collectContext := context
+		collectContext.collectMissing = !prefs.indices
+		collectedNode, err := collectTogether(d, collectContext, expressionNode.RHS)
 		if err != nil {
 			return Context{}, err
 		}
@@ -56,7 +63,9 @@ func collectOperator(d *dataTreeNavigator, context Context, expressionNode *Expr
 
 		log.Debugf("collect rhs: %v", expressionNode.RHS.Operation.toString())
 
-		collectExpResults, err := d.GetMatchingNodes(context.CollectingChildContext(candidate), expressionNode.RHS)
+		collectContext := context.SingleChildContext(candidate)
+		collectContext.collectMissing = collectContext.DontAutoCreate && !prefs.indices
+		collectExpResults, err := d.GetMatchingNodes(collectContext, expressionNode.RHS)
 		if err != nil {
 			return Context{}, err
 		}

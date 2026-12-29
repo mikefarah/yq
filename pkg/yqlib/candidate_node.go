@@ -3,6 +3,7 @@ package yqlib
 import (
 	"container/list"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 )
@@ -41,7 +42,23 @@ const (
 	// EncodeHintInline forces the node to be emitted as an inline / flow table
 	// (used by TOML inline-table decoder and TOML encoder).
 	EncodeHintInline
+	// EncodeHintBlock marks a mapping decoded from a block (e.g. an HCL block), so it is
+	// never rewritten as an inline object.
+	EncodeHintBlock
 )
+
+// RawExpression records the source text of a scalar that a decoder read from an
+// expression rather than a string literal (e.g. an HCL function call or template).
+// Encoders may write Source unquoted only while the node's Value still equals Value, so a
+// value changed by an operator is never written as an expression, and its style is either
+// Style or has been cleared (e.g. by pretty printing). Any other style was set explicitly.
+type RawExpression struct {
+	Value  string
+	Style  Style
+	Source string
+	// StringLiteral is true when Source is a quoted string or heredoc with nothing to evaluate
+	StringLiteral bool
+}
 
 func createStringScalarNode(stringValue string) *CandidateNode {
 	var node = &CandidateNode{Kind: ScalarNode}
@@ -120,6 +137,8 @@ type CandidateNode struct {
 	// EncodeHint controls how a mapping node is serialised by format-specific encoders
 	// (e.g. TOML, HCL) that support both inline and block/section representations.
 	EncodeHint EncodeHint
+	// RawExpression is set by decoders for scalars read from source expressions.
+	RawExpression *RawExpression
 }
 
 func (n *CandidateNode) CreateChild() *CandidateNode {
@@ -276,7 +295,7 @@ func (n *CandidateNode) AddKeyValueChild(rawKey *CandidateNode, rawValue *Candid
 	key.SetParent(n)
 	key.IsMapKey = true
 
-	value := rawValue.Copy()
+	value := rawValue.copyWithoutKey()
 	value.SetParent(n)
 	value.IsMapKey = false // force this, incase we are creating a value from a key
 	value.Key = key
@@ -286,7 +305,7 @@ func (n *CandidateNode) AddKeyValueChild(rawKey *CandidateNode, rawValue *Candid
 }
 
 func (n *CandidateNode) AddChild(rawChild *CandidateNode) {
-	value := rawChild.Copy()
+	value := rawChild.copyWithoutKey()
 	value.SetParent(n)
 	value.IsMapKey = false
 
@@ -314,7 +333,9 @@ func (n *CandidateNode) AddChildren(children []*CandidateNode) {
 }
 
 func (n *CandidateNode) GetValueRep() (interface{}, error) {
-	log.Debugf("GetValueRep for %v value: %v", n.GetNicePath(), n.Value)
+	if log.IsEnabledFor(slog.LevelDebug) {
+		log.Debugf("GetValueRep for %v value: %v", n.GetNicePath(), n.Value)
+	}
 	realTag := n.guessTagFromCustomType()
 
 	switch realTag {
@@ -361,7 +382,7 @@ func (n *CandidateNode) CreateReplacement(kind Kind, tag string, value string) *
 }
 
 func (n *CandidateNode) CopyAsReplacement(replacement *CandidateNode) *CandidateNode {
-	newCopy := replacement.Copy()
+	newCopy := replacement.copyWithoutKey()
 	newCopy.Parent = n.Parent
 
 	if n.IsMapKey {
@@ -384,18 +405,24 @@ func (n *CandidateNode) CreateReplacementWithComments(kind Kind, tag string, sty
 }
 
 func (n *CandidateNode) Copy() *CandidateNode {
-	return n.doCopy(true)
+	return n.doCopy(true, true)
 }
 
 func (n *CandidateNode) CopyWithoutContent() *CandidateNode {
-	return n.doCopy(false)
+	return n.doCopy(false, true)
 }
 
-func (n *CandidateNode) doCopy(cloneContent bool) *CandidateNode {
+// copyWithoutKey is for callers that set their own Key on the copy. Copying the old Key only
+// to replace it takes exponential time when maps are nested inside map keys.
+func (n *CandidateNode) copyWithoutKey() *CandidateNode {
+	return n.doCopy(true, false)
+}
+
+func (n *CandidateNode) doCopy(cloneContent bool, cloneKey bool) *CandidateNode {
 	var content []*CandidateNode
 
 	var copyKey *CandidateNode
-	if n.Key != nil {
+	if cloneKey && n.Key != nil {
 		copyKey = n.Key.Copy()
 	}
 
@@ -431,7 +458,8 @@ func (n *CandidateNode) doCopy(cloneContent bool) *CandidateNode {
 		EvaluateTogether: n.EvaluateTogether,
 		IsMapKey:         n.IsMapKey,
 
-		EncodeHint: n.EncodeHint,
+		EncodeHint:    n.EncodeHint,
+		RawExpression: n.RawExpression,
 	}
 
 	if cloneContent {
@@ -460,8 +488,16 @@ func (n *CandidateNode) UpdateFrom(other *CandidateNode, prefs assignPreferences
 
 	n.Value = other.Value
 
+	targetIsRawExpression := n.RawExpression != nil
 	n.UpdateAttributesFrom(other, prefs)
 
+	// RawExpression describes the value, so it is only copied along with the value
+	n.RawExpression = other.RawExpression
+	if targetIsRawExpression && other.RawExpression != nil {
+		// when replacing one decoded expression with another (e.g. HCL to HCL), keep the
+		// source's style, as a raw expression is only written as such with its decoded style
+		n.Style = other.Style
+	}
 }
 
 func (n *CandidateNode) UpdateAttributesFrom(other *CandidateNode, prefs assignPreferences) {

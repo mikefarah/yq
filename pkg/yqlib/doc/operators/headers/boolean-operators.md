@@ -1,3 +1,7 @@
+---
+description: Combine and check conditions with and, or, not, any, all, any_c and all_c
+---
+
 # Boolean Operators
 
 The `or` and `and` operators take two parameters and return a boolean result. 

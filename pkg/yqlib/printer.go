@@ -27,9 +27,14 @@ type resultsPrinter struct {
 	treeNavigator     DataTreeNavigator
 	appendixReader    io.Reader
 	nulSepOutput      bool
+	aliasExpansion    *aliasExpansionBudget // when nil, each call to PrintResults has its own
 }
 
 func NewPrinter(encoder Encoder, printerWriter PrinterWriter) Printer {
+	return newResultsPrinter(encoder, printerWriter)
+}
+
+func newResultsPrinter(encoder Encoder, printerWriter PrinterWriter) *resultsPrinter {
 	return &resultsPrinter{
 		encoder:           encoder,
 		printerWriter:     printerWriter,
@@ -53,9 +58,16 @@ func (p *resultsPrinter) PrintedAnything() bool {
 	return p.printedMatches
 }
 
-func (p *resultsPrinter) printNode(node *CandidateNode, writer io.Writer) error {
+func (p *resultsPrinter) printNode(node *CandidateNode, writer io.Writer, aliasExpansionChecked bool) error {
 	p.printedMatches = p.printedMatches || (node.Tag != "!!null" &&
 		(node.Tag != "!!bool" || node.Value != "false"))
+	if aliasExpansionChecked {
+		if encoder, ok := p.encoder.(interface {
+			encodeAfterAliasExpansionCheck(io.Writer, *CandidateNode) error
+		}); ok {
+			return encoder.encodeAfterAliasExpansionCheck(writer, node)
+		}
+	}
 	return p.encoder.Encode(writer, node)
 }
 
@@ -69,6 +81,18 @@ func removeLastEOL(b *bytes.Buffer) {
 	}
 }
 
+// resultWriter returns the writer for a result, and a function to call once the result is fully written to it.
+func (p *resultsPrinter) resultWriter(node *CandidateNode) (*bufio.Writer, func() error, error) {
+	if splitWriter, ok := p.printerWriter.(*multiPrintWriter); ok {
+		return splitWriter.deferredWriter(node)
+	}
+	writer, err := p.printerWriter.GetWriter(node)
+	if err != nil {
+		return nil, nil, err
+	}
+	return writer, writer.Flush, nil
+}
+
 func (p *resultsPrinter) PrintResults(matchingNodes *list.List) error {
 	log.Debugf("PrintResults for %v matches", matchingNodes.Len())
 
@@ -77,10 +101,17 @@ func (p *resultsPrinter) PrintResults(matchingNodes *list.List) error {
 		return nil
 	}
 
-	if !p.encoder.CanHandleAliases() {
+	aliasExpansion := p.aliasExpansion
+	if aliasExpansion == nil {
+		aliasExpansion = &aliasExpansionBudget{}
+	}
+	shareAliasExpansionWithWriter(aliasExpansion, p.printerWriter)
+
+	aliasExpansionChecked := !p.encoder.CanHandleAliases()
+	if aliasExpansionChecked {
 		explodeOp := Operation{OperationType: explodeOpType}
 		explodeNode := ExpressionNode{Operation: &explodeOp}
-		context, err := p.treeNavigator.GetMatchingNodes(Context{MatchingNodes: matchingNodes}, &explodeNode)
+		context, err := p.treeNavigator.GetMatchingNodes(Context{MatchingNodes: matchingNodes, aliasExpansion: aliasExpansion}, &explodeNode)
 		if err != nil {
 			return err
 		}
@@ -99,7 +130,7 @@ func (p *resultsPrinter) PrintResults(matchingNodes *list.List) error {
 		mappedDoc := el.Value.(*CandidateNode)
 		log.Debugf("print sep logic: p.firstTimePrinting: %v, previousDocIndex: %v", p.firstTimePrinting, p.previousDocIndex)
 		log.Debugf("%v", NodeToString(mappedDoc))
-		writer, errorWriting := p.printerWriter.GetWriter(mappedDoc)
+		writer, finishWriting, errorWriting := p.resultWriter(mappedDoc)
 		if errorWriting != nil {
 			return errorWriting
 		}
@@ -123,7 +154,7 @@ func (p *resultsPrinter) PrintResults(matchingNodes *list.List) error {
 			return err
 		}
 
-		if err := p.printNode(mappedDoc, destination); err != nil {
+		if err := p.printNode(mappedDoc, destination, aliasExpansionChecked); err != nil {
 			return err
 		}
 
@@ -144,7 +175,7 @@ func (p *resultsPrinter) PrintResults(matchingNodes *list.List) error {
 		}
 
 		p.previousDocIndex = mappedDoc.GetDocument()
-		if err := writer.Flush(); err != nil {
+		if err := finishWriting(); err != nil {
 			return err
 		}
 		log.Debugf("done printing results")
