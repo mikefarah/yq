@@ -594,6 +594,14 @@ url = "third.whl" # third wheel
 		scenarioType: "decode",
 	},
 	{
+		skipDoc:      true,
+		description:  "Roundtrip: root values after an array of inline tables",
+		input:        "k = [{ x = 1 }, { x = 2 }]\n# about z\nz = 1\ni = { q = 1 }\n\n[t]\ny = 2\n",
+		expression:   ".",
+		expected:     "# about z\nz = 1\ni = { q = 1 }\n\n[[k]]\nx = 1\n[[k]]\nx = 2\n\n[t]\ny = 2\n",
+		scenarioType: "roundtrip",
+	},
+	{
 		description:  "Parse: Empty Table",
 		input:        emptyTable,
 		expected:     emptyTableExpected,
@@ -898,6 +906,22 @@ url = "third.whl" # third wheel
 		input:        rtCommentBeforeArrayOfInlineTables,
 		expression:   ".",
 		expected:     rtCommentBeforeArrayOfInlineTables,
+		scenarioType: "roundtrip",
+	},
+	{
+		skipDoc:      true,
+		description:  "Root inline table stays in the root when it comes after a table",
+		input:        "z = { x = 1 }\n[a]\nk = 1\n",
+		expression:   "sort_keys(.)",
+		expected:     "z = { x = 1 }\n\n[a]\nk = 1\n",
+		scenarioType: "roundtrip",
+	},
+	{
+		skipDoc:      true,
+		description:  "Root values stay in the root when they come after an array of inline tables",
+		input:        "z = 1\ny = { x = 1 }\na = [{ x = 1 }]\n",
+		expression:   "sort_keys(.)",
+		expected:     "z = 1\ny = { x = 1 }\n\n[[a]]\nx = 1\n",
 		scenarioType: "roundtrip",
 	},
 }
