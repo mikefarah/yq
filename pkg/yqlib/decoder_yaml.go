@@ -88,6 +88,10 @@ func (dec *yamlDecoder) processReadStream(reader *bufio.Reader) (io.Reader, stri
 			}
 			sb.WriteString("$yqDocSeparator$")
 			sb.WriteString(sepNewline)
+			// A second marker on the same line is scalar content. Keep it away from column one.
+			if remainder == "---" || separatorPrefixRe.MatchString(remainder) {
+				return io.MultiReader(strings.NewReader(strings.TrimLeft(line, " \t")+newline), reader), sb.String(), nil
+			}
 			// push the remainder back onto the reader and continue processing
 			reader = bufio.NewReader(io.MultiReader(strings.NewReader(remainder+newline), reader))
 			if errors.Is(err, io.EOF) && remainder == "" {

@@ -198,6 +198,31 @@ func TestYamlFormatScenarios(t *testing.T) {
 	}
 }
 
+func TestYamlInlineDocumentSeparators(t *testing.T) {
+	prefs := ConfiguredYamlPreferences.Copy()
+	prefs.UnwrapScalar = false
+	for _, s := range []formatScenario{
+		{
+			description: "a second marker on the same line is part of the scalar",
+			input:       "# header\n--- --- 123 # note\n---\ntrue\n",
+			expected:    "# header\n---\n'--- 123' # note\n---\ntrue\n",
+		},
+		{
+			description: "three dashes after a separator at end of input",
+			input:       "--- ---",
+			expected:    "---\n'---'\n",
+		},
+		{
+			description: "separators on separate lines remain headers",
+			input:       "---\n--- 123\n",
+			expected:    "---\n---\n123\n",
+		},
+	} {
+		actual := mustProcessFormatScenario(s, NewYamlDecoder(prefs), NewYamlEncoder(prefs))
+		test.AssertResultWithContext(t, s.expected, actual, s.description)
+	}
+}
+
 func TestYamlDecoderInitResetsAnchors(t *testing.T) {
 	decoder := NewYamlDecoder(ConfiguredYamlPreferences)
 	err := decoder.Init(strings.NewReader("a: &remember mike\n---\nb: *remember"))

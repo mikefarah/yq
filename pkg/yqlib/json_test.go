@@ -190,6 +190,13 @@ var jsonScenarios = []formatScenario{
 		scenarioType: "encode",
 	},
 	{
+		description:  "Encode json: three dashes after an inline YAML separator are scalar content",
+		skipDoc:      true,
+		input:        "--- --- 123\n",
+		expected:     "\"--- 123\"\n",
+		scenarioType: "encode",
+	},
+	{
 		description:  "Encode json: signed hex int",
 		skipDoc:      true,
 		input:        `+0x12`,
