@@ -105,8 +105,8 @@ var participleYqRules = []*participleYqRule{
 
 	simpleOp("select", selectOpType),
 	simpleOp("has", hasOpType),
-	{"In", `in\b`, opToken(inOpType), 0},
-	{"InStream", `IN\b`, opToken(inStreamOpType), 0},
+	{"In", `(in_keys|in)\b`, opToken(inOpType), 0},
+	{"InStream", `(in_values|IN)\b`, opToken(inStreamOpType), 0},
 	simpleOp("unique_?by", uniqueByOpType),
 	simpleOp("unique", uniqueOpType),
 

@@ -1,13 +1,57 @@
 ---
-description: Check if a value is in a list with IN, or if a key is in a map with in
+description: Check if a value is in a list with in_values (IN), or if a key is in a map with in_keys (in)
 ---
 
 # In
 
-- `IN(a, b, ...)` returns true if the value equals any of the results of the expression. Values must match exactly: there are no wildcards, and `"1"` doesn't equal `1`.
-- `in(x)` returns true if the value is a key of the map `x` (or an index of the array `x`). It's the inverse of [has](https://mikefarah.gitbook.io/yq/operators/has).
+These are two different operators:
 
-These work like their `jq` namesakes, although `jq`'s `IN(source; values)` isn't supported.
+- `in_values(a, b, ...)` returns true if the value equals `a` or `b`. Values must match exactly: there are no wildcards, and `"1"` doesn't equal `1`.
+- `in_keys(x)` returns true if the value is a key of the map `x` (or an index of the array `x`). It's the inverse of [has](https://mikefarah.gitbook.io/yq/operators/has).
+
+You can also use their `jq` names: `IN` for `in_values`, and `in` for `in_keys`. Note that `jq`'s `IN(source; values)` isn't supported.
+
+## in_values checks the values
+`Tom` is one of the values in `pets`.
+
+Given a sample.yml file of:
+```yaml
+pets:
+  cat: Tom
+  dog: Rex
+find:
+  - cat
+  - Tom
+```
+then
+```bash
+yq '. as $doc | .find[] | select(in_values($doc.pets[]))' sample.yml
+```
+will output
+```yaml
+Tom
+```
+
+## in_keys checks the keys
+With the same data, `cat` is one of the keys of `pets`. Note there's no `[]`, as `in_keys` takes the map itself.
+
+Given a sample.yml file of:
+```yaml
+pets:
+  cat: Tom
+  dog: Rex
+find:
+  - cat
+  - Tom
+```
+then
+```bash
+yq '. as $doc | .find[] | select(in_keys($doc.pets))' sample.yml
+```
+will output
+```yaml
+cat
+```
 
 ## Select items with one of several values
 Given a sample.yml file of:
@@ -21,7 +65,7 @@ Given a sample.yml file of:
 ```
 then
 ```bash
-yq 'map(select(.type | IN("Tool", "Food")))' sample.yml
+yq 'map(select(.type | in_values("Tool", "Food")))' sample.yml
 ```
 will output
 ```yaml
@@ -40,7 +84,7 @@ Food
 ```
 then
 ```bash
-yq 'IN(["Tool", "Food"][])' sample.yml
+yq 'in_values(["Tool", "Food"][])' sample.yml
 ```
 will output
 ```yaml
@@ -61,7 +105,7 @@ pets:
 ```
 then
 ```bash
-yq '. as $doc | .pets[] | select(IN($doc.allowed[]))' sample.yml
+yq '. as $doc | .pets[] | select(in_values($doc.allowed[]))' sample.yml
 ```
 will output
 ```yaml
@@ -80,7 +124,7 @@ Given a sample.yml file of:
 ```
 then
 ```bash
-yq 'map(select(.type | IN("Tool", "Food") | not))' sample.yml
+yq 'map(select(.type | in_values("Tool", "Food") | not))' sample.yml
 ```
 will output
 ```yaml
@@ -88,28 +132,8 @@ will output
   type: Flower
 ```
 
-## Check if a value is a key of a map
-Given a sample.yml file of:
-```yaml
-colours:
-  red: ff0000
-  blue: 0000ff
-wanted:
-  - red
-  - green
-```
-then
-```bash
-yq '. as $doc | .wanted[] | in($doc.colours)' sample.yml
-```
-will output
-```yaml
-true
-false
-```
-
 ## Check if a value is an index of an array
-Note that `in` doesn't look at the values of an array, use `IN` for that.
+Note that `in_keys` doesn't look at the values of an array, use `in_values` for that.
 
 Given a sample.yml file of:
 ```yaml
@@ -118,7 +142,7 @@ Given a sample.yml file of:
 ```
 then
 ```bash
-yq '.[] | in(["cat", "dog"])' sample.yml
+yq '.[] | in_keys(["cat", "dog"])' sample.yml
 ```
 will output
 ```yaml

@@ -4,13 +4,33 @@ import (
 	"testing"
 )
 
+const inPets = "pets:\n  cat: Tom\n  dog: Rex\nfind:\n  - cat\n  - Tom\n"
+
 const inItems = "- item: Pizza\n  type: Food\n- item: Rose\n  type: Flower\n- item: Hammer\n  type: Tool\n"
 
 var inOperatorScenarios = []expressionScenario{
 	{
+		description:    "in_values checks the values",
+		subdescription: "`Tom` is one of the values in `pets`.",
+		document:       inPets,
+		expression:     `. as $doc | .find[] | select(in_values($doc.pets[]))`,
+		expected: []string{
+			"D0, P[find 1], (!!str)::Tom\n",
+		},
+	},
+	{
+		description:    "in_keys checks the keys",
+		subdescription: "With the same data, `cat` is one of the keys of `pets`. Note there's no `[]`, as `in_keys` takes the map itself.",
+		document:       inPets,
+		expression:     `. as $doc | .find[] | select(in_keys($doc.pets))`,
+		expected: []string{
+			"D0, P[find 0], (!!str)::cat\n",
+		},
+	},
+	{
 		description: "Select items with one of several values",
 		document:    inItems,
-		expression:  `map(select(.type | IN("Tool", "Food")))`,
+		expression:  `map(select(.type | in_values("Tool", "Food")))`,
 		expected: []string{
 			"D0, P[], (!!seq)::- item: Pizza\n  type: Food\n- item: Hammer\n  type: Tool\n",
 		},
@@ -19,7 +39,7 @@ var inOperatorScenarios = []expressionScenario{
 		description:    "Check against an array",
 		subdescription: "Use `[]` to check against each of the array's elements. Without it, the value is compared with the array as a whole.",
 		document:       "Food\n",
-		expression:     `IN(["Tool", "Food"][])`,
+		expression:     `in_values(["Tool", "Food"][])`,
 		expected: []string{
 			"D0, P[], (!!bool)::true\n",
 		},
@@ -28,7 +48,7 @@ var inOperatorScenarios = []expressionScenario{
 		description:    "Check against an array in the document",
 		subdescription: "The expression in the brackets is run against the value being checked, so use a variable to refer to the rest of the document.",
 		document:       "allowed: [cat, dog]\npets: [dog, fish]\n",
-		expression:     `. as $doc | .pets[] | select(IN($doc.allowed[]))`,
+		expression:     `. as $doc | .pets[] | select(in_values($doc.allowed[]))`,
 		expected: []string{
 			"D0, P[pets 0], (!!str)::dog\n",
 		},
@@ -36,12 +56,13 @@ var inOperatorScenarios = []expressionScenario{
 	{
 		description: "Select items without any of the values",
 		document:    inItems,
-		expression:  `map(select(.type | IN("Tool", "Food") | not))`,
+		expression:  `map(select(.type | in_values("Tool", "Food") | not))`,
 		expected: []string{
 			"D0, P[], (!!seq)::- item: Rose\n  type: Flower\n",
 		},
 	},
 	{
+		skipDoc:     true,
 		description: "Check if a value is a key of a map",
 		document:    "colours: {red: ff0000, blue: 0000ff}\nwanted: [red, green]\n",
 		expression:  `. as $doc | .wanted[] | in($doc.colours)`,
@@ -52,9 +73,9 @@ var inOperatorScenarios = []expressionScenario{
 	},
 	{
 		description:    "Check if a value is an index of an array",
-		subdescription: "Note that `in` doesn't look at the values of an array, use `IN` for that.",
+		subdescription: "Note that `in_keys` doesn't look at the values of an array, use `in_values` for that.",
 		document:       "[0, 5]\n",
-		expression:     `.[] | in(["cat", "dog"])`,
+		expression:     `.[] | in_keys(["cat", "dog"])`,
 		expected: []string{
 			"D0, P[0], (!!bool)::true\n",
 			"D0, P[1], (!!bool)::false\n",
@@ -91,13 +112,13 @@ var inOperatorScenarios = []expressionScenario{
 		skipDoc:       true,
 		description:   "IN with a source is not supported",
 		expression:    `IN(1, 2; 2, 3)`,
-		expectedError: "IN takes a single expression, use ',' rather than ';' to separate values",
+		expectedError: "in_values (IN) takes a single expression, use ',' rather than ';' to separate values",
 	},
 	{
 		skipDoc:       true,
 		description:   "in only takes one expression",
 		expression:    `in({"a": 1}; {"b": 1})`,
-		expectedError: "in takes a single expression, but it was given several separated by ';'",
+		expectedError: "in_keys (in) takes a single expression, but it was given several separated by ';'",
 	},
 	{
 		skipDoc:     true,
@@ -158,6 +179,11 @@ var inOperatorResults = []struct {
 	{"[&a {x: 1}, {b: *a}]", `.[1] | IN({"b": {"x": 1}})`, "true"},
 	{"[&a x, *a]", `.[1] | IN("x")`, "true"},
 	{"a", `IN("a") | not`, "false"},
+	{"a", `in_values("b", "a")`, "true"},
+	{"a", `in_values("b")`, "false"},
+	{"a", `in_keys({"a": 1})`, "true"},
+	{"a", `in_keys({"b": "a"})`, "false"},
+	{"{in_keys: 1, in_values: 2}", `.in_keys + .in_values`, "3"},
 	{"a", `IN("b") or IN("a")`, "true"},
 	{"a", `IN("a") and in({"a": 1})`, "true"},
 	{"a", `IN("a") == true`, "true"},

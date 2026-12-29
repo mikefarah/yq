@@ -10,7 +10,7 @@ import (
 func inOperator(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {
 	log.Debugf("inOperation")
 	if hasMultipleArguments(expressionNode.RHS) {
-		return Context{}, fmt.Errorf("in takes a single expression, but it was given several separated by ';'")
+		return Context{}, fmt.Errorf("in_keys (in) takes a single expression, but it was given several separated by ';'")
 	}
 	var results = list.New()
 
@@ -63,7 +63,7 @@ func isSameKeyForIn(key *CandidateNode, wanted *CandidateNode) bool {
 func inStreamOperator(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {
 	log.Debugf("inStreamOperation")
 	if hasMultipleArguments(expressionNode.RHS) {
-		return Context{}, fmt.Errorf("IN takes a single expression, use ',' rather than ';' to separate values")
+		return Context{}, fmt.Errorf("in_values (IN) takes a single expression, use ',' rather than ';' to separate values")
 	}
 	var results = list.New()
 
