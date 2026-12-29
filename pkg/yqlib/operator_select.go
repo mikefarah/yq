@@ -8,10 +8,11 @@ func selectOperator(d *dataTreeNavigator, context Context, expressionNode *Expre
 
 	log.Debugf("selectOperation")
 	var results = list.New()
+	predicateContext := context.withInputSelection()
 
 	for el := context.MatchingNodes.Front(); el != nil; el = el.Next() {
 		candidate := el.Value.(*CandidateNode)
-		rhs, err := d.GetMatchingNodes(context.SingleReadonlyChildContext(candidate), expressionNode.RHS)
+		rhs, err := d.GetMatchingNodes(predicateContext.SingleReadonlyChildContext(candidate), expressionNode.RHS)
 
 		if err != nil {
 			return Context{}, err

@@ -7,6 +7,13 @@ import (
 	"time"
 )
 
+// Some operators evaluate a selection one node at a time. Keep the
+// original group available to resolve comments shared by keys and values.
+type nodeSelection struct {
+	nodes        *list.List
+	footComments map[*CandidateNode]*CandidateNode
+}
+
 type Context struct {
 	MatchingNodes  *list.List
 	Variables      map[string]*list.List
@@ -14,6 +21,7 @@ type Context struct {
 	datetimeLayout string
 	arrayPadding   *arrayPaddingBudget   // limits padding across a whole file or evaluation
 	aliasExpansion *aliasExpansionBudget // limits alias expansion across a whole evaluation
+	inputSelection *nodeSelection
 }
 
 // newEvaluationContext starts a new evaluation, with its own totals for the limits on resource use.
@@ -23,6 +31,13 @@ func newEvaluationContext(matchingNodes *list.List) Context {
 		arrayPadding:   newEvaluationArrayPaddingBudget(),
 		aliasExpansion: &aliasExpansionBudget{},
 	}
+}
+
+func (n Context) withInputSelection() Context {
+	if n.MatchingNodes.Len() > 1 {
+		n.inputSelection = &nodeSelection{nodes: n.MatchingNodes}
+	}
+	return n
 }
 
 func (n *Context) SingleReadonlyChildContext(candidate *CandidateNode) Context {
@@ -66,6 +81,7 @@ func (n *Context) SetVariable(name string, value *list.List) {
 
 func (n *Context) ChildContext(results *list.List) Context {
 	clone := Context{DontAutoCreate: n.DontAutoCreate, datetimeLayout: n.datetimeLayout, arrayPadding: n.arrayPadding, aliasExpansion: n.aliasExpansion}
+	clone.inputSelection = n.inputSelection
 	clone.Variables = make(map[string]*list.List)
 	for variableKey, originalValueList := range n.Variables {
 

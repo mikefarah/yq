@@ -337,3 +337,39 @@ have a great day
 no really
 ```
 
+## Get a foot comment stored on a map key
+If a map value has no foot comment of its own, `foot_comment` reads the comment on its key.
+
+Given a sample.yml file of:
+```yaml
+a:
+  - b: "1" # xyz
+    # abc
+```
+then
+```bash
+yq '.a[0].b | foot_comment' sample.yml
+```
+will output
+```yaml
+abc
+```
+
+## Update a foot comment stored on a map key
+Given a sample.yml file of:
+```yaml
+a:
+  - b: "1" # xyz
+    # abc
+```
+then
+```bash
+yq '.a[0].b foot_comment = "def"' sample.yml
+```
+will output
+```yaml
+a:
+  - b: "1" # xyz
+    # def
+```
+

@@ -13,10 +13,11 @@ func createMapOperator(d *dataTreeNavigator, context Context, expressionNode *Ex
 	sequences := list.New()
 
 	if context.MatchingNodes.Len() > 0 {
+		entryContext := context.withInputSelection()
 
 		for matchingNodeEl := context.MatchingNodes.Front(); matchingNodeEl != nil; matchingNodeEl = matchingNodeEl.Next() {
 			matchingNode := matchingNodeEl.Value.(*CandidateNode)
-			sequenceNode, err := sequenceFor(d, context, matchingNode, expressionNode)
+			sequenceNode, err := sequenceFor(d, entryContext, matchingNode, expressionNode)
 			if err != nil {
 				return Context{}, err
 			}

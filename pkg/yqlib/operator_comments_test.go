@@ -53,6 +53,8 @@ var expectedWhereIsMyCommentArray = `D0, P[], (!!seq)::- p: ""
   fc: ""
 `
 
+const footCommentOnKey = "a:\n  - b: \"1\" # xyz\n    # abc\n"
+
 var commentOperatorScenarios = []expressionScenario{
 	{
 		description:    "Set line comment",
@@ -313,6 +315,113 @@ var commentOperatorScenarios = []expressionScenario{
 		expression:            `. | foot_comment`,
 		expected: []string{
 			"D0, P[], (!!str)::have a great day\nno really\n",
+		},
+	},
+	{
+		description:    "Get a foot comment stored on a map key",
+		subdescription: "If a map value has no foot comment of its own, `foot_comment` reads the comment on its key.",
+		document:       footCommentOnKey,
+		expression:     `.a[0].b | foot_comment`,
+		expected: []string{
+			"D0, P[a 0 b], (!!str)::abc\n",
+		},
+	},
+	{
+		description: "Update a foot comment stored on a map key",
+		document:    footCommentOnKey,
+		expression:  `.a[0].b foot_comment = "def"`,
+		expected: []string{
+			"D0, P[], (!!map)::a:\n    - b: \"1\" # xyz\n      # def\n",
+		},
+	},
+	{
+		description: "Clear a foot comment stored on a map key",
+		skipDoc:     true,
+		document:    footCommentOnKey,
+		expression:  `.a[0].b foot_comment = ""`,
+		expected: []string{
+			"D0, P[], (!!map)::a:\n    - b: \"1\" # xyz\n",
+		},
+	},
+	{
+		description: "Evaluate a relative foot comment update against the value",
+		skipDoc:     true,
+		document:    footCommentOnKey,
+		expression:  `.a[0].b foot_comment |= (foot_comment + " " + .)`,
+		expected: []string{
+			"D0, P[], (!!map)::a:\n    - b: \"1\" # xyz\n      # abc 1\n",
+		},
+	},
+	{
+		description: "Prefer the value's own foot comment when the key also has one",
+		skipDoc:     true,
+		document:    "a: cat",
+		expression:  `.a foot_comment = "value" | (.a | key) foot_comment = "key" | .a | foot_comment`,
+		expected: []string{
+			"D0, P[a], (!!str)::value\n",
+		},
+	},
+	{
+		description: "Report a foot comment once when traversing both keys and values",
+		skipDoc:     true,
+		document:    footCommentOnKey,
+		expression:  `[... | foot_comment | select(. != "")]`,
+		expected: []string{
+			"D0, P[], (!!seq)::- abc\n",
+		},
+	},
+	{
+		description: "Update a foot comment once when selecting both the key and the value",
+		skipDoc:     true,
+		document:    "a: cat",
+		expression:  `(.a | key) foot_comment = "abc" | ((.a | key), .a) foot_comment |= (foot_comment + "!")`,
+		expected: []string{
+			"D0, P[], (!!map)::a: cat\n# abc!\n",
+		},
+	},
+	{
+		description: "Assigning a foot comment to a computed result leaves the original key alone",
+		skipDoc:     true,
+		document:    footCommentOnKey,
+		expression:  `(.a[0].b | line_comment) foot_comment = "new"`,
+		expected: []string{
+			"D0, P[], (!!map)::a:\n    - b: \"1\" # xyz\n      # abc\n",
+		},
+	},
+	{
+		description: "Filtering keys and values by foot comment returns the path once",
+		skipDoc:     true,
+		document:    footCommentOnKey,
+		expression:  `... | select(foot_comment == "abc") | (path | join("."))`,
+		expected: []string{
+			"D0, P[a 0 b], (!!str)::a.0.b\n",
+		},
+	},
+	{
+		description: "Relative updates do not pick up foot comments just created on the key",
+		skipDoc:     true,
+		document:    "a: cat",
+		expression:  `((.a | key), .a) foot_comment |= (foot_comment + "!") | .a | foot_comment`,
+		expected: []string{
+			"D0, P[a], (!!str)::!\n",
+		},
+	},
+	{
+		description: "Read the foot comment after filtering out map keys",
+		skipDoc:     true,
+		document:    footCommentOnKey,
+		expression:  `... | select(is_key == false and . == "1") | foot_comment`,
+		expected: []string{
+			"D0, P[a 0 b], (!!str)::abc\n",
+		},
+	},
+	{
+		description: "Show the foot comment once when inspecting all nodes",
+		skipDoc:     true,
+		document:    footCommentOnKey,
+		expression:  `[... | {"fc": foot_comment} | .fc | select(. != "")]`,
+		expected: []string{
+			"D0, P[], (!!seq)::- abc\n",
 		},
 	},
 	{
