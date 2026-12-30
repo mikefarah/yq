@@ -57,7 +57,12 @@ func multiply(preferences multiplyPreferences) func(d *dataTreeNavigator, contex
 		log.Debugf("-           RHS: %v", NodeToString(rhs))
 
 		if rhs.Tag == "!!null" {
-			return lhs.Copy(), nil
+			result := lhs.Copy()
+			if rhs.Value == "" {
+				// The YAML decoder represents a comment-only document as an empty null.
+				result.LeadingContent = leadingContent
+			}
+			return result, nil
 		}
 
 		if (lhs.Kind == MappingNode && rhs.Kind == MappingNode) ||
