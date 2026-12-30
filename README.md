@@ -477,11 +477,11 @@ By default, `--split-exp` rejects existing special-file destinations, including 
 
 **PowerShell quoting issues:**
 ```powershell
-# Use single quotes for expressions
-yq '.a.b[0].c' file.yaml
+# PowerShell 7.3 or later: use single quotes around the expression
+yq '.a.b[0].c = "value"' file.yaml
 
-# Or escape double quotes
-yq ".a.b[0].c = \"value\"" file.yaml
+# Windows PowerShell 5.1: also escape the double quotes
+yq '.a.b[0].c = \"value\"' file.yaml
 ```
 
 ### Getting Help
