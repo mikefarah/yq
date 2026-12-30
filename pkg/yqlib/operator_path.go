@@ -15,6 +15,10 @@ func createPathNodeFor(pathElement interface{}) *CandidateNode {
 }
 
 func getPathArrayFromNode(funcName string, node *CandidateNode) ([]interface{}, error) {
+	node, err := resolveAliasChain(node)
+	if err != nil {
+		return nil, err
+	}
 	if node.Kind != SequenceNode {
 		return nil, fmt.Errorf("%v: expected path array, but got %v instead", funcName, node.Tag)
 	}
@@ -22,6 +26,10 @@ func getPathArrayFromNode(funcName string, node *CandidateNode) ([]interface{}, 
 	path := make([]interface{}, len(node.Content))
 
 	for i, childNode := range node.Content {
+		childNode, err := resolveAliasChain(childNode)
+		if err != nil {
+			return nil, err
+		}
 		switch childNode.Tag {
 		case "!!str":
 			path[i] = childNode.Value
@@ -96,6 +104,97 @@ func setPathOperator(d *dataTreeNavigator, context Context, expressionNode *Expr
 
 	}
 	return context, nil
+}
+
+// GETPATH(pathArray)
+func pathValueOperator(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {
+	log.Debugf("GetPathValue")
+	results := list.New()
+
+	for el := context.MatchingNodes.Front(); el != nil; el = el.Next() {
+		candidate := el.Value.(*CandidateNode)
+
+		paths, err := d.GetMatchingNodes(context.SingleReadonlyChildContext(candidate), expressionNode.RHS)
+		if err != nil {
+			return Context{}, err
+		}
+
+		for pathEl := paths.MatchingNodes.Front(); pathEl != nil; pathEl = pathEl.Next() {
+			path, err := getPathArrayFromNode("GETPATH", pathEl.Value.(*CandidateNode))
+			if err != nil {
+				return Context{}, err
+			}
+
+			// Traversing pads arrays with nulls, even when the context is read only, so look for the node first.
+			match, err := findNodeAtPath(context, candidate, path)
+			if err != nil {
+				return Context{}, err
+			}
+			if match != nil {
+				results.PushBack(match)
+				continue
+			}
+			if context.DontAutoCreate {
+				results.PushBack(createUnattachedNull(candidate))
+				continue
+			}
+
+			// create it, so that it can be assigned to
+			traversal := createTraversalTree(path, traversePreferences{ExactKeyMatch: true}, false)
+			created, err := d.GetMatchingNodes(context.SingleChildContext(candidate), traversal)
+			if err != nil {
+				return Context{}, err
+			}
+			if created.MatchingNodes.Len() == 0 {
+				results.PushBack(createUnattachedNull(candidate))
+			}
+			results.PushBackList(created.MatchingNodes)
+		}
+	}
+	return context.ChildContext(results), nil
+}
+
+// findNodeAtPath returns nil when there is nothing at the path
+func findNodeAtPath(context Context, node *CandidateNode, path []interface{}) (*CandidateNode, error) {
+	var err error
+	for _, pathElement := range path {
+		node, err = resolveAliasChain(node)
+		if err != nil {
+			return nil, err
+		}
+
+		switch node.Kind {
+		case MappingNode:
+			key := createStringScalarNode(fmt.Sprintf("%v", pathElement))
+			matches, err := traverseMap(context, node, key, traversePreferences{ExactKeyMatch: true, DontAutoCreate: true}, false)
+			if err != nil {
+				return nil, err
+			}
+			if matches.Len() == 0 {
+				return nil, nil
+			}
+			node = matches.Front().Value.(*CandidateNode)
+		case SequenceNode:
+			index, err := parseInt(fmt.Sprintf("%v", pathElement))
+			if err != nil {
+				return nil, fmt.Errorf("GETPATH: cannot index array with '%v'", pathElement)
+			}
+			if index < -len(node.Content) {
+				// as with .[index], so that assigning to it is not silently ignored
+				return nil, fmt.Errorf("GETPATH: index [%v] out of range, array size is %v", index, len(node.Content))
+			}
+			if index < 0 {
+				index += len(node.Content)
+			}
+			if index >= len(node.Content) {
+				return nil, nil
+			}
+			node = node.Content[index]
+		default:
+			return nil, nil
+		}
+	}
+	return node, nil
 }
 
 func delPathsOperator(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {

@@ -6,3 +6,4 @@ You can get the key/index of matching nodes by using the `path` operator to retu
 
 Use `setpath` to set a value to the path array returned by `path`, and similarly `delpaths` for an array of path arrays.
 
+Use `getpath` to get the value at a path array. Unlike traversing, wildcards aren't matched, and you get `null` if there is nothing there. A negative index from before the start of an array is an error, as it is for `.[-5]`.

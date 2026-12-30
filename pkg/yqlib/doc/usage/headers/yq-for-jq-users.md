@@ -40,15 +40,11 @@ When the output is JSON (the default for `.json` files) strings are printed with
 | `reduce .[] as $i (0; . + $i)` | `.[] as $i ireduce (0; . + $i)` |
 | `{id: .id}` | `{"id": .id}` |
 | `{id, tag}` | `pick(["id", "tag"])` |
-| `first`, `last` | `.[0]`, `.[-1]` |
+| `first(.[] \| select(f))`, `last(.[] \| select(f))` | `first(f)`, `last(f)` |
 | `limit(2; .[])` | `.[:2] \| .[]` |
-| `add` (numbers) | `.[] as $i ireduce (0; . + $i)` |
 | `any(f)`, `all(f)` | `any_c(f)`, `all_c(f)` |
-| `min_by(f)`, `max_by(f)` | `sort_by(f) \| .[0]`, `sort_by(f) \| .[-1]` |
 | `.a // empty` | `.a \| select(.)` |
-| `gsub("a"; "b")` | `sub("a", "b")` (always replaces every match) |
-| `ltrimstr("a")` | `sub("^a", "")` |
-| `ascii_downcase`, `ascii_upcase` | `downcase`, `upcase` |
+| `gsub("a"; "b")` | `gsub("a"; "b")` or `sub("a"; "b")` (`sub` also replaces every match) |
 | `tojson` | `to_json(0)` |
 | `type == "string"` | `tag == "!!str"` |
 | `$ENV.HOME`, `env.HOME` | `strenv(HOME)` |

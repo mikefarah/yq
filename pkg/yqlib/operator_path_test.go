@@ -382,6 +382,178 @@ var pathOperatorScenarios = []expressionScenario{
 		expression:     `delpaths(["a", 0])`,
 		expectedError:  "DELPATHS: expected entry [0] to be a sequence, but its a !!str. Note that delpaths takes an array of path arrays, e.g. [[\"a\", \"b\"]]",
 	},
+	{
+		description: "Get the value at a path",
+		document:    `{a: {b: [cat, frog]}}`,
+		expression:  `getpath(["a", "b", 1])`,
+		expected: []string{
+			"D0, P[a b 1], (!!str)::frog\n",
+		},
+	},
+	{
+		description: "Get the value at a path that does not exist",
+		document:    `{a: {b: cat}}`,
+		expression:  `getpath(["a", "x", "y"])`,
+		expected: []string{
+			"D0, P[a x y], (!!null)::null\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: {b: cat}}`,
+		expression: `(getpath(["a", "x"])) = "dog"`,
+		expected: []string{
+			"D0, P[], (!!map)::{a: {b: cat, x: dog}}\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: 1}`,
+		expression: `getpath([]) | .a`,
+		expected: []string{
+			"D0, P[a], (!!int)::1\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: 1, b: 2}`,
+		expression: `getpath(["a"], ["b"])`,
+		expected: []string{
+			"D0, P[a], (!!int)::1\n",
+			"D0, P[b], (!!int)::2\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{cat: 1, c*: 2}`,
+		expression: `getpath(["c*"])`,
+		expected: []string{
+			"D0, P[c*], (!!int)::2\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: 1}`,
+		expression: `getpath(["a", "b"])`,
+		expected: []string{
+			"D0, P[], (!!null)::null\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: {b: 1}}`,
+		expression: `getpath(["a"]).b`,
+		expected: []string{
+			"D0, P[a b], (!!int)::1\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: {c: 1}}`,
+		expression: `select(getpath(["a", "b"]) == null) | .a`,
+		expected: []string{
+			"D0, P[a], (!!map)::{c: 1}\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `[{p: [x], x: 1}, {p: [y], y: 2}]`,
+		expression: `.[] | getpath(.p)`,
+		expected: []string{
+			"D0, P[0 x], (!!int)::1\n",
+			"D0, P[1 y], (!!int)::2\n",
+		},
+	},
+	{
+		skipDoc:       true,
+		document:      `{a: 1}`,
+		expression:    `getpath("a")`,
+		expectedError: `GETPATH: expected path array, but got !!str instead`,
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: {b: 1}, c: 2}`,
+		expression: `del(.a | getpath(["missing"]))`,
+		expected: []string{
+			"D0, P[], (!!map)::{a: {b: 1}, c: 2}\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: {b: 1}, c: 2}`,
+		expression: `del(getpath(["a", "b"]))`,
+		expected: []string{
+			"D0, P[], (!!map)::{a: {}, c: 2}\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: [1]}`,
+		expression: `select(getpath(["a", 3]) == null)`,
+		expected: []string{
+			"D0, P[], (!!map)::{a: [1]}\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: [1]}`,
+		expression: `select(getpath(["a", 999999999]) == null)`,
+		expected: []string{
+			"D0, P[], (!!map)::{a: [1]}\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: [1, 2]}`,
+		expression: `getpath(["a", -1])`,
+		expected: []string{
+			"D0, P[a 1], (!!int)::2\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: [1]}`,
+		expression: `(getpath(["a", 1])) = 2`,
+		expected: []string{
+			"D0, P[], (!!map)::{a: [1, 2]}\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: &a {x: 1}, b: *a}`,
+		expression: `getpath(["b", "x"])`,
+		expected: []string{
+			"D0, P[a x], (!!int)::1\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: &a {x: 1}, b: {x: 1}}`,
+		expression: `getpath(["b", "x"])`,
+		expected: []string{
+			"D0, P[b x], (!!int)::1\n",
+		},
+	},
+	{
+		skipDoc:       true,
+		document:      `{a: [1]}`,
+		expression:    `getpath(["a", "x"])`,
+		expectedError: `GETPATH: cannot index array with 'x'`,
+	},
+	{
+		skipDoc:       true,
+		document:      "{a: [1]}",
+		expression:    `(getpath(["a", -5])) = 9`,
+		expectedError: `GETPATH: index [-5] out of range, array size is 1`,
+	},
+	{
+		skipDoc:    true,
+		document:   "{k: &k x, p: &p [*k], items: [{path: *p, x: 1}]}",
+		expression: `.items[] | getpath(.path)`,
+		expected: []string{
+			"D0, P[items 0 x], (!!int)::1\n",
+		},
+	},
 }
 
 func TestPathOperatorsScenarios(t *testing.T) {

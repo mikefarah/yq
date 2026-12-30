@@ -548,6 +548,187 @@ var addOperatorScenarios = []expressionScenario{
 		expression:    `.a + 1`,
 		expectedError: "9223372036854775807 + 1 overflows int64",
 	},
+	{
+		description: "Add up all the elements of an array",
+		document:    `[1, 2, 3]`,
+		expression:  `add`,
+		expected: []string{
+			"D0, P[], (!!int)::6\n",
+		},
+	},
+	{
+		description:    "Add up strings, arrays and maps",
+		subdescription: "Each type is added in the same way as it is with `+`. For a map, it is the values that are added.",
+		document:       `{a: [cat, " ", dog], b: [[1], [2, 3]], c: [{x: 1, y: 2}, {y: 3}], d: {x: 1, y: 2}}`,
+		expression:     `.[] |= add`,
+		expected: []string{
+			"D0, P[], (!!map)::{a: cat dog, b: [1, 2, 3], c: {x: 1, y: 3}, d: 3}\n",
+		},
+	},
+	{
+		description:    "Adding up nulls and empty arrays",
+		subdescription: "Nulls are ignored, and there is nothing to add in an empty array.",
+		document:       `[[1, null, 2], []]`,
+		expression:     `map(add)`,
+		expected: []string{
+			"D0, P[], (!!seq)::[3, null]\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: [[1], [2]]}`,
+		expression: `(.a | add), .a`,
+		expected: []string{
+			"D0, P[a], (!!seq)::[1, 2]\n",
+			"D0, P[a], (!!seq)::[[1], [2]]\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `[a, 1, true]`,
+		expression: `add`,
+		expected: []string{
+			"D0, P[], (!!str)::a1true\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `[12, a]`,
+		expression: `add`,
+		expected: []string{
+			"D0, P[], (!!str)::12a\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `[1, 2.5]`,
+		expression: `add`,
+		expected: []string{
+			"D0, P[], (!!float)::3.5\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `[0x1, 2]`,
+		expression: `add`,
+		expected: []string{
+			"D0, P[], (!!int)::0x3\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `[{a: 1}, {b: 2, a: 5, 1: w}, {1: x, "1": y}]`,
+		expression: `add`,
+		expected: []string{
+			"D0, P[], (!!map)::{a: 5, b: 2, 1: x, \"1\": y}\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `[{? {a: 1} : 1, ? [b] : 1}, {? {a: 1} : 2}]`,
+		expression: `add`,
+		expected: []string{
+			"D0, P[], (!!map)::{? {a: 1} : 2, ? [b] : 1}\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: &a [1], b: [*a, [2]]}`,
+		expression: `.b | add`,
+		expected: []string{
+			"D0, P[b], (!!seq)::[1, 2]\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: &a [1, 2], b: *a}`,
+		expression: `.b | add`,
+		expected: []string{
+			"D0, P[b], (!!int)::3\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: [{x: 1}]}`,
+		expression: `.a | add.x`,
+		expected: []string{
+			"D0, P[a x], (!!int)::1\n",
+		},
+	},
+	{
+		skipDoc:      true,
+		skipForGoccy: true,
+		document:     "a: [1, 2] # total\n",
+		expression:   `.a |= add`,
+		expected: []string{
+			"D0, P[], (!!map)::a: 3 # total\n",
+		},
+	},
+	{
+		skipDoc:      true,
+		skipForGoccy: true,
+		document:     "- 1 # one\n- 2 # two\n",
+		expression:   `add`,
+		expected: []string{
+			"D0, P[], (!!int)::3\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `["2024-01-01", 24h]`,
+		expression: `with_dtf("2006-01-02"; add)`,
+		expected: []string{
+			"D0, P[], (!!str)::2024-01-02\n",
+		},
+	},
+	{
+		skipDoc:       true,
+		document:      `[{a: 1}, 2]`,
+		expression:    `add`,
+		expectedError: `!!int ([1]) cannot be added to a !!map ([0])`,
+	},
+	{
+		skipDoc:       true,
+		document:      `[a, [b]]`,
+		expression:    `add`,
+		expectedError: `!!seq ([1]) cannot be added to a !!str ([0])`,
+	},
+	{
+		skipDoc:       true,
+		document:      `[9223372036854775807, 1]`,
+		expression:    `add`,
+		expectedError: `9223372036854775807 + 1 overflows int64`,
+	},
+	{
+		skipDoc:       true,
+		document:      `cat`,
+		expression:    `add`,
+		expectedError: `cannot add the elements of !!str, can only operate on arrays and maps`,
+	},
+	{
+		skipDoc:       true,
+		document:      `{a: null}`,
+		expression:    `.a | add`,
+		expectedError: `cannot add the elements of !!null, can only operate on arrays and maps`,
+	},
+	{
+		skipDoc:    true,
+		document:   `{x: &x {a: 1}, y: &y {b: 2}, l: [{<<: *x, <<: *y, c: 1}, {c: 2, d: 3}]}`,
+		expression: `.l | add`,
+		expected: []string{
+			"D0, P[l], (!!map)::{<<: *x, <<: *y, c: 2, d: 3}\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   "[1, 2]\n---\n[3, 4]\n---\n[]\n",
+		expression: `add`,
+		expected: []string{
+			"D0, P[], (!!int)::3\n",
+			"D1, P[], (!!int)::7\n",
+			"D2, P[], (!!null)::null\n",
+		},
+	},
 }
 
 func TestAddOperatorScenarios(t *testing.T) {

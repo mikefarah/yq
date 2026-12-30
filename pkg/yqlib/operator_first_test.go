@@ -176,6 +176,150 @@ var firstOperatorScenarios = []expressionScenario{
 		expression:  `first`,
 		expected:    []string{},
 	},
+	{
+		description: "First element after a pipe",
+		document:    `{a: [cat, dog]}`,
+		expression:  `.a | first`,
+		expected: []string{
+			"D0, P[a 0], (!!str)::cat\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: [cat, dog], b: 3}`,
+		expression: `[.a | first, .b]`,
+		expected: []string{
+			"D0, P[], (!!seq)::- cat\n- 3\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: [cat, dog], b: 3}`,
+		expression: `[.b, (.a | first)]`,
+		expected: []string{
+			"D0, P[], (!!seq)::- 3\n- cat\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: [{b: 1}, {b: 2}]}`,
+		expression: `.a | first | .b`,
+		expected: []string{
+			"D0, P[a 0 b], (!!int)::1\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: [{b: 1}, {b: 2}]}`,
+		expression: `.a | first.b`,
+		expected: []string{
+			"D0, P[a 0 b], (!!int)::1\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: [cat, dog]}`,
+		expression: `.a | first()`,
+		expected: []string{
+			"D0, P[a 0], (!!str)::cat\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: [3, 1]}`,
+		expression: `.a | first + 1`,
+		expected: []string{
+			"D0, P[a 0], (!!int)::4\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: [3, 1]}`,
+		expression: `.a | first == 3`,
+		expected: []string{
+			"D0, P[a 0], (!!bool)::true\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: [3, 1]}`,
+		expression: `if .a | first == 3 then "yes" else "no" end`,
+		expected: []string{
+			"D0, P[], (!!str)::yes\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: &a [3, 1], b: *a}`,
+		expression: `.b | first`,
+		expected: []string{
+			"D0, P[a 0], (!!int)::3\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `[[1, 2], [3]]`,
+		expression: `map(first)`,
+		expected: []string{
+			"D0, P[], (!!seq)::[1, 3]\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `[10, 11]`,
+		expression: `1 as $x | first $x`,
+		expected: []string{
+			"D0, P[0], (!!int)::10\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `[false, true]`,
+		expression: `first .`,
+		expected: []string{
+			"D0, P[1], (!!bool)::true\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{first: cat}`,
+		expression: `.first`,
+		expected: []string{
+			"D0, P[first], (!!str)::cat\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `[{a: dog}, {a: cat}]`,
+		expression: `first select(.a == "cat")`,
+		expected: []string{
+			"D0, P[1], (!!map)::{a: cat}\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{x: [{a: dog}, {a: cat}]}`,
+		expression: `.x | first select(.a == "cat")`,
+		expected: []string{
+			"D0, P[x 1], (!!map)::{a: cat}\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   "[{b: 1}, {a: 2}]",
+		expression: `first(.a == null)`,
+		expected: []string{
+			"D0, P[0], (!!map)::{b: 1}\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   "{a: null, c: null}",
+		expression: `.c = (.a | first(.b))`,
+		expected: []string{
+			"D0, P[], (!!map)::{a: null, c: null}\n",
+		},
+	},
 }
 
 func TestFirstOperatorScenarios(t *testing.T) {

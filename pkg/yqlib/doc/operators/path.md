@@ -6,6 +6,7 @@ You can get the key/index of matching nodes by using the `path` operator to retu
 
 Use `setpath` to set a value to the path array returned by `path`, and similarly `delpaths` for an array of path arrays.
 
+Use `getpath` to get the value at a path array. Unlike traversing, wildcards aren't matched, and you get `null` if there is nothing there. A negative index from before the start of an array is an error, as it is for `.[-5]`.
 
 ## Map path
 Given a sample.yml file of:
@@ -231,5 +232,37 @@ yq 'delpaths(["a", 0])' sample.yml
 will output
 ```bash
 Error: DELPATHS: expected entry [0] to be a sequence, but its a !!str. Note that delpaths takes an array of path arrays, e.g. [["a", "b"]]
+```
+
+## Get the value at a path
+Given a sample.yml file of:
+```yaml
+a:
+  b:
+    - cat
+    - frog
+```
+then
+```bash
+yq 'getpath(["a", "b", 1])' sample.yml
+```
+will output
+```yaml
+frog
+```
+
+## Get the value at a path that does not exist
+Given a sample.yml file of:
+```yaml
+a:
+  b: cat
+```
+then
+```bash
+yq 'getpath(["a", "x", "y"])' sample.yml
+```
+will output
+```yaml
+null
 ```
 

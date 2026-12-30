@@ -1,6 +1,7 @@
 package yqlib
 
 import (
+	"math"
 	"strconv"
 	"strings"
 
@@ -26,7 +27,7 @@ var participleYqRules = []*participleYqRule{
 	{"RecursiveDecent", `\.\.`, recursiveDecentOpToken(false), 0},
 
 	{"GetVariable", `\$[a-zA-Z_\-0-9]+`, getVariableOpToken(), 0},
-	{"AssignAsVariable", `as`, opTokenWithPrefs(assignVariableOpType, nil, assignVarPreferences{}), 0},
+	{"AssignAsVariable", `as\b`, opTokenWithPrefs(assignVariableOpType, nil, assignVarPreferences{}), 0},
 	{"AssignRefVariable", `ref`, opTokenWithPrefs(assignVariableOpType, nil, assignVarPreferences{IsReference: true}), 0},
 
 	{"CreateMap", `:\s*`, opToken(createMapOpType), 0},
@@ -117,15 +118,19 @@ var participleYqRules = []*participleYqRule{
 
 	simpleOp("join", joinStringOpType),
 	simpleOp("sub", subStringOpType),
+	{"GlobalSub", `gsub`, opToken(subStringOpType), 0},
 	simpleOp("match", matchOpType),
 	simpleOp("capture", captureOpType),
 	simpleOp("test", testOpType),
 	simpleOp("startswith", startsWithOpType),
 	simpleOp("endswith", endsWithOpType),
+	{"TrimPrefix", `ltrimstr`, opTokenWithPrefs(trimAffixOpType, nil, trimAffixPreferences{Name: "ltrimstr", Trim: strings.TrimPrefix}), 0},
+	{"TrimSuffix", `rtrimstr`, opTokenWithPrefs(trimAffixOpType, nil, trimAffixPreferences{Name: "rtrimstr", Trim: strings.TrimSuffix}), 0},
 
 	simpleOp("sort_?by", sortByOpType),
 	simpleOp("sort", sortOpType),
-	simpleOp("first", firstOpType),
+	{"First", `first`, opTokenWithPrefs(firstOpType, nil, firstOrLastPreferences{}), 0},
+	{"Last", `last`, opTokenWithPrefs(firstOpType, nil, firstOrLastPreferences{Last: true}), 0},
 
 	simpleOp("reverse", reverseOpType),
 
@@ -150,6 +155,7 @@ var participleYqRules = []*participleYqRule{
 	simpleOp("file_?index|fileIndex|fi", getFileIndexOpType),
 	simpleOp("path", getPathOpType),
 	simpleOp("set_?path", setPathOpType),
+	{"PathValue", `get_?path`, opToken(pathValueOpType), 0},
 	simpleOp("del_?paths", delPathsOpType),
 
 	simpleOp("to_?entries|toEntries", toEntriesOpType),
@@ -186,6 +192,12 @@ var participleYqRules = []*participleYqRule{
 	simpleOp("trim", trimOpType),
 	simpleOp("to_?string", toStringOpType),
 
+	{"AddElements", `add`, opToken(addElementsOpType), 0},
+	{"Floor", `floor`, opTokenWithPrefs(roundOpType, nil, roundPreferences{Name: "floor", Round: math.Floor}), 0},
+	{"Ceil", `ceil`, opTokenWithPrefs(roundOpType, nil, roundPreferences{Name: "ceil", Round: math.Ceil}), 0},
+	{"Round", `round`, opTokenWithPrefs(roundOpType, nil, roundPreferences{Name: "round", Round: math.Round}), 0},
+	{"Abs", `abs`, opToken(absOpType), 0},
+
 	{"HexValue", `0[xX][0-9A-Fa-f]+`, hexValue(), 0},
 	{"FloatValueScientific", `-?[1-9](\.\d+)?[Ee][-+]?\d+`, floatValue(), 0},
 	{"FloatValue", `-?\d+(\.\d+)`, floatValue(), 0},
@@ -214,6 +226,8 @@ var participleYqRules = []*participleYqRule{
 	{"GreaterThan", `\s*>\s*`, opTokenWithPrefs(compareOpType, nil, compareTypePref{OrEqual: false, Greater: true}), 0},
 	{"LessThan", `\s*<\s*`, opTokenWithPrefs(compareOpType, nil, compareTypePref{OrEqual: false, Greater: false}), 0},
 
+	{"MinBy", `min_?by`, opTokenWithPrefs(minOrMaxByOpType, nil, minOrMaxByPreferences{}), 0},
+	{"MaxBy", `max_?by`, opTokenWithPrefs(minOrMaxByOpType, nil, minOrMaxByPreferences{Max: true}), 0},
 	simpleOp("min", minOpType),
 	simpleOp("max", maxOpType),
 

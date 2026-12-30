@@ -322,6 +322,136 @@ var stringsOperatorScenarios = []expressionScenario{
 		expectedError: "endswith requires a string argument",
 	},
 	{
+		description:    "Remove from the start of a string",
+		subdescription: "Removes the given string once, if the string starts with it.",
+		document:       `[v1.2, vv2, "3"]`,
+		expression:     `.[] | ltrimstr("v")`,
+		expected: []string{
+			"D0, P[0], (!!str)::1.2\n",
+			"D0, P[1], (!!str)::v2\n",
+			"D0, P[2], (!!str)::3\n",
+		},
+	},
+	{
+		description:    "Remove from the end of a string",
+		subdescription: "Removes the given string once, if the string ends with it.",
+		document:       `[cat.txt, dog.txt.bak]`,
+		expression:     `.[] |= rtrimstr(".txt")`,
+		expected: []string{
+			"D0, P[], (!!seq)::[cat, dog.txt.bak]\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `[{a: 1}, {a: null}]`,
+		expression: `.[] | (.a | ltrimstr("1"))`,
+		expected: []string{
+			"D0, P[0 a], (!!int)::1\n",
+			"D0, P[1 a], (!!null)::null\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `[cat, dog]`,
+		expression: `.[] | ltrimstr(.) | length`,
+		expected: []string{
+			"D0, P[0], (!!int)::0\n",
+			"D0, P[1], (!!int)::0\n",
+		},
+	},
+	{
+		skipDoc:       true,
+		expression:    `"cat" | ltrimstr(1)`,
+		expectedError: `ltrimstr requires a string argument, received !!int`,
+	},
+	{
+		skipDoc:       true,
+		expression:    `"cat" | rtrimstr(.[])`,
+		expectedError: `rtrimstr requires a string argument`,
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: abcab}`,
+		expression: `.a | gsub("(a)(b)?"; "${1}-")`,
+		expected: []string{
+			"D0, P[a], (!!str)::a-ca-\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: CAT, b: dog}`,
+		expression: `.a |= ascii_downcase | .b |= ascii_upcase`,
+		expected: []string{
+			"D0, P[], (!!map)::{a: cat, b: DOG}\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		expression: `"CAT" as$x | $x | asciidowncase`,
+		expected: []string{
+			"D0, P[], (!!str)::cat\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: &ver v1.2, b: *ver}`,
+		expression: `.b |= ltrimstr("v")`,
+		expected: []string{
+			"D0, P[], (!!map)::{a: &ver v1.2, b: \"1.2\"}\n",
+		},
+	},
+	{
+		skipDoc:       true,
+		document:      `{c: cat}`,
+		expression:    `.c | rtrimstr(.x)`,
+		expectedError: `rtrimstr requires a string argument`,
+	},
+	{
+		skipDoc:    true,
+		document:   `{a: v1.2}`,
+		expression: `.a | rtrimstr("2")`,
+		expected: []string{
+			"D0, P[a], (!!str)::v1.\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   `{v: &vee v, p: *vee, a: v1.2}`,
+		expression: `.p as $p | .a | ltrimstr($p)`,
+		expected: []string{
+			"D0, P[a], (!!str)::1.2\n",
+		},
+	},
+	{
+		skipDoc:       true,
+		document:      `cat`,
+		expression:    `gsub("c"; "b"; "g")`,
+		expectedError: `gsub does not support flags. It always replaces every match, and to ignore case use an expression like gsub("(?i)cat"; "dog")`,
+	},
+	{
+		skipDoc:       true,
+		document:      "cat",
+		expression:    `gsub("c", "b", "i")`,
+		expectedError: `gsub does not support flags. It always replaces every match, and to ignore case use an expression like gsub("(?i)cat"; "dog")`,
+	},
+	{
+		skipDoc:    true,
+		document:   "ab\n---\nac\n",
+		expression: `ltrimstr("a")`,
+		expected: []string{
+			"D0, P[], (!!str)::b\n",
+			"D1, P[], (!!str)::c\n",
+		},
+	},
+	{
+		skipDoc:    true,
+		document:   "cat",
+		expression: `gsub("a", "b")`,
+		expected: []string{
+			"D0, P[], (!!str)::cbt\n",
+		},
+	},
+	{
 		description:    "Test using regex",
 		subdescription: "Like jq's equivalent, this works like match but only returns true/false instead of full match details",
 		document:       `["cat", "dog"]`,

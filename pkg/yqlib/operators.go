@@ -51,6 +51,34 @@ func compoundAssignFunction(d *dataTreeNavigator, context Context, expressionNod
 	return context, nil
 }
 
+// copyAsReplacementWithoutComments also leaves out the anchor
+func copyAsReplacementWithoutComments(candidate *CandidateNode, replacement *CandidateNode) *CandidateNode {
+	result := candidate.CopyAsReplacement(replacement)
+	result.Anchor = ""
+	result.LeadingContent = ""
+	result.HeadComment = ""
+	result.LineComment = ""
+	result.FootComment = ""
+	copyDocumentDetails(candidate, result)
+	return result
+}
+
+// copyDocumentDetails keeps results from different documents apart. Only nodes with
+// a parent can look these up.
+func copyDocumentDetails(from *CandidateNode, to *CandidateNode) {
+	to.SetDocument(from.GetDocument())
+	to.SetFilename(from.GetFilename())
+	to.SetFileIndex(from.GetFileIndex())
+}
+
+// createUnattachedNull is for when there is no matching node. Unlike a replacement, it does not take
+// the place of the candidate in the document, so e.g. deleting it does not delete the candidate.
+func createUnattachedNull(candidate *CandidateNode) *CandidateNode {
+	null := createScalarNode(nil, "null")
+	copyDocumentDetails(candidate, null)
+	return null
+}
+
 func emptyOperator(_ *dataTreeNavigator, context Context, _ *ExpressionNode) (Context, error) {
 	context.MatchingNodes = list.New()
 	return context, nil

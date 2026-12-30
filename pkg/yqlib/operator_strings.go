@@ -244,6 +244,13 @@ func substituteStringOperator(d *dataTreeNavigator, context Context, expressionN
 	//rhs of block = replacement expression
 	block := expressionNode.RHS
 
+	// sub ignores what comes after the regex when there are flags. That is left as it is, but jq users
+	// will expect them to work with gsub.
+	if expressionNode.Operation.StringValue == "gsub" && block.RHS != nil &&
+		(block.RHS.Operation.OperationType == blockOpType || block.RHS.Operation.OperationType == unionOpType) {
+		return Context{}, fmt.Errorf(`gsub does not support flags. It always replaces every match, and to ignore case use an expression like gsub("(?i)cat"; "dog")`)
+	}
+
 	regExStr, replacementText, err := getSubstituteParameters(d, block, context)
 
 	if err != nil {
@@ -518,6 +525,51 @@ func affixOperator(d *dataTreeNavigator, context Context, expressionNode *Expres
 			return Context{}, fmt.Errorf("cannot use %v on %v, can only operate on strings", name, node.Tag)
 		}
 		results.PushBack(createBooleanCandidate(node, hasAffix(node.Value, affix.Value)))
+	}
+
+	return context.ChildContext(results), nil
+}
+
+type trimAffixPreferences struct {
+	Name string
+	Trim func(s, affix string) string
+}
+
+func trimAffixOperator(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {
+	prefs := expressionNode.Operation.Preferences.(trimAffixPreferences)
+	results := list.New()
+
+	for el := context.MatchingNodes.Front(); el != nil; el = el.Next() {
+		candidate := el.Value.(*CandidateNode)
+
+		rhs, err := d.GetMatchingNodes(context.SingleReadonlyChildContext(candidate), expressionNode.RHS)
+		if err != nil {
+			return Context{}, err
+		}
+		if rhs.MatchingNodes.Front() == nil {
+			return Context{}, fmt.Errorf("%v requires a string argument", prefs.Name)
+		}
+		affix, err := resolveAliasChain(rhs.MatchingNodes.Front().Value.(*CandidateNode))
+		if err != nil {
+			return Context{}, err
+		}
+		if affix.guessTagFromCustomType() != "!!str" {
+			return Context{}, fmt.Errorf("%v requires a string argument, received %v", prefs.Name, affix.Tag)
+		}
+
+		node, err := resolveAliasChain(candidate)
+		if err != nil {
+			return Context{}, err
+		}
+		if node.guessTagFromCustomType() != "!!str" {
+			// jq leaves values that aren't strings alone
+			results.PushBack(candidate)
+			continue
+		}
+		result := candidate.CreateReplacement(ScalarNode, node.Tag, prefs.Trim(node.Value, affix.Value))
+		result.Style = node.Style
+		copyDocumentDetails(candidate, result)
+		results.PushBack(result)
 	}
 
 	return context.ChildContext(results), nil

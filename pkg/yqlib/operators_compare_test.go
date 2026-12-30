@@ -1,6 +1,7 @@
 package yqlib
 
 import (
+	"slices"
 	"testing"
 )
 
@@ -413,7 +414,7 @@ func TestMinOperatorScenarios(t *testing.T) {
 	for _, tt := range minOperatorScenarios {
 		testScenario(t, &tt)
 	}
-	documentOperatorScenarios(t, "min", minOperatorScenarios)
+	documentOperatorScenarios(t, "min", slices.Concat(minOperatorScenarios, minByOperatorScenarios))
 }
 
 var maxOperatorScenarios = []expressionScenario{
@@ -445,5 +446,5 @@ func TestMaxOperatorScenarios(t *testing.T) {
 	for _, tt := range maxOperatorScenarios {
 		testScenario(t, &tt)
 	}
-	documentOperatorScenarios(t, "max", maxOperatorScenarios)
+	documentOperatorScenarios(t, "max", slices.Concat(maxOperatorScenarios, maxByOperatorScenarios))
 }
