@@ -7,6 +7,14 @@ import (
 var hasOperatorScenarios = []expressionScenario{
 	{
 		skipDoc:    true,
+		document:   `[a, b]`,
+		expression: `has(0x1)`,
+		expected: []string{
+			"D0, P[], (!!bool)::true\n",
+		},
+	},
+	{
+		skipDoc:    true,
 		document:   `a: hello`,
 		expression: `has("a")`,
 		expected: []string{
