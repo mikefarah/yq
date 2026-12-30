@@ -327,3 +327,51 @@ func TestEvaluateAll_NulSepOutput(t *testing.T) {
 		t.Error("Expected output from evaluateAll with nul separator output")
 	}
 }
+
+func TestEvaluateAll_Quiet(t *testing.T) {
+	tempDir := t.TempDir()
+	yamlFile := filepath.Join(tempDir, "test.yaml")
+	err := os.WriteFile(yamlFile, []byte("name: test\n"), 0600)
+	if err != nil {
+		t.Fatalf("Failed to create test YAML file: %v", err)
+	}
+
+	originalExitStatus := exitStatus
+	originalQuiet := quiet
+	exitStatus = true
+	quiet = true
+	defer func() {
+		exitStatus = originalExitStatus
+		quiet = originalQuiet
+	}()
+
+	cmd := createEvaluateAllCommand()
+	var output bytes.Buffer
+	cmd.SetOut(&output)
+
+	err = evaluateAll(cmd, []string{".name", yamlFile})
+	if err != nil {
+		t.Errorf("Expected no error for a match, got: %v", err)
+	}
+	if output.Len() != 0 {
+		t.Errorf("Expected no output with quiet, got: %q", output.String())
+	}
+	if cmd.SilenceErrors {
+		t.Error("Expected errors not to be silenced when there is a match")
+	}
+
+	cmd = createEvaluateAllCommand()
+	output.Reset()
+	cmd.SetOut(&output)
+
+	err = evaluateAll(cmd, []string{".nonexistent", yamlFile})
+	if err == nil {
+		t.Error("Expected error when no matches found and exit status is enabled")
+	}
+	if output.Len() != 0 {
+		t.Errorf("Expected no output with quiet, got: %q", output.String())
+	}
+	if !cmd.SilenceErrors {
+		t.Error("Expected the 'no matches found' error to be silenced with quiet")
+	}
+}
