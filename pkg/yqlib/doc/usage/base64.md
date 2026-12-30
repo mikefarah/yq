@@ -69,7 +69,8 @@ yq -o=base64 '.' sample.yml
 ```
 will output
 ```
-YSBzcGVjaWFsIHN0cmluZw==```
+YSBzcGVjaWFsIHN0cmluZw==
+```
 
 ## Encode base64: string from document
 Extract a string field and encode it to base64.
@@ -84,5 +85,6 @@ yq -o=base64 '.coolData' sample.yml
 ```
 will output
 ```
-YSBzcGVjaWFsIHN0cmluZw==```
+YSBzcGVjaWFsIHN0cmluZw==
+```
 
