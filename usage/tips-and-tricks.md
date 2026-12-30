@@ -110,11 +110,15 @@ There are a couple of tricks to getting the right string representation, take a 
 
 Powershell has its [own](https://docs.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about\_quoting\_rules?view=powershell-7.1) way of handling quotes:
 
-```bash
-PS > yq -n '.test = ""something""'
-test: something
-PS >
+```powershell
+# PowerShell 7.3 or later: use single quotes around the expression
+yq -n '.test = "something new"'
+
+# Windows PowerShell 5.1: also escape the double quotes
+yq -n '.test = \"something new\"'
 ```
+
+Windows PowerShell 5.1 drops unescaped double quotes when it passes arguments to programs like yq. PowerShell 7.3 changed this, so neither form works in both. Run `$PSVersionTable.PSVersion` to see which version you have.
 
 See [https://github.com/mikefarah/yq/issues/747](https://github.com/mikefarah/yq/issues/747) for more trickery.
 
