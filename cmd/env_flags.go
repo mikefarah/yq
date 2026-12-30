@@ -27,13 +27,13 @@ var flagsOverridingEnv = map[string][]string{
 }
 
 // Variables meant for what yq prints must not damage the files it writes.
-// Updating a file in place also ignores the ones that would change its format
-// or lose some of its contents. Style preferences, such as indent, still apply.
+// Updating a file in place also ignores the ones that would change its format,
+// reorder it or lose some of its contents. Style preferences, such as indent, still apply.
 var (
 	envFlagsIgnoredInFiles = []string{"colors", "debug-node-info", "nul-output"}
 	envFlagsIgnoredInPlace = []string{
 		"input-format", "output-format", "tojson", "ini-key-value-delimiters",
-		"no-doc", "header-preprocess", "unwrapScalar", "lua-globals",
+		"no-doc", "sort-keys", "header-preprocess", "unwrapScalar", "lua-globals",
 		"xml-skip-proc-inst", "xml-skip-directives", "xml-keep-namespace", "xml-raw-token",
 	}
 )

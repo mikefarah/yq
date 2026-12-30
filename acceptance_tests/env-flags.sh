@@ -56,6 +56,8 @@ testGeneralSettings() {
   assertEnvMatchesFlag debug-node-info true .
   input='a: 1\n---\na: 2\n'
   assertEnvMatchesFlag no-doc true .
+  input='b: 1\na: 2\n'
+  assertEnvMatchesFlag sort-keys true .
 }
 
 testNulOutput() {
@@ -344,6 +346,7 @@ flagFor() {
 testInPlaceKeepsFileContents() {
   assertInPlaceIgnores multi.yml '# c\n---\na: 1\n---\nb: 2\n' \
     YQ_NO_DOC=true YQ_FRONT_MATTER=extract YQ_FRONT_MATTER=other YQ_HEADER_PREPROCESS=false
+  assertInPlaceIgnores order.yml 'b: 1\na: 2\n' YQ_SORT_KEYS=true
   assertInPlaceIgnores in.json '{"a":1}\n' YQ_INPUT_FORMAT=json
   assertInPlaceIgnores in.properties 'k = v w\n' YQ_UNWRAP_SCALAR=false
   assertInPlaceIgnores in.ini 'a = b:c\n' YQ_INI_KEY_VALUE_DELIMITERS=:

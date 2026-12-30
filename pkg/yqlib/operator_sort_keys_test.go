@@ -40,6 +40,24 @@ var sortKeysOperatorScenarios = []expressionScenario{
 			"D0, P[], (!!map)::{aParent: {x: [{b: delish, c: yum}, {a: apple, b: ew}], z: donkey}, bParent: {array: [3, 1, 2], c: dog}}\n",
 		},
 	},
+	{
+		description: "Duplicate keys keep their own values",
+		skipDoc:     true,
+		document:    "b: 1\na: 1\na: 2\n",
+		expression:  `sort_keys(.)`,
+		expected: []string{
+			"D0, P[], (!!map)::a: 1\na: 2\nb: 1\n",
+		},
+	},
+	{
+		description: "Keys that are arrays keep their own values",
+		skipDoc:     true,
+		document:    "? [z]\n: 1\n? [y]\n: 2\n",
+		expression:  `sort_keys(.)`,
+		expected: []string{
+			"D0, P[], (!!map)::? [z]\n: 1\n? [y]\n: 2\n",
+		},
+	},
 }
 
 func TestSortKeysOperatorScenarios(t *testing.T) {

@@ -105,7 +105,7 @@ func evaluateSequence(cmd *cobra.Command, args []string) (cmdError error) {
 		return err
 	}
 
-	printer := yqlib.NewPrinter(encoder, printerWriter)
+	printer := configurePrinter(encoder, printerWriter)
 
 	if printNodeInfo {
 		printer = yqlib.NewNodeInfoPrinter(printerWriter)

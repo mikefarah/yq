@@ -21,6 +21,7 @@ var nulSepOutput = false
 var verbose = false
 var version = false
 var prettyPrint = false
+var sortKeys = false
 
 var forceColor = false
 var forceNoColor = false
