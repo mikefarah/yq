@@ -1,23 +1,34 @@
-# Before you begin 
-Not all new PRs will be merged in 
+# Contributing to yq
 
-It's recommended to check with the owner first (e.g. raise an issue) to discuss a new feature before developing, to ensure your hard efforts don't go to waste.
+Thanks for wanting to help out! The best way to do that is to **raise an issue**.
 
-PRs to fix bugs and issues are almost always welcome :pray: please ensure you write tests as well.
+## Pull requests are closed to outside contributors
 
-The following types of PRs will _not_ be accepted:
-- **Significant refactors** take a lot of time to understand and can have all sorts of unintended side effects. If you think there's a better way to do things (that requires significant changes) raise an issue for discussion first :)
-- **Release pipeline PRs** are a security risk - it's too easy for a serious vulnerability to sneak in (either intended or not). If there is a new cool way of releasing things, raise an issue for discussion first - it will need to be gone over with a fine tooth comb.
-- **Version bumps** are handled by dependabot, the bot will auto-raise PRs and they will be regularly merged in. 
-- **New release platforms** At this stage, yq is not going to maintain any other release platforms other than GitHub and Docker - that said, I'm more than happy to put in other community maintained methods in the README for visibility :heart:
+Only collaborators can open pull requests on yq.
 
-## How PRs are triaged
-Due to the overwhelming number of PRs being opened by AI tools, open PRs are now triaged by impact. A weekly workflow counts the distinct users (excluding the PR author, the maintainer and bots) who have commented on or reacted to a PR, or to the issues it links to. PRs reaching 4 or more users are labelled `popular` and flagged for the maintainer's attention.
+Most of the PRs I was getting were written with AI. I use AI to work on yq too, and I know the codebase, so it's quicker and safer for me to make a change myself than to review generated code from someone else. The most useful thing you can give me is a clear description of the problem, rather than the code to fix it.
 
-To help your PR get noticed, link it to the issue it fixes (e.g. `Fixes #123`) and make sure that issue describes the problem clearly so other users can add their support. PRs affecting only a single user may wait a long time for review, or may not be merged.
+This isn't a judgement on anyone who has sent a PR. yq is much better for all the contributions over the years, thank you :heart:
 
-Please don't try to game this. Artificially boosting a PR's popularity (e.g. sock-puppet or duplicate accounts, asking others to react or comment, coordinated campaigns, or reaction/comment farming) is against policy, and users who do so will be banned.
+## How you can help
 
+- **Report bugs** by [raising an issue](https://github.com/mikefarah/yq/issues/new/choose). A small input document, the command you ran, what you got and what you expected are worth more than a patch.
+- **Suggest features** the same way. Tell me what you're trying to do and show an example of the input and output you'd like.
+- **Support existing issues** with a :+1: or a comment about your use case. It helps me work out what to look at first.
+- **Point out mistakes in the docs** by raising an issue with a link to the page.
+- **Ask and answer questions** in [Discussions](https://github.com/mikefarah/yq/discussions).
+
+If you've already worked out the cause of a bug, please put that in the issue, it's a big help. There's no need to include a patch.
+
+Security vulnerabilities should be reported privately, see the [security policy](SECURITY.md).
+
+A few things to know before raising an issue:
+- **Version bumps** are handled by dependabot, so there's no need to raise an issue for those.
+- **New release platforms** At this stage, yq is not going to maintain any other release platforms other than GitHub and Docker - that said, I'm more than happy to put other community maintained methods in the README for visibility :heart:
+
+## Forks
+
+yq is [MIT licensed](LICENSE), so you're welcome to fork it and make your own changes. The rest of this guide covers how to build, test and document them.
 
 # Development
 
@@ -32,10 +43,9 @@ Please don't try to game this. Artificially boosting a PR's popularity (e.g. soc
 
 ## Development Workflow
 
-1. **Write unit tests first** - Changes will not be accepted without corresponding unit tests (see Testing section below)
+1. **Write unit tests first** (see Testing section below)
 2. **Make your code changes**
 3. **Run tests and linting**: `make [local] test` (this runs formatting, linting, security checks, and tests)
-4. **Create your PR** and get kudos! :)
 
 ## Make Commands
 
@@ -140,13 +150,10 @@ Most operator documentation is generated from tests. To update:
    go test -run TestAddOperatorScenarios
    ```
 4. **Verify the generated documentation** in `pkg/yqlib/doc/add.md`
-5. **Create a PR** with your changes
 
 #### For Header-Only Documentation
 
-If documentation exists only in `headers/*.md` files:
-1. **Update the header file directly** (e.g., `pkg/yqlib/doc/operators/headers/add.md`)
-2. **Create a PR** with your changes
+If documentation exists only in `headers/*.md` files, update the header file directly (e.g., `pkg/yqlib/doc/operators/headers/add.md`).
 
 ### Updating Static Documentation
 
@@ -154,7 +161,6 @@ For documentation not in the master branch:
 
 1. **Check the gitbook branch** for additional pages
 2. **Update the `*.md` files** directly
-3. **Create a PR** to the gitbook branch
 
 ### Documentation Best Practices
 
@@ -163,8 +169,6 @@ For documentation not in the master branch:
 - **Include edge cases** and error conditions
 - **Test your documentation changes** by running the specific test
 - **Verify generated output** matches expectations
-
-Note: PRs with small changes (e.g. minor typos) may not be merged (see https://joel.net/how-one-guy-ruined-hacktoberfest2020-drama).
 
 # Troubleshooting
 

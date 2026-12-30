@@ -23,4 +23,4 @@ yq uses [Dependabot](https://docs.github.com/en/code-security/dependabot) to aut
 - Go toolchain version
 - Docker base images
 
-Please **do not** raise pull requests or issues solely to bump dependency or Go versions — Dependabot handles this automatically and the maintainers merge those PRs regularly.
+Please **do not** raise issues solely to bump dependency or Go versions — Dependabot handles this automatically and the maintainers merge those PRs regularly.
