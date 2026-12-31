@@ -86,7 +86,8 @@ func (p *expressionPostFixerImpl) ConvertToPostfix(infixTokens []*token) ([]*Ope
 			if closeTokenMatch[len(closeTokenMatch)-1:] == "?" {
 				prefs.OptionalTraverse = true
 			}
-			result = append(result, &Operation{OperationType: collectOperator})
+			collect := &Operation{OperationType: collectOperator}
+			result = append(result, collect)
 			log.Debugf("put collect onto the result")
 			if opener != openCollect {
 				result = append(result, &Operation{OperationType: shortPipeOpType})
@@ -96,6 +97,8 @@ func (p *expressionPostFixerImpl) ConvertToPostfix(infixTokens []*token) ([]*Ope
 			//traverseArrayCollect is a sneaky op that needs to be included too
 			//when closing a ]
 			if len(opStack) > 0 && opStack[len(opStack)-1].Operation != nil && opStack[len(opStack)-1].Operation.OperationType == traverseArrayOpType {
+				// A missing index in .items[.missing] must still yield an empty index list.
+				collect.Preferences = collectPreferences{indices: true}
 				opStack[len(opStack)-1].Operation.Preferences = prefs
 				opStack, result = popOpToResult(opStack, result)
 			}

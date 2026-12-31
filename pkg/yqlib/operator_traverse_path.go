@@ -62,8 +62,12 @@ func traverse(context Context, matchingNode *CandidateNode, operation *Operation
 		return nil, err
 	}
 
-	if matchingNode.Tag == "!!null" && operation.Value != "[]" && !context.DontAutoCreate {
+	if matchingNode.Tag == "!!null" && operation.Value != "[]" && (!context.DontAutoCreate || context.collectMissing) {
 		log.Debugf("Guessing kind")
+		if context.DontAutoCreate {
+			// Guessing the kind of .a in [.a.b] must leave an existing null intact.
+			matchingNode = matchingNode.Copy()
+		}
 		// we must have added this automatically, lets guess what it should be now
 		switch operation.Value.(type) {
 		case int, int64:
@@ -258,13 +262,21 @@ func traverseMap(context Context, matchingNode *CandidateNode, keyNode *Candidat
 	var newMatches = orderedmap.NewOrderedMap()
 	doTraverseMap(newMatches, matchingNode, keyNode.Value, prefs, splat)
 
-	if !splat && !prefs.DontAutoCreate && !context.DontAutoCreate && newMatches.Len() == 0 {
+	if !splat && !prefs.DontAutoCreate && (!context.DontAutoCreate || context.collectMissing) && newMatches.Len() == 0 {
 		log.Debugf("no matches, creating one for %v", NodeToString(keyNode))
 		//no matches, create one automagically
 		valueNode := matchingNode.CreateChild()
 		valueNode.Kind = ScalarNode
 		valueNode.Tag = "!!null"
 		valueNode.Value = "null"
+
+		if context.DontAutoCreate {
+			results := list.New()
+			if !prefs.DontIncludeMapValues {
+				results.PushBack(valueNode)
+			}
+			return results, nil
+		}
 
 		if len(matchingNode.Content) == 0 {
 			matchingNode.Style = 0

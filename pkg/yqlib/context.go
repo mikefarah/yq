@@ -11,6 +11,7 @@ type Context struct {
 	MatchingNodes  *list.List
 	Variables      map[string]*list.List
 	DontAutoCreate bool
+	collectMissing bool // read-only collects yield null for a missing key without adding it to the input
 	datetimeLayout string
 	arrayPadding   *arrayPaddingBudget   // limits padding across a whole file or evaluation
 	aliasExpansion *aliasExpansionBudget // limits alias expansion across a whole evaluation
@@ -65,7 +66,13 @@ func (n *Context) SetVariable(name string, value *list.List) {
 }
 
 func (n *Context) ChildContext(results *list.List) Context {
-	clone := Context{DontAutoCreate: n.DontAutoCreate, datetimeLayout: n.datetimeLayout, arrayPadding: n.arrayPadding, aliasExpansion: n.aliasExpansion}
+	clone := Context{
+		DontAutoCreate: n.DontAutoCreate,
+		collectMissing: n.collectMissing,
+		datetimeLayout: n.datetimeLayout,
+		arrayPadding:   n.arrayPadding,
+		aliasExpansion: n.aliasExpansion,
+	}
 	clone.Variables = make(map[string]*list.List)
 	for variableKey, originalValueList := range n.Variables {
 
@@ -110,6 +117,8 @@ func (n *Context) Clone() Context {
 func (n *Context) ReadOnlyClone() Context {
 	clone := n.Clone()
 	clone.DontAutoCreate = true
+	// Lookups such as del(.missing) need existing nodes even inside a collect.
+	clone.collectMissing = false
 	return clone
 }
 
