@@ -106,3 +106,20 @@ func TestEvalSymlinksAllowingMissing(t *testing.T) {
 		})
 	}
 }
+
+func TestLinkTargetMayExist(t *testing.T) {
+	workingDirectory := t.TempDir()
+	t.Chdir(workingDirectory)
+	if err := os.WriteFile("file", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"file", "missing"} {
+		link := "to-" + target
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("symbolic links unavailable: %v", err)
+		}
+		if actual := linkTargetMayExist(workingDirectory, link); actual != (target == "file") {
+			t.Errorf("linkTargetMayExist(%q) = %v", link, actual)
+		}
+	}
+}
