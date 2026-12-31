@@ -12,6 +12,8 @@ type Operation struct {
 	// AssignsTypedString is set on assign ops whose rhs is a plain string in the expression the
 	// user gave, rather than one that was computed or that came from data, a variable or eval
 	AssignsTypedString bool
+	// SubstitutesTypedStrings is the same for sub ops, about both the pattern and the replacement
+	SubstitutesTypedStrings bool
 }
 
 type operationType struct {

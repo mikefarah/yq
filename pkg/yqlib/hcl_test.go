@@ -7,11 +7,15 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"math/rand"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/mikefarah/yq/v4/test"
 )
 
@@ -294,6 +298,14 @@ var hclFormatScenarios = []formatScenario{
 		scenarioType:   "roundtrip",
 	},
 	{
+		description:    "Edit: change part of an expression or template",
+		subdescription: "Both arguments of `sub` must be typed in the yq expression.",
+		input:          "region = var.region\nname = \"${var.env}-app\"\nzones = [var.zone_a, \"text\"]",
+		expression:     `.region |= sub("var", "local") | .name |= sub("app", "web") | .zones |= map(sub("zone", "subnet"))`,
+		expected:       "region = local.region\nname = \"${var.env}-web\"\nzones = [var.subnet_a, \"text\"]\n",
+		scenarioType:   "roundtrip",
+	},
+	{
 		description:    "Edit: replace an expression with plain text",
 		subdescription: "Words and numbers in yq quotes are written as text. Leave out the yq quotes to write a number or boolean.",
 		input:          "region = var.region\nversion = var.version\ncount = var.count",
@@ -325,6 +337,22 @@ var hclFormatScenarios = []formatScenario{
 		expression:           `.size = strenv(SIZE) | .name += "-web"`,
 		expected:             "size = \"var.large\"\nname = \"$${var.env}-app-web\"\n",
 		scenarioType:         "roundtrip",
+	},
+	{
+		description:          "Edit: substitutions that are quoted",
+		subdescription:       "The result is text if the pattern or replacement comes from elsewhere, or if the template has an escaped `$${`, as that could be evaluated by mistake.",
+		input:                "size = var.small\nname = \"$${id}-${var.env}-app\"",
+		environmentVariables: map[string]string{"SIZE": "large"},
+		expression:           `.size |= sub("small", strenv(SIZE)) | .name |= sub("app", "web")`,
+		expected:             "size = \"var.large\"\nname = \"$${id}-$${var.env}-web\"\n",
+		scenarioType:         "roundtrip",
+	},
+	{
+		description:  "Edit: map leaves unchanged items alone",
+		input:        "zones = [var.zone_a, \" text \", \"${var.zone_b}\"]",
+		expression:   `.zones |= map(trim)`,
+		expected:     "zones = [var.zone_a, \"text\", \"${var.zone_b}\"]\n",
+		scenarioType: "roundtrip",
 	},
 	{
 		description:    "Edit: new attributes, and replaced text and numbers, are quoted",
@@ -793,11 +821,11 @@ var hclFormatScenarios = []formatScenario{
 		scenarioType: "roundtrip",
 	},
 	{
-		description:  "Roundtrip: modified templates are quoted",
+		description:  "Roundtrip: templates changed by a typed sub stay templates",
 		skipDoc:      true,
 		input:        `x = "a ${b}"`,
 		expression:   `.x |= sub("a"; "z")`,
-		expected:     "x = \"z $${b}\"\n",
+		expected:     "x = \"z ${b}\"\n",
 		scenarioType: "roundtrip",
 	},
 	{
@@ -883,11 +911,11 @@ var hclFormatScenarios = []formatScenario{
 		scenarioType: "roundtrip-unquoted",
 	},
 	{
-		description:  "Roundtrip: values changed before clearing styles are quoted, unless typed over a template",
+		description:  "Roundtrip: values changed before clearing styles are quoted, unless typed or changed by a typed sub",
 		skipDoc:      true,
 		input:        "a = \"x-${b}\"\nc = d\ne = [\"${f}\"]\ng = \"$${h}\"\ni = \"var.i\"",
 		expression:   `.a |= sub("x"; "y") | .c += "(x)" | .e[0] = "${z}" | .g = "${g}" | .i = "var.j" | ... style=""`,
-		expected:     "a = \"y-$${b}\"\nc = \"d(x)\"\ne = [\"${z}\"]\ng = \"$${g}\"\ni = \"var.j\"\n",
+		expected:     "a = \"y-${b}\"\nc = \"d(x)\"\ne = [\"${z}\"]\ng = \"$${g}\"\ni = \"var.j\"\n",
 		scenarioType: "roundtrip",
 	},
 	{
@@ -1101,11 +1129,11 @@ var hclFormatScenarios = []formatScenario{
 		scenarioType: "roundtrip",
 	},
 	{
-		description:  "Roundtrip: modified interpolation only string is quoted",
+		description:  "Roundtrip: interpolation only string changed by a typed sub stays a template",
 		skipDoc:      true,
 		input:        `c = "${var.x}"`,
 		expression:   `.c |= sub("x"; "y")`,
-		expected:     "c = \"$${var.y}\"\n",
+		expected:     "c = \"${var.y}\"\n",
 		scenarioType: "roundtrip",
 	},
 	{
@@ -1584,6 +1612,10 @@ func TestHclUnchangedValuesKeepTheirSource(t *testing.T) {
 		{`(.. | select(tag == "!!str")) |= (@base64 | @base64d)`, "", ""},
 		{`(.region, .name, .l[], .block.k) |= (trim | downcase)`, "", ""},
 		{`.block |= map_values(downcase)`, "", ""},
+		{`.l |= map(sub("a match", ""))`, "", ""},
+		{`.l |= map(trim | downcase)`, "", ""},
+		{`.l |= map(select(true) | to_string)`, "", ""},
+		{`(.. | select(tag == "!!str")) |= (sub("a match", "") | sub("another", ""))`, "", ""},
 		{`.block |= with_entries(.value |= downcase)`, "", ""},
 		{`with(.region; . = sub("a match", ""))`, "", ""},
 		{`.region = (.region | downcase)`, "", ""},
@@ -1628,6 +1660,137 @@ func TestHclUnquotedExpressionsCanMakeAnEscapeLive(t *testing.T) {
 	}
 }
 
+func TestHclTypedSubKeepsExpressions(t *testing.T) {
+	const input = "region = var.region\nname = \"${var.env}-app\"\ncall = f(\"a\", \"file(x)\")\njoin = \"$X{v}-${w}\"\nswallow = \"${var.a}-file(x)}\"\nescaped = \"$${x}-${v}\"\nl = [var.a, \"lit\", \"${c}-lit\"]\nblock {\n  k = upper(var.k)\n}\n"
+	for _, s := range []struct{ expression, from, to string }{
+		{`.region |= sub("region", "zone")`, `var.region`, `var.zone`},
+		{`.region |= sub("^", "1 + ")`, `= var.region`, `= 1 + var.region`},
+		{`.region |= sub("var\\.(\\w+)", "local.$1")`, `var.region`, `local.region`},
+		{`.region |= (sub("zz", "y") | sub("region", "zone") | sub("var", "local"))`, `var.region`, `local.zone`},
+		{`.region |= sub("region", "zone") | .region |= sub("var", "local")`, `var.region`, `local.zone`},
+		{`.region |= sub("region", "zone") | .region |= sub("zone", "region")`, "", ""},
+		{`.region |= sub("region", "zone") | ... style=""`, `var.region`, `var.zone`},
+		{`.region = (.region | sub("region", "zone"))`, `var.region`, `var.zone`},
+		{`with(.block.k; . |= sub("var", "local"))`, `upper(var.k)`, `upper(local.k)`},
+		{`.block |= map_values(sub("var", "local"))`, `upper(var.k)`, `upper(local.k)`},
+		{`.block |= with_entries(.value |= sub("var", "local"))`, `upper(var.k)`, `upper(local.k)`},
+		{`.l |= map(sub("var", "local"))`, `[var.a`, `[local.a`},
+		{`(.. | select(tag == "!!str")) |= sub("[.]k", ".z")`, `var.k`, `var.z`},
+		{`.call |= sub("\"a\"", "var.q")`, `f("a"`, `f(var.q`},
+		{`.name |= sub("app", "web")`, `-app`, `-web`},
+		{`.name |= sub("env", "stage")`, `var.env`, `var.stage`},
+		{`.name |= sub("app", "${var.app}")`, `-app`, `-${var.app}`},
+		{`.name |= sub("-app", "")`, `-app`, ``},
+		{`.name |= sub("app", "say \"hi\"")`, `-app`, `-say \"hi\"`},
+		{`.join |= sub("w", "z")`, `${w}`, `${z}`},
+		{`.join |= sub("X", "Y")`, `$X{`, `$Y{`},
+
+		// clearly text, or not valid
+		{`.region |= sub("var.region", "us-east-1")`, `var.region`, `"us-east-1"`},
+		{`.region |= sub("region", "a # b")`, `var.region`, `"var.a # b"`},
+		{`.region |= sub("region", "a\nb = 1")`, `var.region`, `"var.a\nb = 1"`},
+		{`.name |= sub("}", "")`, `${var.env}-app`, `$${var.env-app`},
+
+		// text in the file would be evaluated
+		{`.join |= sub("X", "")`, `$X{v}-${w}`, `$${v}-$${w}`},
+		{`.join |= sub("(.)X(.)", "$1$2")`, `$X{v}-${w}`, `$${v}-$${w}`},
+		{`.join |= sub("X", "Y") | .join |= sub("Y", "")`, `$X{v}-${w}`, `$${v}-$${w}`},
+		{`.swallow |= sub("}-", " + ")`, `"${var.a}-file(x)}"`, `"$${var.a + file(x)}"`},
+		{`.call |= sub("\"", "")`, `f("a", "file(x)")`, `"f(a, file(x))"`},
+		{`.call |= sub("(.*), \"(.*)\"", "$1, $2")`, `f("a", "file(x)")`, `"f(\"a\", file(x))"`},
+		{`.escaped |= sub("v", "w")`, `$${x}-${v}`, `$${x}-$${w}`},
+
+		// an explicit style still gives text
+		{`.region |= sub("region", "zone") | .region style="double"`, `var.region`, `"var.zone"`},
+		{`.region style="double" | .region |= sub("region", "zone")`, `var.region`, `"var.zone"`},
+	} {
+		t.Run(s.expression, func(t *testing.T) {
+			result, err := processFormatScenario(formatScenario{input: input, expression: s.expression}, NewHclDecoder(), NewHclEncoder(ConfiguredHclPreferences))
+			test.AssertResult(t, nil, err)
+			test.AssertResult(t, strings.Replace(input, s.from, s.to, 1), result)
+		})
+	}
+}
+
+func TestHclTypedSubOnHeredocs(t *testing.T) {
+	for _, s := range []struct{ input, expression, expected string }{
+		{"a = <<EOT\nhi ${v} app\nEOT\n", `.a |= sub("app", "web")`, "a = \"hi ${v} web\\n\"\n"},
+		{"a = <<EOT\n$${x} ${v} app\nEOT\n", `.a |= sub("app", "web")`, "a = \"$${x} $${v} web\\n\"\n"},
+		{"a = \"\\u0024{x} ${v}\"\n", `.a |= sub("v", "w")`, "a = \"$${x} $${w}\"\n"},
+	} {
+		result, err := processFormatScenario(formatScenario{input: s.input, expression: s.expression}, NewHclDecoder(), NewHclEncoder(ConfiguredHclPreferences))
+		test.AssertResult(t, nil, err)
+		test.AssertResultWithContext(t, s.expected, result, s.input)
+	}
+}
+
+// Capital letters are only used in text, and never typed, so they must never be evaluated,
+// however pieces of the file and the replacements are put together.
+func TestHclTypedSubNeverEvaluatesText(t *testing.T) {
+	random := rand.New(rand.NewSource(1)) // #nosec G404 -- repeatable test data
+	pieces := []string{"A", "B", "$", "%", "{", "}", "$${", "%%{", `\"`, `\\`, `\u0024`, "${v}", `${f("A")}`, `${f("$B{v}")}`, "%{ if v }", "%{ endif }", "-"}
+	calls := []string{`f("%v")`, `f("A", "%v")`, `v + g("%v")[0]`}
+	patterns := []string{"A", "B", `\$`, `%`, `\{`, `\}`, `"`, `(.)A(.)`, `(.)B(.)`, `A\}`, `\}-`, `v`, `\\`, `(\$)`, `f\("(.*)"\)`, `-`, `^`, `$`, `(.*)`, ``}
+	replacements := []string{"", "$1", "$1$2", "$2", "{", "$", "${", "%{", "}", `"`, `\`, "w", "${w}", " + ", "$1{", "-"}
+	evaluatesText := func(hclSource []byte) bool {
+		tokens, _ := hclsyntax.LexConfig(hclSource, "", hcl.InitialPos)
+		for _, token := range tokens {
+			if token.Type != hclsyntax.TokenQuotedLit && token.Type != hclsyntax.TokenStringLit && bytes.ContainsAny(token.Bytes, "AB") {
+				return true
+			}
+		}
+		return false
+	}
+	pick := func(from []string) string { return from[random.Intn(len(from))] }
+
+	expressions := 0
+	for range 4000 {
+		text := ""
+		for range 1 + random.Intn(5) {
+			text += pick(pieces)
+		}
+		source := `"` + text + `"`
+		if random.Intn(3) == 0 {
+			source = strings.Replace(pick(calls), "%v", text, 1)
+		}
+		decoder := NewHclDecoder()
+		if evaluatesText([]byte("a = "+source+"\n")) || decoder.Init(strings.NewReader("a = "+source+"\n")) != nil {
+			continue
+		}
+		root, err := decoder.Decode()
+		if err != nil || len(root.Content) != 2 || root.Content[1].RawExpression == nil {
+			continue
+		}
+		steps := source
+		for range 1 + random.Intn(3) {
+			node := root.Content[1]
+			pattern, replacement := regexp.MustCompile(pick(patterns)), pick(replacements)
+			steps += fmt.Sprintf(" | %q -> %q", pattern, replacement)
+			_, _, value := substitute(node.Value, pattern, replacement)
+			raw := substituteInRawExpression(node, pattern, replacement, value)
+			node.Value, node.RawExpression = value, raw
+		}
+		var output bytes.Buffer
+		if err := NewHclEncoder(ConfiguredHclPreferences).Encode(&output, root); err != nil {
+			t.Fatalf("%v: %v", steps, err)
+		}
+		if raw := root.Content[1].RawExpression; raw != nil && raw.Value != raw.edit.original {
+			if _, ok := typedHclExpressionTokens(root.Content[1]); ok {
+				expressions++
+			}
+		}
+		if _, err := processFormatScenario(formatScenario{input: output.String()}, NewHclDecoder(), NewHclEncoder(ConfiguredHclPreferences)); err != nil {
+			t.Fatalf("%v: cannot read back %v: %v", steps, output.String(), err)
+		}
+		if evaluatesText(output.Bytes()) {
+			t.Fatalf("%v: text is evaluated in %v", steps, output.String())
+		}
+	}
+	if expressions < 100 {
+		t.Errorf("only %v results were expressions, so this does not test much", expressions)
+	}
+}
+
 func TestHclSameValueFromOtherHclCopiesItsSource(t *testing.T) {
 	const input = "escaped = \"$${x}\"\ntemplate = \"${x}\"\n"
 	for expression, expected := range map[string]string{
@@ -1645,6 +1808,8 @@ func TestHclOtherStringsReplacingExpressionsAreQuoted(t *testing.T) {
 	setAllowLoadAnyPath(t, true)
 	t.Setenv("EVIL", evil)
 	t.Setenv("EVIL_ASSIGNMENT", `.size = "`+evil+`"`)
+	t.Setenv("EVIL_SUB", `.size |= sub("var.small"; "`+evil+`")`)
+	t.Setenv("PATTERN", "var.small")
 	evilYaml := filepath.Join(t.TempDir(), "evil.yml")
 	test.AssertResult(t, nil, os.WriteFile(evilYaml, []byte("size: "+evil+"\n"), 0600))
 
@@ -1671,7 +1836,18 @@ func TestHclOtherStringsReplacingExpressionsAreQuoted(t *testing.T) {
 		`.size = ({"a": strenv(EVIL)} | .a)`,
 		`.size = (null // strenv(EVIL))`,
 		`.size = ("x", strenv(EVIL))`,
-		`.size |= sub("var.small"; "file(var.secret)")`,
+		`.size |= sub("var.small"; strenv(EVIL))`,
+		`.size |= sub("var.small"; "\(strenv(EVIL))")`,
+		`strenv(EVIL) as $x | .size |= sub("var.small"; $x)`,
+		`.size |= sub("var.small"; load("` + evilYaml + `").size)`,
+		`.size |= sub(strenv(PATTERN); "file(var.secret)")`,
+		`eval(strenv(EVIL_SUB))`,
+		`.size |= (strenv(EVIL) | sub("zz"; "y"))`,
+		`.size |= (sub("var.small"; strenv(EVIL)) | sub("zz"; "y"))`,
+		`.size = "x" | .size |= sub("x"; "file(var.secret)")`,
+		`.size += "x" | .size |= sub("var.smallx"; "file(var.secret)")`,
+		`.size = ([.size, strenv(EVIL)] | map(sub("zz"; "y")) | .[1])`,
+		`.size = ([.size] | map(strenv(EVIL)) | .[0])`,
 		`eval(strenv(EVIL_ASSIGNMENT))`,
 		`"\(eval(strenv(EVIL_ASSIGNMENT)))" as $ignored | .`,
 		`with_entries(select(.key == "size") |= (.value = strenv(EVIL)))`,
@@ -1697,6 +1873,9 @@ func TestHclTypedStringsDoNotChangeOtherFormats(t *testing.T) {
 		{`.size = "var.large"`, "size: var.large\nname: \"${var.env}-app\"\n"},
 		{`.name = "var.large"`, "size: var.small\nname: \"var.large\"\n"},
 		{`.. |= select(tag == "!!str") |= trim`, "size: var.small\nname: \"${var.env}-app\"\n"},
+		{`(.size, .name) |= sub("var", "local")`, "size: local.small\nname: \"${local.env}-app\"\n"},
+		{`.name |= sub("zz", "y")`, "size: var.small\nname: \"${var.env}-app\"\n"},
+		{`map_values(sub("var", "local"))`, "size: local.small\nname: \"${local.env}-app\"\n"},
 		{`.size = "1.10"`, "size: \"1.10\"\nname: \"${var.env}-app\"\n"},
 		{`.size = "var.large" | .name = .size`, "size: var.large\nname: \"var.large\"\n"},
 	} {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/fatih/color"
@@ -487,6 +488,43 @@ func isPlainHclExpression(expression hclsyntax.Expression, includeWords bool) bo
 	return false
 }
 
+// hclEditKeepsText reports whether all of the text (inside quotes, outside interpolations, or in
+// comments) read from HCL is still text after a substitution, so that none of it is evaluated.
+// Escapes are not recorded in the value, so expressions with any that could hide a ${ are refused.
+func hclEditKeepsText(raw *RawExpression) bool {
+	for _, escape := range []string{"$${", "%%{", `\u`, `\U`} {
+		if strings.Contains(raw.Source, escape) || strings.Contains(raw.Value, escape) {
+			return false
+		}
+	}
+	wasText, isText := hclTextBytes(raw.edit.original, raw.Style), hclTextBytes(raw.Value, raw.Style)
+	for i, origin := range raw.edit.origins {
+		if !isText[i] && slices.Contains(wasText[origin.start:origin.end], true) {
+			return false
+		}
+	}
+	return true
+}
+
+// hclTextBytes reports which bytes of an expression, or the inside of a quoted template, are text.
+func hclTextBytes(value string, style Style) []bool {
+	lex := hclsyntax.LexExpression
+	if style&DoubleQuotedStyle != 0 {
+		lex = hclsyntax.LexTemplate
+	}
+	tokens, _ := lex([]byte(value), "", hcl.InitialPos)
+	text := make([]bool, len(value))
+	for _, token := range tokens {
+		switch token.Type {
+		case hclsyntax.TokenQuotedLit, hclsyntax.TokenStringLit, hclsyntax.TokenComment:
+			for i := token.Range.Start.Byte; i < token.Range.End.Byte; i++ {
+				text[i] = true
+			}
+		}
+	}
+	return text
+}
+
 // typedHclExpressionTokens returns the tokens for a string typed in the yq expression to
 // replace an expression or template read from HCL, or false if it is not valid as one or
 // is clearly text.
@@ -495,9 +533,21 @@ func typedHclExpressionTokens(valueNode *CandidateNode) (hclwrite.Tokens, bool) 
 	if raw == nil || !raw.Typed || !raw.matches(valueNode) {
 		return nil, false
 	}
+	if raw.edit != nil {
+		if raw.Value == raw.edit.original {
+			tokens, err := hclExpressionTokens(raw.Source, true)
+			return tokens, err == nil
+		}
+		if !hclEditKeepsText(raw) {
+			return nil, false
+		}
+	}
 	if raw.Style == 0 {
 		if tokens, err := hclExpressionTokens(raw.Value, false); err == nil {
 			return tokens, !isPlainHclText(raw)
+		}
+		if raw.edit != nil {
+			return nil, false
 		}
 	}
 	// a template can also replace a plain expression

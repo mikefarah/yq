@@ -84,6 +84,19 @@ func mapOperator(d *dataTreeNavigator, context Context, expressionNode *Expressi
 			return Context{}, err
 		}
 
+		// items that did not change keep their source expression, as they do when updated in place
+		itemsByKey := make(map[*CandidateNode]*CandidateNode, splatted.MatchingNodes.Len())
+		for childEl := splatted.MatchingNodes.Front(); childEl != nil; childEl = childEl.Next() {
+			child := childEl.Value.(*CandidateNode)
+			itemsByKey[child.Key] = child
+		}
+		for resultEl := result.MatchingNodes.Front(); resultEl != nil; resultEl = resultEl.Next() {
+			mapped := resultEl.Value.(*CandidateNode)
+			if item := itemsByKey[mapped.Key]; mapped.Key != nil && item != nil && item.keepsRawExpression(mapped) {
+				mapped.RawExpression = item.RawExpression
+			}
+		}
+
 		selfExpression := &ExpressionNode{Operation: &Operation{OperationType: selfReferenceOpType}}
 		collected, err := collectTogether(d, result, selfExpression)
 		if err != nil {

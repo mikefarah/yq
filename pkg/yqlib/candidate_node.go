@@ -61,12 +61,18 @@ type RawExpression struct {
 	// Typed is true when Value is instead a string typed in the yq expression to replace Source.
 	// The encoder decides how, and if, it can be written as an expression.
 	Typed bool
+	// edit is set when Value is instead Source changed by substitutions typed in the yq expression
+	edit *rawExpressionEdit
 }
 
 // matches reports whether the node still has the value this describes, and its style is
 // unchanged or has been cleared.
 func (r *RawExpression) matches(n *CandidateNode) bool {
 	return r.Value == n.Value && (r.Style == n.Style || n.Style == 0)
+}
+
+func (r *RawExpression) isEditOf(source *RawExpression) bool {
+	return r.edit != nil && r.Source == source.Source
 }
 
 // hasEscapes reports whether Value is not in Source as is, on its own, in quotes or in a heredoc.
@@ -491,7 +497,7 @@ func (n *CandidateNode) doCopy(cloneContent bool, cloneKey bool) *CandidateNode 
 func (n *CandidateNode) keepsRawExpression(other *CandidateNode) bool {
 	return n.RawExpression != nil && !n.RawExpression.Typed && n.RawExpression.matches(n) &&
 		other.Kind == ScalarNode && other.Tag == "!!str" && other.Value == n.Value &&
-		(other.RawExpression == nil || other.RawExpression.Value != other.Value)
+		(other.RawExpression == nil || other.RawExpression.Value != other.Value || other.RawExpression.isEditOf(n.RawExpression))
 }
 
 // updates this candidate from the given candidate node

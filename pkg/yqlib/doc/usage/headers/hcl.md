@@ -26,6 +26,8 @@ unless it knows that an expression is wanted. The examples below show each case:
 - A string typed in the yq expression that replaces an expression or template is written as one too, if it is valid.
   Plain text is still quoted: numbers, dates, sums, `true`, `false` and `null`, and words, unless the words replace
   something without a `.` (e.g. `type = string`).
+- The same goes for a change made by `sub`, if its arguments are typed in the yq expression and quoted text in the HCL
+  stays text.
 - `--security-allow-unquoted-hcl-expressions` also writes other strings as expressions or templates. Never use it with
   untrusted input.
 

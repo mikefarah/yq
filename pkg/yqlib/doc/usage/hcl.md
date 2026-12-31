@@ -26,6 +26,8 @@ unless it knows that an expression is wanted. The examples below show each case:
 - A string typed in the yq expression that replaces an expression or template is written as one too, if it is valid.
   Plain text is still quoted: numbers, dates, sums, `true`, `false` and `null`, and words, unless the words replace
   something without a `.` (e.g. `type = string`).
+- The same goes for a change made by `sub`, if its arguments are typed in the yq expression and quoted text in the HCL
+  stays text.
 - `--security-allow-unquoted-hcl-expressions` also writes other strings as expressions or templates. Never use it with
   untrusted input.
 
@@ -165,6 +167,26 @@ size = var.small
 name = "${var.env}-app"
 ```
 
+## Edit: change part of an expression or template
+Both arguments of `sub` must be typed in the yq expression.
+
+Given a sample.hcl file of:
+```hcl
+region = var.region
+name = "${var.env}-app"
+zones = [var.zone_a, "text"]
+```
+then
+```bash
+yq '.region |= sub("var", "local") | .name |= sub("app", "web") | .zones |= map(sub("zone", "subnet"))' sample.hcl
+```
+will output
+```hcl
+region = local.region
+name = "${var.env}-web"
+zones = [var.subnet_a, "text"]
+```
+
 ## Edit: replace an expression with plain text
 Words and numbers in yq quotes are written as text. Leave out the yq quotes to write a number or boolean.
 
@@ -239,6 +261,38 @@ will output
 ```hcl
 size = "var.large"
 name = "$${var.env}-app-web"
+```
+
+## Edit: substitutions that are quoted
+The result is text if the pattern or replacement comes from elsewhere, or if the template has an escaped `$${`, as that could be evaluated by mistake.
+
+Given a sample.hcl file of:
+```hcl
+size = var.small
+name = "$${id}-${var.env}-app"
+```
+then
+```bash
+SIZE="large" yq '.size |= sub("small", strenv(SIZE)) | .name |= sub("app", "web")' sample.hcl
+```
+will output
+```hcl
+size = "var.large"
+name = "$${id}-$${var.env}-web"
+```
+
+## Edit: map leaves unchanged items alone
+Given a sample.hcl file of:
+```hcl
+zones = [var.zone_a, " text ", "${var.zone_b}"]
+```
+then
+```bash
+yq '.zones |= map(trim)' sample.hcl
+```
+will output
+```hcl
+zones = [var.zone_a, "text", "${var.zone_b}"]
 ```
 
 ## Edit: new attributes, and replaced text and numbers, are quoted

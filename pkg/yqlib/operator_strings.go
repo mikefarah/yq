@@ -264,6 +264,9 @@ func substituteStringOperator(d *dataTreeNavigator, context Context, expressionN
 		}
 
 		result := node.CreateReplacement(substitute(node.Value, regEx, replacementText))
+		if expressionNode.Operation.SubstitutesTypedStrings {
+			result.RawExpression = substituteInRawExpression(node, regEx, replacementText, result.Value)
+		}
 		results.PushBack(result)
 	}
 

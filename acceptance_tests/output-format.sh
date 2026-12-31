@@ -494,6 +494,22 @@ testHclUnchangedValuesKeepExpressions() {
   done
 }
 
+testHclTypedSubKeepsExpressions() {
+  original=$(printf 'size = var.small\nname = "${var.env}-app"\nl = [var.a, "b"]')
+  expected=$(printf 'size = local.small\nname = "${local.env}-app"\nl = [local.a, "b"]')
+  for command in e ea; do
+    echo "$original" >test.yml
+    result=$(NEW=local ./yq "$command" -p=hcl -o=hcl '.size |= sub("var", strenv(NEW))' test.yml 2>/dev/null)
+    assertContains "$result" 'size = "local.small"'
+
+    assertEquals "$original" "$(./yq "$command" -p=hcl -o=hcl '.l |= map(sub("zzz", "y"))' test.yml 2>&1)"
+
+    ./yq "$command" -i -p=hcl -o=hcl '(.. | select(tag == "!!str")) |= sub("var", "local")' test.yml
+    assertEquals 0 "$?"
+    assertEquals "$expected" "$(cat test.yml)"
+  done
+}
+
 testHclTypedStringsReplaceExpressions() {
   for command in e ea; do
     printf 'size = var.small\n' >test.yml
