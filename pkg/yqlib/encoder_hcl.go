@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/fatih/color"
@@ -490,16 +489,26 @@ func isPlainHclExpression(expression hclsyntax.Expression, includeWords bool) bo
 
 // hclEditKeepsText reports whether all of the text (inside quotes, outside interpolations, or in
 // comments) read from HCL is still text after a substitution, so that none of it is evaluated.
-// Escapes are not recorded in the value, so expressions with any that could hide a ${ are refused.
+// Escapes that could hide a ${ are refused, as the value does not record them, and so are
+// directives, as the value has their source, with its escapes, among text that has none.
 func hclEditKeepsText(raw *RawExpression) bool {
-	for _, escape := range []string{"$${", "%%{", `\u`, `\U`} {
+	for _, escape := range []string{"$${", "%{", `\u`, `\U`} {
 		if strings.Contains(raw.Source, escape) || strings.Contains(raw.Value, escape) {
 			return false
 		}
 	}
-	wasText, isText := hclTextBytes(raw.edit.original, raw.Style), hclTextBytes(raw.Value, raw.Style)
+
+	// count the text before each byte, so that long origins are not searched again and again
+	textBefore := make([]int, len(raw.edit.original)+1)
+	for i, text := range hclTextBytes(raw.edit.original, raw.Style) {
+		textBefore[i+1] = textBefore[i]
+		if text {
+			textBefore[i+1]++
+		}
+	}
+	isText := hclTextBytes(raw.Value, raw.Style)
 	for i, origin := range raw.edit.origins {
-		if !isText[i] && slices.Contains(wasText[origin.start:origin.end], true) {
+		if !isText[i] && textBefore[origin.end] > textBefore[origin.start] {
 			return false
 		}
 	}

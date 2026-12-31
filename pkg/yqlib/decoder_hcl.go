@@ -364,31 +364,25 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode 
 		var parts []string
 		stringLiteral := true
 		for _, p := range e.Parts {
-			switch lp := p.(type) {
-			case *hclsyntax.LiteralValueExpr:
-				if lp.Val.Type().Equals(cty.String) {
-					parts = append(parts, lp.Val.AsString())
+			if lp, ok := p.(*hclsyntax.LiteralValueExpr); ok && lp.Val.Type().Equals(cty.String) {
+				parts = append(parts, lp.Val.AsString())
+				continue
+			}
+			stringLiteral = false
+			// Anything else, including constants such as ${5} - reconstruct with ${} wrapper
+			r := p.Range()
+			start := r.Start.Byte
+			end := r.End.Byte
+			if start >= 0 && end >= start && end <= len(src) {
+				exprText := string(src[start:end])
+				if strings.HasPrefix(exprText, "%{") {
+					// template directives (e.g. %{ if }) cover their own source
+					parts = append(parts, exprText)
 				} else {
-					stringLiteral = false
-					parts = append(parts, lp.Val.GoString())
+					parts = append(parts, "${"+exprText+"}")
 				}
-			default:
-				stringLiteral = false
-				// Non-literal expression - reconstruct with ${} wrapper
-				r := p.Range()
-				start := r.Start.Byte
-				end := r.End.Byte
-				if start >= 0 && end >= start && end <= len(src) {
-					exprText := string(src[start:end])
-					if strings.HasPrefix(exprText, "%{") {
-						// template directives (e.g. %{ if }) cover their own source
-						parts = append(parts, exprText)
-					} else {
-						parts = append(parts, "${"+exprText+"}")
-					}
-				} else {
-					parts = append(parts, fmt.Sprintf("${%v}", p))
-				}
+			} else {
+				parts = append(parts, fmt.Sprintf("${%v}", p))
 			}
 		}
 		combined := strings.Join(parts, "")

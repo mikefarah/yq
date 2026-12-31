@@ -22,7 +22,8 @@ stops runaway loops: a file with few iterations can still create very large valu
 
 Tools such as Terraform evaluate HCL expressions, so yq writes strings as quoted text, with `${` and `%{` escaped,
 unless it knows that an expression is wanted. The examples below show each case:
-- Expressions and templates read from HCL are written back as they were, unless an operator changes their value.
+- Expressions and templates read from HCL are written back as they were, unless an operator changes their value. This
+  includes those from other HCL files (e.g. with `eval-all`), so those files must be trusted too.
 - A string typed in the yq expression that replaces an expression or template is written as one too, if it is valid.
   Plain text is still quoted: numbers, dates, sums, `true`, `false` and `null`, and words, unless the words replace
   something without a `.` (e.g. `type = string`).
@@ -208,7 +209,7 @@ count = 5
 ```
 
 ## Edit: replace an expression with text that looks like a reference
-Text such as `t3.large` cannot be told apart from a reference, so set its style to keep it as text.
+Text such as `t3.large`, `app.example.com` or `ghcr.io/foo/bar` cannot be told apart from a reference, so set its style to keep it as text.
 
 Given a sample.hcl file of:
 ```hcl
@@ -279,6 +280,43 @@ will output
 ```hcl
 size = "var.large"
 name = "$${id}-$${var.env}-web"
+```
+
+## Edit: heredocs, split expressions, comments, directives and constants
+A heredoc that changes becomes a one-line template. Expressions with comments, those split over lines without brackets around them, and templates with `%{...}` directives are quoted if they change. Constant expressions are always written as their value.
+
+Given a sample.hcl file of:
+```hcl
+doc = <<EOT
+Hello ${var.a}
+EOT
+any = [
+  var.a
+    || var.b
+]
+call = max(
+  var.a,
+  var.b
+)
+note = max(var.a, /* or */ 1)
+if = "%{ if var.a }yes%{ endif }"
+ttl = 60 * 60
+```
+then
+```bash
+yq '(.doc, .any[], .call, .note, .if) |= sub("var.a", "var.c")' sample.hcl
+```
+will output
+```hcl
+doc = "Hello ${var.c}\n"
+any = ["var.c\n    || var.b"]
+call = max(
+  var.c,
+  var.b
+)
+note = "max(var.c, /* or */ 1)"
+if = "%%{ if var.c }yes%%{ endif }"
+ttl = 3600
 ```
 
 ## Edit: map leaves unchanged items alone

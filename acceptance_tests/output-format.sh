@@ -494,6 +494,13 @@ testHclUnchangedValuesKeepExpressions() {
   done
 }
 
+testHclExpressionsFromOtherHclFilesAreKept() {
+  printf 'size = var.small\nname = "a"\n' >test.yml
+  printf 'size = var.other\n' >test-other.yml
+  result=$(./yq ea -p=hcl -o=hcl 'select(fi == 0) * select(fi == 1)' test.yml test-other.yml 2>&1)
+  assertEquals "$(printf 'size = var.other\nname = "a"')" "$result"
+}
+
 testHclTypedSubKeepsExpressions() {
   original=$(printf 'size = var.small\nname = "${var.env}-app"\nl = [var.a, "b"]')
   expected=$(printf 'size = local.small\nname = "${local.env}-app"\nl = [local.a, "b"]')

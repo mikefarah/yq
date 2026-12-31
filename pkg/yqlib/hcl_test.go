@@ -17,6 +17,7 @@ import (
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/mikefarah/yq/v4/test"
+	"github.com/zclconf/go-cty/cty"
 )
 
 var nestedExample = `service "http" "web_proxy" {
@@ -315,7 +316,7 @@ var hclFormatScenarios = []formatScenario{
 	},
 	{
 		description:    "Edit: replace an expression with text that looks like a reference",
-		subdescription: "Text such as `t3.large` cannot be told apart from a reference, so set its style to keep it as text.",
+		subdescription: "Text such as `t3.large`, `app.example.com` or `ghcr.io/foo/bar` cannot be told apart from a reference, so set its style to keep it as text.",
 		input:          "web = var.web\ndb = var.db",
 		expression:     `.web = "t3.large" | .db = "t3.large" | .db style="double"`,
 		expected:       "web = t3.large\ndb = \"t3.large\"\n",
@@ -346,6 +347,14 @@ var hclFormatScenarios = []formatScenario{
 		expression:           `.size |= sub("small", strenv(SIZE)) | .name |= sub("app", "web")`,
 		expected:             "size = \"var.large\"\nname = \"$${id}-$${var.env}-web\"\n",
 		scenarioType:         "roundtrip",
+	},
+	{
+		description:    "Edit: heredocs, split expressions, comments, directives and constants",
+		subdescription: "A heredoc that changes becomes a one-line template. Expressions with comments, those split over lines without brackets around them, and templates with `%{...}` directives are quoted if they change. Constant expressions are always written as their value.",
+		input:          "doc = <<EOT\nHello ${var.a}\nEOT\nany = [\n  var.a\n    || var.b\n]\ncall = max(\n  var.a,\n  var.b\n)\nnote = max(var.a, /* or */ 1)\nif = \"%{ if var.a }yes%{ endif }\"\nttl = 60 * 60",
+		expression:     `(.doc, .any[], .call, .note, .if) |= sub("var.a", "var.c")`,
+		expected:       "doc = \"Hello ${var.c}\\n\"\nany = [\"var.c\\n    || var.b\"]\ncall = max(\n  var.c,\n  var.b\n)\nnote = \"max(var.c, /* or */ 1)\"\nif = \"%%{ if var.c }yes%%{ endif }\"\nttl = 3600\n",
+		scenarioType:   "roundtrip",
 	},
 	{
 		description:  "Edit: map leaves unchanged items alone",
@@ -1546,6 +1555,7 @@ func TestHclTypedStringsReplaceExpressions(t *testing.T) {
 		{`.variable.x.type = "list(string)" | .variable.x.type = "any"`, `type = string`, `type = any`},
 		{`.variable.x.type = "5"`, `type = string`, `type = "5"`},
 		{`.size = "large" | .size style="double"`, `var.small`, `"large"`},
+		{`.size = "var.a" | .size style="double" | ... style=""`, `var.small`, `"var.a"`},
 		{`.size = "large" | .size style="double" | ... style=""`, `var.small`, `"large"`},
 		{`.name = "$${id}-${var.env}"`, `${var.env}-app`, `$${id}-${var.env}`},
 		{`.name = "$${id}"`, `${var.env}-app`, `$${id}`},
@@ -1616,6 +1626,7 @@ func TestHclUnchangedValuesKeepTheirSource(t *testing.T) {
 		{`.l |= map(trim | downcase)`, "", ""},
 		{`.l |= map(select(true) | to_string)`, "", ""},
 		{`(.. | select(tag == "!!str")) |= (sub("a match", "") | sub("another", ""))`, "", ""},
+		{`(.. | select(tag == "!!str")) |= sub("a match", "") | (.region, .name, .l[], .block.k) |= trim`, "", ""},
 		{`.block |= with_entries(.value |= downcase)`, "", ""},
 		{`with(.region; . = sub("a match", ""))`, "", ""},
 		{`.region = (.region | downcase)`, "", ""},
@@ -1712,8 +1723,28 @@ func TestHclTypedSubKeepsExpressions(t *testing.T) {
 	}
 }
 
-func TestHclTypedSubOnHeredocs(t *testing.T) {
+func TestHclTypedSubOnOtherSources(t *testing.T) {
 	for _, s := range []struct{ input, expression, expected string }{
+		// quoted text, and text in comments
+		{"a = \"a X\"\n", `.a |= sub("X", "${file(1)}")`, "a = \"a $${file(1)}\"\n"},
+		{"a = f(a, /* evil(1), */ b)\n", `.a |= sub("/[*]|[*]/", "")`, "a = \"f(a,  evil(1),  b)\"\n"},
+		{"a = \"\\U00000024{evil(1)} ${v}\"\n", `.a |= sub("v}", "w}")`, "a = \"$${evil(1)} $${w}\"\n"},
+
+		// directives
+		{"a = \"%{ if v }1\\nimage app%{ endif }\"\n", `.a |= sub("app", "web")`, "a = \"%%{ if v }1\\\\nimage web%%{ endif }\"\n"},
+		{"a = <<EOT\n%{ for x in v ~}\n  app\n%{ endfor ~}\nEOT\n", `.a |= sub("app", "web")`, "a = \"%%{ for x in v ~}\\n  web\\n%%{ endfor ~}\"\n"},
+
+		{"a = \"${v}app\"\n", `.a |= sub("app", "%{ if v }web%{ endif }")`, "a = \"$${v}%%{ if v }web%%{ endif }\"\n"},
+
+		// a style set before the substitution
+		{"a = var.b\n", `.a style="double" | .a |= sub("b", "c") | ... style=""`, "a = \"var.c\"\n"},
+
+		// constants and split expressions
+		{"a = \"${5}-${true}-${var.x}-app\"\n", `.a |= sub("app", "web")`, "a = \"${5}-${true}-${var.x}-web\"\n"},
+		{"a = f(\n  var.a,\n  var.b\n)\n", `.a |= sub("var.b", "var.c")`, "a = f(\n  var.a,\n  var.c\n)\n"},
+		{"a = f(\n  var.a, # why\n  var.b\n)\n", `.a |= sub("var.b", "var.c")`, "a = \"f(\\n  var.a, # why\\n  var.c\\n)\"\n"},
+
+		// heredocs
 		{"a = <<EOT\nhi ${v} app\nEOT\n", `.a |= sub("app", "web")`, "a = \"hi ${v} web\\n\"\n"},
 		{"a = <<EOT\n$${x} ${v} app\nEOT\n", `.a |= sub("app", "web")`, "a = \"$${x} $${v} web\\n\"\n"},
 		{"a = \"\\u0024{x} ${v}\"\n", `.a |= sub("v", "w")`, "a = \"$${x} $${w}\"\n"},
@@ -1722,6 +1753,92 @@ func TestHclTypedSubOnHeredocs(t *testing.T) {
 		test.AssertResult(t, nil, err)
 		test.AssertResultWithContext(t, s.expected, result, s.input)
 	}
+}
+
+func hclStringValue(t *testing.T, source string, context *hcl.EvalContext) (string, bool) {
+	t.Helper()
+	file, diags := hclsyntax.ParseConfig([]byte(source), "", hcl.InitialPos)
+	if diags.HasErrors() {
+		return "", false
+	}
+	attributes, diags := file.Body.JustAttributes()
+	if diags.HasErrors() || attributes["a"] == nil {
+		return "", false
+	}
+	value, diags := attributes["a"].Expr.Value(context)
+	if diags.HasErrors() || value.Type() != cty.String {
+		return "", false
+	}
+	return value.AsString(), true
+}
+
+// Changing one word of a template must change only that word in what it evaluates to.
+func TestHclTypedSubOnlyChangesWhatWasTyped(t *testing.T) {
+	random := rand.New(rand.NewSource(1)) // #nosec G404 -- repeatable test data
+	context := &hcl.EvalContext{Variables: map[string]cty.Value{
+		"v": cty.StringVal("value"),
+		"t": cty.True,
+		"l": cty.ListVal([]cty.Value{cty.StringVal("p"), cty.StringVal("q")}),
+	}}
+	shared := []string{"${v}", "${~ v}", "${v ~}", "${~ v ~}", `${"x ${v ~} "}`, "${5}", "${true}", "$", "%", "{", "}", " ", "é", "#", "%{ if t }", "%{ endif }", "%{ if t ~}", "%{~ endif ~}", "%{ for x in l ~}", "%{ endfor }"}
+	quoted := []string{`\n`, `\t`, `\"`, `\\`, `\u00e9`, "$${v}", "%%{ if t }"}
+	heredoc := []string{"\n", "\n  ", "\n      ", `"`, `\n`, "\n\n", "$${v}"}
+
+	live := 0
+	for range 6000 {
+		format, pieces := `a = "%vAPP"`, quoted
+		switch random.Intn(3) {
+		case 1:
+			format, pieces = "a = <<EOT\n  %vAPP\nEOT", heredoc
+		case 2:
+			format, pieces = "a = <<-EOT\n    %vAPP\n    EOT", heredoc
+		}
+		text := ""
+		for range 1 + random.Intn(5) {
+			choices := shared
+			if random.Intn(3) == 0 {
+				choices = pieces
+			}
+			text += choices[random.Intn(len(choices))]
+		}
+		input := strings.Replace(format, "%v", text, 1) + "\n"
+		before, valid := hclStringValue(t, input, context)
+		if !valid {
+			continue
+		}
+
+		output, err := processFormatScenario(formatScenario{input: input, expression: `.a |= sub("APP", "WEB")`}, NewHclDecoder(), NewHclEncoder(ConfiguredHclPreferences))
+		if err != nil {
+			t.Fatalf("%q: %v", input, err)
+		}
+		after, valid := hclStringValue(t, output, context)
+		if !valid {
+			t.Fatalf("%q: cannot evaluate %q", input, output)
+		}
+		if strings.Contains(output, "$${") || strings.Contains(output, "%%{") {
+			continue // written as text
+		}
+		if strings.Contains(output, "${") {
+			live++
+		}
+		if expected := strings.ReplaceAll(before, "APP", "WEB"); after != expected {
+			t.Fatalf("%q: %q evaluates to %q rather than %q", input, output, after, expected)
+		}
+	}
+	if live < 1000 {
+		t.Errorf("only %v results were templates, so this does not test much", live)
+	}
+}
+
+// Every byte of the result comes from the whole of the original here. Searching all of it for
+// each of them would take hours, so there is no need to measure how long this takes.
+func TestHclTypedSubChecksLongOriginsOnce(t *testing.T) {
+	const size = 4000000
+	node := createHclExpressionNode(strings.Repeat("a", size))
+	pattern := regexp.MustCompile("(?s)^(.*)$")
+	node.RawExpression = substituteInRawExpression(node, pattern, "${1} ", node.Value+" ")
+	test.AssertResult(t, textRange{0, size}, node.RawExpression.edit.origins[0])
+	test.AssertResult(t, true, hclEditKeepsText(node.RawExpression))
 }
 
 // Capital letters are only used in text, and never typed, so they must never be evaluated,

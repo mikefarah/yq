@@ -22,7 +22,8 @@ stops runaway loops: a file with few iterations can still create very large valu
 
 Tools such as Terraform evaluate HCL expressions, so yq writes strings as quoted text, with `${` and `%{` escaped,
 unless it knows that an expression is wanted. The examples below show each case:
-- Expressions and templates read from HCL are written back as they were, unless an operator changes their value.
+- Expressions and templates read from HCL are written back as they were, unless an operator changes their value. This
+  includes those from other HCL files (e.g. with `eval-all`), so those files must be trusted too.
 - A string typed in the yq expression that replaces an expression or template is written as one too, if it is valid.
   Plain text is still quoted: numbers, dates, sums, `true`, `false` and `null`, and words, unless the words replace
   something without a `.` (e.g. `type = string`).
