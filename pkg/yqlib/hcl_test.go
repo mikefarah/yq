@@ -278,6 +278,79 @@ var hclFormatScenarios = []formatScenario{
 		scenarioType: "roundtrip",
 	},
 	{
+		description:    "Edit: replace expressions and templates",
+		subdescription: "A string typed in the yq expression is written as the same kind as the expression or template it replaces.",
+		input:          "size = var.small\nname = \"${var.env}-app\"\nvariable \"zones\" {\n  type = string\n}",
+		expression:     `.size = "var.large" | .name = "${var.env}-web" | .variable.zones.type = "list(string)"`,
+		expected:       "size = var.large\nname = \"${var.env}-web\"\nvariable \"zones\" {\n  type = list(string)\n}\n",
+		scenarioType:   "roundtrip",
+	},
+	{
+		description:    "Edit: bulk updates leave other expressions alone",
+		subdescription: "Values that an update does not change are written back as they were.",
+		input:          "image = \"nginx:1.0\"\nsize = var.small\nname = \"${var.env}-app\"",
+		expression:     `(.. | select(tag == "!!str")) |= sub("nginx:1.0", "nginx:2.0")`,
+		expected:       "image = \"nginx:2.0\"\nsize = var.small\nname = \"${var.env}-app\"\n",
+		scenarioType:   "roundtrip",
+	},
+	{
+		description:    "Edit: replace an expression with plain text",
+		subdescription: "Words and numbers in yq quotes are written as text. Leave out the yq quotes to write a number or boolean.",
+		input:          "region = var.region\nversion = var.version\ncount = var.count",
+		expression:     `.region = "us-east-1" | .version = "1.10" | .count = 5`,
+		expected:       "region = \"us-east-1\"\nversion = \"1.10\"\ncount = 5\n",
+		scenarioType:   "roundtrip",
+	},
+	{
+		description:    "Edit: replace an expression with text that looks like a reference",
+		subdescription: "Text such as `t3.large` cannot be told apart from a reference, so set its style to keep it as text.",
+		input:          "web = var.web\ndb = var.db",
+		expression:     `.web = "t3.large" | .db = "t3.large" | .db style="double"`,
+		expected:       "web = t3.large\ndb = \"t3.large\"\n",
+		scenarioType:   "roundtrip",
+	},
+	{
+		description:    "Edit: replace a template",
+		subdescription: "A template keeps its quotes, so use `${...}` for the parts to evaluate. `$${` is an escape, for a literal `${`.",
+		input:          "a = \"${var.old}\"\nb = \"${var.old}\"\nc = \"${var.old}\"",
+		expression:     `.a = "${var.new}" | .b = "var.new" | .c = "$${id}-${var.new}"`,
+		expected:       "a = \"${var.new}\"\nb = \"var.new\"\nc = \"$${id}-${var.new}\"\n",
+		scenarioType:   "roundtrip",
+	},
+	{
+		description:          "Edit: values from elsewhere are quoted",
+		subdescription:       "This keeps untrusted values from being evaluated. It includes environment variables, other files, yq variables and `eval`.",
+		input:                "size = var.small\nname = \"${var.env}-app\"",
+		environmentVariables: map[string]string{"SIZE": "var.large"},
+		expression:           `.size = strenv(SIZE) | .name += "-web"`,
+		expected:             "size = \"var.large\"\nname = \"$${var.env}-app-web\"\n",
+		scenarioType:         "roundtrip",
+	},
+	{
+		description:    "Edit: new attributes, and replaced text and numbers, are quoted",
+		subdescription: "The next example writes them as expressions.",
+		input:          "text = \"old\"\nnumber = 1",
+		expression:     `.text = "var.text" | .number = "var.number" | .new = "var.new"`,
+		expected:       "text = \"var.text\"\nnumber = \"var.number\"\nnew = \"var.new\"\n",
+		scenarioType:   "roundtrip",
+	},
+	{
+		description:    "Edit: add an expression, or replace text with one",
+		subdescription: "**UNSAFE** for untrusted input. Quoted text keeps its quotes unless its style is cleared. The flag applies to every new plain string, so set the style of any that are text.",
+		input:          "text = \"old\"",
+		expression:     `.text = "var.text" | .text style="" | .new = "var.new" | .name = "hello" | .name style="double"`,
+		expected:       "text = var.text\nnew = var.new\nname = \"hello\"\n",
+		scenarioType:   "roundtrip-unquoted",
+	},
+	{
+		description:    "Print a single value",
+		subdescription: "It is printed as it is, without HCL quoting.",
+		input:          "name = \"${var.env}-app\"",
+		expression:     `.name`,
+		expected:       "${var.env}-app\n",
+		scenarioType:   "roundtrip",
+	},
+	{
 		description:  "Parse HCL: Sample Doc",
 		input:        multipleBlockLabelKeys,
 		expected:     multipleBlockLabelKeysExpectedYaml,
@@ -358,6 +431,13 @@ var hclFormatScenarios = []formatScenario{
 		input:        "# Configuration\nport = 8080 # server port",
 		expected:     "# Configuration\nport: 8080 # server port\n",
 		scenarioType: "decode",
+	},
+	{
+		description:    "Parse HCL: with expressions and templates",
+		subdescription: "Other formats do not record HCL escapes, so `escaped` would come back as a live template with `--security-allow-unquoted-hcl-expressions`.",
+		input:          "size = var.small\nname = \"${var.env}-app\"\nescaped = \"$${var.env}-app\"",
+		expected:       "size: var.small\nname: \"${var.env}-app\"\nescaped: \"${var.env}-app\"\n",
+		scenarioType:   "decode",
 	},
 	{
 		description:  "Roundtrip: with comments",
@@ -557,22 +637,6 @@ var hclFormatScenarios = []formatScenario{
 		scenarioType: "roundtrip",
 	},
 	{
-		description:    "Roundtrip: replace an expression",
-		subdescription: "A string typed in the yq expression that replaces an expression or template is written as the same kind. Anything else, such as `strenv(SIZE)` or a new attribute, is written as a quoted string.",
-		input:          "size = var.small\nname = \"${var.env}-app\"",
-		expression:     `.size = "var.large" | .name = "${var.env}-web" | .extra = "var.extra"`,
-		expected:       "size = var.large\nname = \"${var.env}-web\"\nextra = \"var.extra\"\n",
-		scenarioType:   "roundtrip",
-	},
-	{
-		description:    "Roundtrip: replace text with an expression, and add an expression",
-		subdescription: "**UNSAFE** for untrusted input: this needs `--security-allow-unquoted-hcl-expressions`. Clear the style of quoted text to replace it with an expression, and set the style of new text to keep it quoted.",
-		input:          "plain = \"text\"",
-		expression:     `.plain = "var.large" | .plain style="" | .new = "var.new" | .name = "hello" | .name style="double"`,
-		expected:       "plain = var.large\nnew = var.new\nname = \"hello\"\n",
-		scenarioType:   "roundtrip-unquoted",
-	},
-	{
 		description:  "Roundtrip: replaced text stays quoted and new text does not with unquoted expressions",
 		skipDoc:      true,
 		input:        "plain = \"text\"",
@@ -589,10 +653,31 @@ var hclFormatScenarios = []formatScenario{
 	},
 	{
 		description:    "Encode YAML to HCL with unquoted expressions",
-		subdescription: "**UNSAFE** for untrusted input: `--security-allow-unquoted-hcl-expressions` writes plain strings as raw HCL expressions, and double-quoted strings containing `${...}` as templates. Tools such as Terraform will evaluate these. Strings that are not valid HCL expressions are still quoted.",
-		input:          "shouty: upper(var.name)\ngreeting: \"Hello, ${var.name}!\"\nliteral: 'not an expression'\n",
-		expected:       "shouty = upper(var.name)\ngreeting = \"Hello, ${var.name}!\"\nliteral = \"not an expression\"\n",
+		subdescription: "**UNSAFE** for untrusted input: plain strings are written as expressions, and double-quoted strings containing `${...}` as templates. Use single quotes in the YAML to keep a string as text. Strings that are not valid HCL expressions are still quoted.",
+		input:          "shouty: upper(var.name)\ngreeting: \"Hello, ${var.name}!\"\nliteral: 'not an expression'\nzones: ['us-east-1a']\n",
+		expected:       "shouty = upper(var.name)\ngreeting = \"Hello, ${var.name}!\"\nliteral = \"not an expression\"\nzones = [\"us-east-1a\"]\n",
 		scenarioType:   "encode-unquoted",
+	},
+	{
+		description:    "Encode JSON to HCL",
+		subdescription: "Strings are quoted, as they are from YAML.",
+		input:          "{\"size\": \"var.small\", \"name\": \"${var.env}-app\"}\n",
+		expected:       "size = \"var.small\"\nname = \"$${var.env}-app\"\n",
+		scenarioType:   "encode-json",
+	},
+	{
+		description:    "Encode JSON to HCL with unquoted expressions",
+		subdescription: "**UNSAFE** for untrusted input. Expressions are written unquoted, but strings containing `${...}` are still text.",
+		input:          "{\"size\": \"var.small\", \"name\": \"${var.env}-app\"}\n",
+		expected:       "size = var.small\nname = \"$${var.env}-app\"\n",
+		scenarioType:   "encode-json-unquoted",
+	},
+	{
+		description:    "Encode YAML to HCL: keys that are not identifiers",
+		subdescription: "The mapping is written as an object with quoted keys, rather than a block.",
+		input:          "labels:\n  app.kubernetes.io/name: web\n  tier: front\n",
+		expected:       "labels = {\n  \"app.kubernetes.io/name\" = \"web\"\n  tier = \"front\"\n}\n",
+		scenarioType:   "encode",
 	},
 	{
 		description:  "Roundtrip: quoted for as the first object key stays quoted",
@@ -1075,6 +1160,9 @@ func unquotedExpressionsHclPreferences() HclPreferences {
 }
 
 func testHclScenario(t *testing.T, s formatScenario) {
+	for name, value := range s.environmentVariables {
+		t.Setenv(name, value)
+	}
 	var decoder Decoder
 	encoder := NewHclEncoder(ConfiguredHclPreferences)
 	switch s.scenarioType {
@@ -1094,6 +1182,9 @@ func testHclScenario(t *testing.T, s formatScenario) {
 		encoder = NewHclEncoder(unquotedExpressionsHclPreferences())
 	case "encode-json":
 		decoder = NewJSONDecoder()
+	case "encode-json-unquoted":
+		decoder = NewJSONDecoder()
+		encoder = NewHclEncoder(unquotedExpressionsHclPreferences())
 	case "encode-props":
 		decoder = NewPropertiesDecoder()
 	case "encode-toml":
@@ -1114,8 +1205,11 @@ func testHclScenario(t *testing.T, s formatScenario) {
 	test.AssertResultWithContext(t, s.expected, mustProcessFormatScenario(s, decoder, encoder), s.description)
 }
 
-func documentHclScenario(_ *testing.T, w *bufio.Writer, i interface{}) {
+func documentHclScenario(t *testing.T, w *bufio.Writer, i interface{}) {
 	s := i.(formatScenario)
+	for name, value := range s.environmentVariables {
+		t.Setenv(name, value)
+	}
 
 	if s.skipDoc {
 		return
@@ -1128,9 +1222,13 @@ func documentHclScenario(_ *testing.T, w *bufio.Writer, i interface{}) {
 	case "roundtrip-unquoted":
 		documentHclRoundTripScenario(w, s, " --security-allow-unquoted-hcl-expressions", NewHclEncoder(unquotedExpressionsHclPreferences()))
 	case "encode":
-		documentHclEncodeScenario(w, s, "", NewHclEncoder(ConfiguredHclPreferences))
+		documentHclEncodeScenario(w, s, "yaml", "sample.yml", "", NewYamlDecoder(ConfiguredYamlPreferences), NewHclEncoder(ConfiguredHclPreferences))
 	case "encode-unquoted":
-		documentHclEncodeScenario(w, s, " --security-allow-unquoted-hcl-expressions", NewHclEncoder(unquotedExpressionsHclPreferences()))
+		documentHclEncodeScenario(w, s, "yaml", "sample.yml", " --security-allow-unquoted-hcl-expressions", NewYamlDecoder(ConfiguredYamlPreferences), NewHclEncoder(unquotedExpressionsHclPreferences()))
+	case "encode-json":
+		documentHclEncodeScenario(w, s, "json", "sample.json", "", NewJSONDecoder(), NewHclEncoder(ConfiguredHclPreferences))
+	case "encode-json-unquoted":
+		documentHclEncodeScenario(w, s, "json", "sample.json", " --security-allow-unquoted-hcl-expressions", NewJSONDecoder(), NewHclEncoder(unquotedExpressionsHclPreferences()))
 	default:
 		panic(fmt.Sprintf("unhandled scenario type %q", s.scenarioType))
 	}
@@ -1174,13 +1272,17 @@ func documentHclRoundTripScenario(w *bufio.Writer, s formatScenario, flags strin
 	if s.expression != "" {
 		expression = fmt.Sprintf(" '%v'", s.expression)
 	}
-	writeOrPanic(w, fmt.Sprintf("```bash\nyq%v%v sample.hcl\n```\n", flags, expression))
+	env := ""
+	for name, value := range s.environmentVariables {
+		env = fmt.Sprintf("%v=\"%v\" ", name, value)
+	}
+	writeOrPanic(w, fmt.Sprintf("```bash\n%vyq%v%v sample.hcl\n```\n", env, flags, expression))
 	writeOrPanic(w, "will output\n")
 
 	writeOrPanic(w, fmt.Sprintf("```hcl\n%v```\n\n", mustProcessFormatScenario(s, NewHclDecoder(), encoder)))
 }
 
-func documentHclEncodeScenario(w *bufio.Writer, s formatScenario, flags string, encoder Encoder) {
+func documentHclEncodeScenario(w *bufio.Writer, s formatScenario, format string, filename string, flags string, decoder Decoder, encoder Encoder) {
 	writeOrPanic(w, fmt.Sprintf("## %v\n", s.description))
 
 	if s.subdescription != "" {
@@ -1188,14 +1290,14 @@ func documentHclEncodeScenario(w *bufio.Writer, s formatScenario, flags string, 
 		writeOrPanic(w, "\n\n")
 	}
 
-	writeOrPanic(w, "Given a sample.yml file of:\n")
-	writeOrPanic(w, fmt.Sprintf("```yaml\n%v```\n", s.input))
+	writeOrPanic(w, fmt.Sprintf("Given a %v file of:\n", filename))
+	writeOrPanic(w, fmt.Sprintf("```%v\n%v```\n", format, s.input))
 
 	writeOrPanic(w, "then\n")
-	writeOrPanic(w, fmt.Sprintf("```bash\nyq -o=hcl%v sample.yml\n```\n", flags))
+	writeOrPanic(w, fmt.Sprintf("```bash\nyq -o=hcl%v %v\n```\n", flags, filename))
 	writeOrPanic(w, "will output\n")
 
-	writeOrPanic(w, fmt.Sprintf("```hcl\n%v```\n\n", mustProcessFormatScenario(s, NewYamlDecoder(ConfiguredYamlPreferences), encoder)))
+	writeOrPanic(w, fmt.Sprintf("```hcl\n%v```\n\n", mustProcessFormatScenario(s, decoder, encoder)))
 }
 
 func encodeHclForWarningTest(t *testing.T, prefs HclPreferences, input string) string {

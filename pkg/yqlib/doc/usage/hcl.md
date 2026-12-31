@@ -18,37 +18,27 @@ disables it (unsafe for untrusted input).
 total. Set `--max-hcl-loop-iterations` to change the limit; `-1` disables it (unsafe for untrusted input). This only
 stops runaway loops: a file with few iterations can still create very large values.
 
-Expressions and templates read from HCL input are written back unchanged, unless an operator gives them a different
-value. A string typed in the yq expression that replaces one, e.g. `.size = "var.large"`, is written as an expression or
-template too, if it is a valid one.
+## Expressions and quoting
 
-Plain text typed over an expression is still quoted: numbers, dates, sums, `true`, `false` and `null`, and words such as
-`us-east-1` or `text/plain`, unless the words replace something without a `.` (e.g. `type = string`). Leave out the yq
-quotes to write a number or boolean, e.g. `.size = 5`. Text that looks like a reference, such as `t3.large`, is written
-as one, so set its style to keep it as text: `.size = "t3.large" | .size style="double"`.
+Tools such as Terraform evaluate HCL expressions, so yq writes strings as quoted text, with `${` and `%{` escaped,
+unless it knows that an expression is wanted. The examples below show each case:
+- Expressions and templates read from HCL are written back as they were, unless an operator changes their value.
+- A string typed in the yq expression that replaces an expression or template is written as one too, if it is valid.
+  Plain text is still quoted: numbers, dates, sums, `true`, `false` and `null`, and words, unless the words replace
+  something without a `.` (e.g. `type = string`).
+- `--security-allow-unquoted-hcl-expressions` also writes other strings as expressions or templates. Never use it with
+  untrusted input.
 
-A template keeps its quotes, so only the `${...}` and `%{...}` in the new string are evaluated: replace `"${var.old}"`
-with `"${var.new}"` rather than `"var.new"`.
-
-All other strings are written as quoted string literals, with `${` and `%{` escaped. This includes those from other
-formats, environment variables, files, variables and `eval`, values changed by operators such as `sub`, new attributes,
-and any that replace quoted text or a number. yq logs a warning (once per run) when it quotes a string that would otherwise be
-written as an HCL expression, other than a bare word such as `prod`.
+yq logs a warning (once per run) when it quotes a string that would otherwise be written as an HCL expression, other than
+a bare word such as `prod`.
 
 Use `strenv` for untrusted values rather than building the yq expression from them, as yq cannot tell those apart from
 what you typed.
 
-For trusted input, `--security-allow-unquoted-hcl-expressions` also writes plain strings that are valid HCL expressions
-unquoted, and double-quoted strings containing `${...}` or `%{...}` as templates. Other strings are still quoted. To
-keep a string as text, use single quotes in the YAML, e.g. `zones: ['us-east-1a']`, as an unquoted `us-east-1a` is a
-valid HCL expression. Tools such as Terraform evaluate these expressions, so never use it with untrusted input. This can
-help when converting HCL to another format and back, but other formats cannot record HCL escapes: an escaped `$${...}` in
-the original HCL comes back as a live `${...}` interpolation.
+When the result is a single scalar (e.g. `.name`), yq prints its value as it is, without HCL quoting. Do not
+append such output to HCL files when the value may be untrusted.
 
-When editing HCL with that flag:
-- Replacing quoted text keeps its quotes, so clear its style too: `.plain = "var.large" | .plain style=""`.
-- It applies to every new plain string in the command, so `.name = "hello"` is written as `name = hello`. Add
-  `| .name style="double"` to keep it as text, or make that change separately without the flag.
+## Blocks and objects
 
 Flow (inline) mappings and mappings inside sequences are written as HCL objects, keeping their key order; a repeated key
 keeps its first position and last value. Other mappings are written as blocks, where a chain of single-key mappings
@@ -56,9 +46,6 @@ becomes the block's labels.
 
 Mappings of plain data whose keys are not valid HCL identifiers are written as objects with quoted keys rather than
 blocks, with a warning. Blocks read from HCL input, and top-level keys, must use valid HCL identifiers.
-
-When the result is a single scalar (e.g. `yq -o=hcl '.name'`), yq prints its value as-is, without HCL quoting. Do not
-append such output to HCL files when the value may be untrusted.
 
 ## Parse HCL
 Given a sample.hcl file of:
@@ -134,6 +121,179 @@ service "cat" {
 }
 ```
 
+## Edit: replace expressions and templates
+A string typed in the yq expression is written as the same kind as the expression or template it replaces.
+
+Given a sample.hcl file of:
+```hcl
+size = var.small
+name = "${var.env}-app"
+variable "zones" {
+  type = string
+}
+```
+then
+```bash
+yq '.size = "var.large" | .name = "${var.env}-web" | .variable.zones.type = "list(string)"' sample.hcl
+```
+will output
+```hcl
+size = var.large
+name = "${var.env}-web"
+variable "zones" {
+  type = list(string)
+}
+```
+
+## Edit: bulk updates leave other expressions alone
+Values that an update does not change are written back as they were.
+
+Given a sample.hcl file of:
+```hcl
+image = "nginx:1.0"
+size = var.small
+name = "${var.env}-app"
+```
+then
+```bash
+yq '(.. | select(tag == "!!str")) |= sub("nginx:1.0", "nginx:2.0")' sample.hcl
+```
+will output
+```hcl
+image = "nginx:2.0"
+size = var.small
+name = "${var.env}-app"
+```
+
+## Edit: replace an expression with plain text
+Words and numbers in yq quotes are written as text. Leave out the yq quotes to write a number or boolean.
+
+Given a sample.hcl file of:
+```hcl
+region = var.region
+version = var.version
+count = var.count
+```
+then
+```bash
+yq '.region = "us-east-1" | .version = "1.10" | .count = 5' sample.hcl
+```
+will output
+```hcl
+region = "us-east-1"
+version = "1.10"
+count = 5
+```
+
+## Edit: replace an expression with text that looks like a reference
+Text such as `t3.large` cannot be told apart from a reference, so set its style to keep it as text.
+
+Given a sample.hcl file of:
+```hcl
+web = var.web
+db = var.db
+```
+then
+```bash
+yq '.web = "t3.large" | .db = "t3.large" | .db style="double"' sample.hcl
+```
+will output
+```hcl
+web = t3.large
+db = "t3.large"
+```
+
+## Edit: replace a template
+A template keeps its quotes, so use `${...}` for the parts to evaluate. `$${` is an escape, for a literal `${`.
+
+Given a sample.hcl file of:
+```hcl
+a = "${var.old}"
+b = "${var.old}"
+c = "${var.old}"
+```
+then
+```bash
+yq '.a = "${var.new}" | .b = "var.new" | .c = "$${id}-${var.new}"' sample.hcl
+```
+will output
+```hcl
+a = "${var.new}"
+b = "var.new"
+c = "$${id}-${var.new}"
+```
+
+## Edit: values from elsewhere are quoted
+This keeps untrusted values from being evaluated. It includes environment variables, other files, yq variables and `eval`.
+
+Given a sample.hcl file of:
+```hcl
+size = var.small
+name = "${var.env}-app"
+```
+then
+```bash
+SIZE="var.large" yq '.size = strenv(SIZE) | .name += "-web"' sample.hcl
+```
+will output
+```hcl
+size = "var.large"
+name = "$${var.env}-app-web"
+```
+
+## Edit: new attributes, and replaced text and numbers, are quoted
+The next example writes them as expressions.
+
+Given a sample.hcl file of:
+```hcl
+text = "old"
+number = 1
+```
+then
+```bash
+yq '.text = "var.text" | .number = "var.number" | .new = "var.new"' sample.hcl
+```
+will output
+```hcl
+text = "var.text"
+number = "var.number"
+new = "var.new"
+```
+
+## Edit: add an expression, or replace text with one
+**UNSAFE** for untrusted input. Quoted text keeps its quotes unless its style is cleared. The flag applies to every new plain string, so set the style of any that are text.
+
+Given a sample.hcl file of:
+```hcl
+text = "old"
+```
+then
+```bash
+yq --security-allow-unquoted-hcl-expressions '.text = "var.text" | .text style="" | .new = "var.new" | .name = "hello" | .name style="double"' sample.hcl
+```
+will output
+```hcl
+text = var.text
+new = var.new
+name = "hello"
+```
+
+## Print a single value
+It is printed as it is, without HCL quoting.
+
+Given a sample.hcl file of:
+```hcl
+name = "${var.env}-app"
+```
+then
+```bash
+yq '.name' sample.hcl
+```
+will output
+```hcl
+${var.env}-app
+```
+
 ## Parse HCL: Sample Doc
 Given a sample.hcl file of:
 ```hcl
@@ -181,6 +341,26 @@ will output
 ```yaml
 # Configuration
 port: 8080 # server port
+```
+
+## Parse HCL: with expressions and templates
+Other formats do not record HCL escapes, so `escaped` would come back as a live template with `--security-allow-unquoted-hcl-expressions`.
+
+Given a sample.hcl file of:
+```hcl
+size = var.small
+name = "${var.env}-app"
+escaped = "$${var.env}-app"
+```
+then
+```bash
+yq -oy sample.hcl
+```
+will output
+```yaml
+size: var.small
+name: "${var.env}-app"
+escaped: "${var.env}-app"
 ```
 
 ## Roundtrip: with comments
@@ -249,43 +429,6 @@ resource "aws_instance" "db" {
 }
 ```
 
-## Roundtrip: replace an expression
-A string typed in the yq expression that replaces an expression or template is written as the same kind. Anything else, such as `strenv(SIZE)` or a new attribute, is written as a quoted string.
-
-Given a sample.hcl file of:
-```hcl
-size = var.small
-name = "${var.env}-app"
-```
-then
-```bash
-yq '.size = "var.large" | .name = "${var.env}-web" | .extra = "var.extra"' sample.hcl
-```
-will output
-```hcl
-size = var.large
-name = "${var.env}-web"
-extra = "var.extra"
-```
-
-## Roundtrip: replace text with an expression, and add an expression
-**UNSAFE** for untrusted input: this needs `--security-allow-unquoted-hcl-expressions`. Clear the style of quoted text to replace it with an expression, and set the style of new text to keep it quoted.
-
-Given a sample.hcl file of:
-```hcl
-plain = "text"
-```
-then
-```bash
-yq --security-allow-unquoted-hcl-expressions '.plain = "var.large" | .plain style="" | .new = "var.new" | .name = "hello" | .name style="double"' sample.hcl
-```
-will output
-```hcl
-plain = var.large
-new = var.new
-name = "hello"
-```
-
 ## Encode YAML to HCL
 Strings from formats other than HCL are always written as quoted string literals, so they cannot inject HCL expressions, interpolations or blocks. Use `--security-allow-unquoted-hcl-expressions` to write them as raw expressions.
 
@@ -314,13 +457,14 @@ tags {
 ```
 
 ## Encode YAML to HCL with unquoted expressions
-**UNSAFE** for untrusted input: `--security-allow-unquoted-hcl-expressions` writes plain strings as raw HCL expressions, and double-quoted strings containing `${...}` as templates. Tools such as Terraform will evaluate these. Strings that are not valid HCL expressions are still quoted.
+**UNSAFE** for untrusted input: plain strings are written as expressions, and double-quoted strings containing `${...}` as templates. Use single quotes in the YAML to keep a string as text. Strings that are not valid HCL expressions are still quoted.
 
 Given a sample.yml file of:
 ```yaml
 shouty: upper(var.name)
 greeting: "Hello, ${var.name}!"
 literal: 'not an expression'
+zones: ['us-east-1a']
 ```
 then
 ```bash
@@ -331,5 +475,61 @@ will output
 shouty = upper(var.name)
 greeting = "Hello, ${var.name}!"
 literal = "not an expression"
+zones = ["us-east-1a"]
+```
+
+## Encode JSON to HCL
+Strings are quoted, as they are from YAML.
+
+Given a sample.json file of:
+```json
+{"size": "var.small", "name": "${var.env}-app"}
+```
+then
+```bash
+yq -o=hcl sample.json
+```
+will output
+```hcl
+size = "var.small"
+name = "$${var.env}-app"
+```
+
+## Encode JSON to HCL with unquoted expressions
+**UNSAFE** for untrusted input. Expressions are written unquoted, but strings containing `${...}` are still text.
+
+Given a sample.json file of:
+```json
+{"size": "var.small", "name": "${var.env}-app"}
+```
+then
+```bash
+yq -o=hcl --security-allow-unquoted-hcl-expressions sample.json
+```
+will output
+```hcl
+size = var.small
+name = "$${var.env}-app"
+```
+
+## Encode YAML to HCL: keys that are not identifiers
+The mapping is written as an object with quoted keys, rather than a block.
+
+Given a sample.yml file of:
+```yaml
+labels:
+  app.kubernetes.io/name: web
+  tier: front
+```
+then
+```bash
+yq -o=hcl sample.yml
+```
+will output
+```hcl
+labels = {
+  "app.kubernetes.io/name" = "web"
+  tier = "front"
+}
 ```
 

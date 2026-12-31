@@ -17,6 +17,8 @@ type formatScenario struct {
 	skipDoc        bool
 	scenarioType   string
 	expectedError  string
+	// set by the test function, only for the formats that need it
+	environmentVariables map[string]string
 }
 
 func processFormatScenario(s formatScenario, decoder Decoder, encoder Encoder) (string, error) {
