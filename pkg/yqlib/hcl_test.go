@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -540,11 +542,11 @@ var hclFormatScenarios = []formatScenario{
 		scenarioType: "decode",
 	},
 	{
-		description:  "Roundtrip: assigned strings are quoted",
+		description:  "Roundtrip: a string replacing an expression is written as one, but a new attribute is quoted",
 		skipDoc:      true,
 		input:        simpleSample,
 		expression:   `.shouty_message = "upper(other)" | .extra = "hello world"`,
-		expected:     "# Arithmetic with literals and application-provided variables\nsum = 1 + addend\n# String interpolation and templates\nmessage = \"Hello, ${name}!\"\n# Application-provided functions\nshouty_message = \"upper(other)\"\nextra = \"hello world\"\n",
+		expected:     "# Arithmetic with literals and application-provided variables\nsum = 1 + addend\n# String interpolation and templates\nmessage = \"Hello, ${name}!\"\n# Application-provided functions\nshouty_message = upper(other)\nextra = \"hello world\"\n",
 		scenarioType: "roundtrip",
 	},
 	{
@@ -553,6 +555,30 @@ var hclFormatScenarios = []formatScenario{
 		input:        `literal = "$${not_interpolated} %%{not_a_directive}"`,
 		expected:     "literal = \"$${not_interpolated} %%{not_a_directive}\"\n",
 		scenarioType: "roundtrip",
+	},
+	{
+		description:    "Roundtrip: replace an expression",
+		subdescription: "A string typed in the yq expression that replaces an expression or template is written as the same kind. Anything else, such as `strenv(SIZE)` or a new attribute, is written as a quoted string.",
+		input:          "size = var.small\nname = \"${var.env}-app\"",
+		expression:     `.size = "var.large" | .name = "${var.env}-web" | .extra = "var.extra"`,
+		expected:       "size = var.large\nname = \"${var.env}-web\"\nextra = \"var.extra\"\n",
+		scenarioType:   "roundtrip",
+	},
+	{
+		description:    "Roundtrip: replace text with an expression, and add an expression",
+		subdescription: "**UNSAFE** for untrusted input: this needs `--security-allow-unquoted-hcl-expressions`. Clear the style of quoted text to replace it with an expression, and set the style of new text to keep it quoted.",
+		input:          "plain = \"text\"",
+		expression:     `.plain = "var.large" | .plain style="" | .new = "var.new" | .name = "hello" | .name style="double"`,
+		expected:       "plain = var.large\nnew = var.new\nname = \"hello\"\n",
+		scenarioType:   "roundtrip-unquoted",
+	},
+	{
+		description:  "Roundtrip: replaced text stays quoted and new text does not with unquoted expressions",
+		skipDoc:      true,
+		input:        "plain = \"text\"",
+		expression:   `.plain = "var.large" | .name = "hello"`,
+		expected:     "plain = \"var.large\"\nname = hello\n",
+		scenarioType: "roundtrip-unquoted",
 	},
 	{
 		description:    "Encode YAML to HCL",
@@ -772,11 +798,11 @@ var hclFormatScenarios = []formatScenario{
 		scenarioType: "roundtrip-unquoted",
 	},
 	{
-		description:  "Roundtrip: values changed before clearing styles are quoted",
+		description:  "Roundtrip: values changed before clearing styles are quoted, unless typed over a template",
 		skipDoc:      true,
 		input:        "a = \"x-${b}\"\nc = d\ne = [\"${f}\"]\ng = \"$${h}\"\ni = \"var.i\"",
 		expression:   `.a |= sub("x"; "y") | .c += "(x)" | .e[0] = "${z}" | .g = "${g}" | .i = "var.j" | ... style=""`,
-		expected:     "a = \"y-$${b}\"\nc = \"d(x)\"\ne = [\"$${z}\"]\ng = \"$${g}\"\ni = \"var.j\"\n",
+		expected:     "a = \"y-$${b}\"\nc = \"d(x)\"\ne = [\"${z}\"]\ng = \"$${g}\"\ni = \"var.j\"\n",
 		scenarioType: "roundtrip",
 	},
 	{
@@ -1098,7 +1124,9 @@ func documentHclScenario(_ *testing.T, w *bufio.Writer, i interface{}) {
 	case "", "decode":
 		documentHclDecodeScenario(w, s)
 	case "roundtrip":
-		documentHclRoundTripScenario(w, s)
+		documentHclRoundTripScenario(w, s, "", NewHclEncoder(ConfiguredHclPreferences))
+	case "roundtrip-unquoted":
+		documentHclRoundTripScenario(w, s, " --security-allow-unquoted-hcl-expressions", NewHclEncoder(unquotedExpressionsHclPreferences()))
 	case "encode":
 		documentHclEncodeScenario(w, s, "", NewHclEncoder(ConfiguredHclPreferences))
 	case "encode-unquoted":
@@ -1130,7 +1158,7 @@ func documentHclDecodeScenario(w *bufio.Writer, s formatScenario) {
 	writeOrPanic(w, fmt.Sprintf("```yaml\n%v```\n\n", mustProcessFormatScenario(s, NewHclDecoder(), NewYamlEncoder(ConfiguredYamlPreferences))))
 }
 
-func documentHclRoundTripScenario(w *bufio.Writer, s formatScenario) {
+func documentHclRoundTripScenario(w *bufio.Writer, s formatScenario, flags string, encoder Encoder) {
 	writeOrPanic(w, fmt.Sprintf("## %v\n", s.description))
 
 	if s.subdescription != "" {
@@ -1146,10 +1174,10 @@ func documentHclRoundTripScenario(w *bufio.Writer, s formatScenario) {
 	if s.expression != "" {
 		expression = fmt.Sprintf(" '%v'", s.expression)
 	}
-	writeOrPanic(w, fmt.Sprintf("```bash\nyq%v sample.hcl\n```\n", expression))
+	writeOrPanic(w, fmt.Sprintf("```bash\nyq%v%v sample.hcl\n```\n", flags, expression))
 	writeOrPanic(w, "will output\n")
 
-	writeOrPanic(w, fmt.Sprintf("```hcl\n%v```\n\n", mustProcessFormatScenario(s, NewHclDecoder(), NewHclEncoder(ConfiguredHclPreferences))))
+	writeOrPanic(w, fmt.Sprintf("```hcl\n%v```\n\n", mustProcessFormatScenario(s, NewHclDecoder(), encoder)))
 }
 
 func documentHclEncodeScenario(w *bufio.Writer, s formatScenario, flags string, encoder Encoder) {
@@ -1342,6 +1370,132 @@ func TestHclEncoderPrintLeadingContent(t *testing.T) {
 func TestHclEncoderCanHandleAliases(t *testing.T) {
 	encoder := NewHclEncoder(ConfiguredHclPreferences)
 	test.AssertResult(t, false, encoder.CanHandleAliases())
+}
+
+func TestHclTypedStringsReplaceExpressions(t *testing.T) {
+	const input = "size = var.small\nname = \"${var.env}-app\"\nlit = \"s\"\nl = [var.a, \"b\"]\nvariable \"x\" {\n  type = string\n}\n"
+	for _, s := range []struct{ expression, from, to string }{
+		{`.size = "var.large"`, `var.small`, `var.large`},
+		{`.size |= "var.large"`, `var.small`, `var.large`},
+		{`.size = ("var.large")`, `var.small`, `var.large`},
+		{`with(.size; . = "var.large")`, `var.small`, `var.large`},
+		{`.size = "a" | .size = "var.large"`, `var.small`, `var.large`},
+		{`.size style="" | .size = "var.large"`, `var.small`, `var.large`},
+		{`.size = "var.large" | ... style=""`, `var.small`, `var.large`},
+		{`.size = "f(\"x\", [1])"`, `var.small`, `f("x", [1])`},
+		{`.size = "\"${var.a}\""`, `var.small`, `"${var.a}"`},
+		{`.size = "${var.env}-web"`, `var.small`, `"${var.env}-web"`},
+		{`.size = "large"`, `var.small`, `large`},
+		{`.size = "large" | .size style="double"`, `var.small`, `"large"`},
+		{`.size = "large" | .size style="double" | ... style=""`, `var.small`, `"large"`},
+		{`.name = "$${id}-${var.env}"`, `${var.env}-app`, `$${id}-${var.env}`},
+		{`.name = "$${id}"`, `${var.env}-app`, `$${id}`},
+		{`.name = "50%%{x}-$$${y}-$$-${var.env}"`, `${var.env}-app`, `50%%{x}-$$${y}-$$-${var.env}`},
+		{`.name = "${var.env}-web" | .name style="double" | ... style=""`, `-app`, `-web`},
+		{`.variable.x.type = "list(string)"`, `type = string`, `type = list(string)`},
+		{`.name = "${var.env}-web"`, `-app`, `-web`},
+		{`.name = "${var.env}-web" | ... style=""`, `-app`, `-web`},
+		{`.name style="" | .name = "${var.env}-web"`, `-app`, `-web`},
+		{`.name = "var.x"`, `"${var.env}-app"`, `"var.x"`},
+		{`.l[] = "var.z"`, `[var.a, "b"]`, `[var.z, "var.z"]`},
+		{`.size = "var.a" | .new = .size | del(.new)`, `var.small`, `var.a`},
+
+		// not one valid expression, so quoted
+		{`.size = "a b"`, `var.small`, `"a b"`},
+		{`.size = "a, b"`, `var.small`, `"a, b"`},
+		{`.size = "a\nb = 1"`, `var.small`, `"a\nb = 1"`},
+		{`.size = "a # b"`, `var.small`, `"a # b"`},
+		{`.size = ""`, `var.small`, `""`},
+		{`.name = "a ${b"`, `"${var.env}-app"`, `"a $${b"`},
+
+		// not replacing an expression
+		{`.lit = "var.x"`, `"s"`, `"var.x"`},
+		{`.lit = "${var.x}"`, `"s"`, `"$${var.x}"`},
+		{`.size style="double" | .size = "var.x"`, `var.small`, `"var.x"`},
+		{`.size = 5`, `var.small`, `5`},
+	} {
+		t.Run(s.expression, func(t *testing.T) {
+			result, err := processFormatScenario(formatScenario{input: input, expression: s.expression}, NewHclDecoder(), NewHclEncoder(ConfiguredHclPreferences))
+			test.AssertResult(t, nil, err)
+			test.AssertResult(t, strings.Replace(input, s.from, s.to, 1), result)
+		})
+	}
+}
+
+func TestHclOtherStringsReplacingExpressionsAreQuoted(t *testing.T) {
+	const evil = `file(var.secret)`
+	setAllowLoadAnyPath(t, true)
+	t.Setenv("EVIL", evil)
+	t.Setenv("EVIL_ASSIGNMENT", `.size = "`+evil+`"`)
+	evilYaml := filepath.Join(t.TempDir(), "evil.yml")
+	test.AssertResult(t, nil, os.WriteFile(evilYaml, []byte("size: "+evil+"\n"), 0600))
+
+	for _, expression := range []string{
+		`.size = strenv(EVIL)`,
+		`.size |= strenv(EVIL)`,
+		`.size = env(EVIL)`,
+		`.size = ("${EVIL}" | envsubst)`,
+		`.size = "${EVIL}" | .size |= envsubst`,
+		`.size = "\(strenv(EVIL))"`,
+		`.size |= "\(strenv(EVIL))"`,
+		`.size = "" + strenv(EVIL)`,
+		`.size = "" | .size += strenv(EVIL)`,
+		`.size = "file(" | .size += "var.secret)"`,
+		`strenv(EVIL) as $x | .size = $x`,
+		`"file(var.secret)" as $x | .size = $x`,
+		`.size = "x" | .size = strenv(EVIL)`,
+		`.size = "file(var.secret)" | .size = strenv(EVIL)`,
+		`.size = load("` + evilYaml + `").size`,
+		`. *= load("` + evilYaml + `")`,
+		`.size = (load_str("` + evilYaml + `") | sub("size: "; "") | trim)`,
+		`.size = .data`,
+		`.size = (.data | from_yaml)`,
+		`.size = ({"a": strenv(EVIL)} | .a)`,
+		`.size = (null // strenv(EVIL))`,
+		`.size = ("x", strenv(EVIL))`,
+		`.size |= sub("var.small"; "file(var.secret)")`,
+		`eval(strenv(EVIL_ASSIGNMENT))`,
+		`"\(eval(strenv(EVIL_ASSIGNMENT)))" as $ignored | .`,
+		`with_entries(select(.key == "size") |= (.value = strenv(EVIL)))`,
+		`map_values(select(. == "var.small") |= strenv(EVIL))`,
+		`(.size, .data) as $item ireduce (.; .size = $item)`,
+		`del(.size) | .size = "file(var.secret)"`,
+	} {
+		t.Run(expression, func(t *testing.T) {
+			result, err := processFormatScenario(formatScenario{
+				input:      "size = var.small\ndata = \"" + evil + "\"\n",
+				expression: expression + ` | {"size": .size}`,
+			}, NewHclDecoder(), NewHclEncoder(ConfiguredHclPreferences))
+			test.AssertResult(t, nil, err)
+			if result != "size = \""+evil+"\"\n" {
+				t.Errorf("expected a quoted string, got %v", result)
+			}
+		})
+	}
+}
+
+func TestHclTypedStringsDoNotChangeOtherFormats(t *testing.T) {
+	for _, s := range []struct{ expression, expected string }{
+		{`.size = "var.large"`, "size: var.large\nname: \"${var.env}-app\"\n"},
+		{`.name = "var.large"`, "size: var.small\nname: \"var.large\"\n"},
+		{`.size = "var.large" | .name = .size`, "size: var.large\nname: \"var.large\"\n"},
+	} {
+		result, err := processFormatScenario(formatScenario{input: "size = var.small\nname = \"${var.env}-app\"\n", expression: s.expression}, NewHclDecoder(), NewYamlEncoder(ConfiguredYamlPreferences))
+		test.AssertResult(t, nil, err)
+		test.AssertResultWithContext(t, s.expected, result, s.expression)
+	}
+}
+
+func TestHclEvaluatorsWriteTypedStringsAsExpressions(t *testing.T) {
+	const input, expression, expected = "size = var.small\n", `.size = "var.large"`, "size = var.large\n"
+
+	result, err := NewStringEvaluator().Evaluate(expression, input, NewHclEncoder(ConfiguredHclPreferences), NewHclDecoder())
+	test.AssertResult(t, nil, err)
+	test.AssertResult(t, expected, result)
+
+	result, err = NewStringEvaluator().EvaluateAll(expression, input, NewHclEncoder(ConfiguredHclPreferences), NewHclDecoder())
+	test.AssertResult(t, nil, err)
+	test.AssertResult(t, expected, result)
 }
 
 func TestHclFormatScenarios(t *testing.T) {

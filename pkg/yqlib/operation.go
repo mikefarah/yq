@@ -9,6 +9,9 @@ type Operation struct {
 	CandidateNode *CandidateNode // used for Value Path elements
 	Preferences   interface{}
 	UpdateAssign  bool // used for assign ops, when true it means we evaluate the rhs given the lhs
+	// AssignsTypedString is set on assign ops whose rhs is a plain string in the expression the
+	// user gave, rather than one that was computed or that came from data, a variable or eval
+	AssignsTypedString bool
 }
 
 type operationType struct {

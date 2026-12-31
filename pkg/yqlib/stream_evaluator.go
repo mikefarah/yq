@@ -26,7 +26,7 @@ func NewStreamEvaluator() StreamEvaluator {
 }
 
 func (s *streamEvaluator) EvaluateNew(expression string, printer Printer) error {
-	node, err := ExpressionParser.ParseExpression(expression)
+	node, err := parseUserExpression(expression)
 	if err != nil {
 		return err
 	}
@@ -43,7 +43,7 @@ func (s *streamEvaluator) EvaluateNew(expression string, printer Printer) error 
 
 func (s *streamEvaluator) EvaluateFiles(expression string, filenames []string, printer Printer, decoder Decoder) error {
 	var totalProcessDocs uint
-	node, err := ExpressionParser.ParseExpression(expression)
+	node, err := parseUserExpression(expression)
 	if err != nil {
 		return err
 	}

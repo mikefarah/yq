@@ -58,6 +58,15 @@ type RawExpression struct {
 	Source string
 	// StringLiteral is true when Source is a quoted string or heredoc with nothing to evaluate
 	StringLiteral bool
+	// Typed is true when Value is instead a string typed in the yq expression, replacing a source
+	// expression. Source is not set, as the encoder decides how, and if, it can be written.
+	Typed bool
+}
+
+// matches reports whether the node still has the value this describes, and its style is
+// unchanged or has been cleared.
+func (r *RawExpression) matches(n *CandidateNode) bool {
+	return r.Value == n.Value && (r.Style == n.Style || n.Style == 0)
 }
 
 func createStringScalarNode(stringValue string) *CandidateNode {
@@ -137,7 +146,8 @@ type CandidateNode struct {
 	// EncodeHint controls how a mapping node is serialised by format-specific encoders
 	// (e.g. TOML, HCL) that support both inline and block/section representations.
 	EncodeHint EncodeHint
-	// RawExpression is set by decoders for scalars read from source expressions.
+	// RawExpression is set by decoders for scalars read from source expressions, and when a
+	// string typed in the yq expression replaces one.
 	RawExpression *RawExpression
 }
 
@@ -493,7 +503,7 @@ func (n *CandidateNode) UpdateFrom(other *CandidateNode, prefs assignPreferences
 
 	// RawExpression describes the value, so it is only copied along with the value
 	n.RawExpression = other.RawExpression
-	if targetIsRawExpression && other.RawExpression != nil {
+	if targetIsRawExpression && other.RawExpression != nil && !other.RawExpression.Typed {
 		// when replacing one decoded expression with another (e.g. HCL to HCL), keep the
 		// source's style, as a raw expression is only written as such with its decoded style
 		n.Style = other.Style

@@ -39,6 +39,30 @@ func (p *expressionParserImpl) ParseExpression(expression string) (*ExpressionNo
 	return p.createExpressionTree(Operations)
 }
 
+// parseUserExpression parses the expression given to an evaluator, marking the assignments of
+// strings typed in it. Other expressions (e.g. from eval) may be built from untrusted data, so
+// they must be parsed with ParseExpression, which does not.
+func parseUserExpression(expression string) (*ExpressionNode, error) {
+	node, err := ExpressionParser.ParseExpression(expression)
+	if err != nil {
+		return nil, err
+	}
+	markTypedStringAssignments(node)
+	return node, nil
+}
+
+func markTypedStringAssignments(node *ExpressionNode) {
+	if node == nil {
+		return
+	}
+	if node.Operation.OperationType == assignOpType && node.RHS != nil {
+		rhs := node.RHS.Operation
+		node.Operation.AssignsTypedString = rhs.OperationType == stringInterpolationOpType && !strings.Contains(rhs.StringValue, `\(`)
+	}
+	markTypedStringAssignments(node.LHS)
+	markTypedStringAssignments(node.RHS)
+}
+
 func (p *expressionParserImpl) createExpressionTree(postFixPath []*Operation) (*ExpressionNode, error) {
 	var stack = make([]*ExpressionNode, 0)
 

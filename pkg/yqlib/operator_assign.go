@@ -6,10 +6,22 @@ type assignPreferences struct {
 	ClobberCustomTags   bool
 }
 
-func assignUpdateFunc(prefs assignPreferences) crossFunctionCalculation {
+// assignValue updates target from source. When source is a string typed in the user's expression
+// (typedString) and replaces an unchanged source expression, e.g. one read from HCL, it is marked
+// so that it can be written as an expression too.
+func assignValue(target *CandidateNode, source *CandidateNode, prefs assignPreferences, typedString bool) {
+	replaced := target.RawExpression
+	replacesExpression := typedString && replaced != nil && !replaced.StringLiteral && replaced.matches(target)
+	target.UpdateFrom(source, prefs)
+	if replacesExpression {
+		target.RawExpression = &RawExpression{Value: source.Value, Style: replaced.Style, Typed: true}
+	}
+}
+
+func assignUpdateFunc(prefs assignPreferences, typedString bool) crossFunctionCalculation {
 	return func(_ *dataTreeNavigator, _ Context, lhs *CandidateNode, rhs *CandidateNode) (*CandidateNode, error) {
 		if !prefs.OnlyWriteNull || lhs.Tag == "!!null" {
-			lhs.UpdateFrom(rhs, prefs)
+			assignValue(lhs, rhs, prefs, typedString)
 		}
 		return lhs, nil
 	}
@@ -41,7 +53,7 @@ func assignUpdateOperator(d *dataTreeNavigator, context Context, expressionNode 
 
 	if !expressionNode.Operation.UpdateAssign {
 		// this works because we already ran against LHS with an editable context.
-		_, err := crossFunction(d, context.ReadOnlyClone(), expressionNode, assignUpdateFunc(prefs), false)
+		_, err := crossFunction(d, context.ReadOnlyClone(), expressionNode, assignUpdateFunc(prefs, expressionNode.Operation.AssignsTypedString), false)
 		return context, err
 	}
 
@@ -63,7 +75,7 @@ func assignUpdateOperator(d *dataTreeNavigator, context Context, expressionNode 
 
 		if first != nil {
 			rhsCandidate := first.Value.(*CandidateNode)
-			candidate.UpdateFrom(rhsCandidate, prefs)
+			assignValue(candidate, rhsCandidate, prefs, expressionNode.Operation.AssignsTypedString)
 		}
 	}
 

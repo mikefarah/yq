@@ -40,7 +40,8 @@ func processFormatScenario(s formatScenario, decoder Decoder, encoder Encoder) (
 		expression = "."
 	}
 
-	exp, err := getExpressionParser().ParseExpression(expression)
+	getExpressionParser()
+	exp, err := parseUserExpression(expression)
 
 	if err != nil {
 		return "", err

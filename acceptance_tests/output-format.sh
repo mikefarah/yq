@@ -481,6 +481,30 @@ testTomlRootValuesStayInRoot() {
   done
 }
 
+testHclTypedStringsReplaceExpressions() {
+  for command in e ea; do
+    printf 'size = var.small\n' >test.yml
+    ./yq "$command" -i -p=hcl -o=hcl '.size = "var.large"' test.yml
+    assertEquals 0 "$?"
+    assertEquals 'size = var.large' "$(cat test.yml)"
+
+    echo '.size = "var.file"' >test-expression.yml
+    result=$(./yq "$command" -p=hcl -o=hcl --from-file test-expression.yml test.yml 2>&1)
+    assertEquals 'size = var.file' "$result"
+
+    result=$(NEW='var.env' ./yq "$command" -p=hcl -o=hcl '.size = strenv(NEW)' test.yml 2>/dev/null)
+    assertEquals 'size = "var.env"' "$result"
+
+    result=$(NEW='.size = "var.env"' ./yq "$command" -p=hcl -o=hcl 'eval(strenv(NEW))' test.yml 2>/dev/null)
+    assertEquals 'size = "var.env"' "$result"
+  done
+
+  echo '{"size": "var.json"}' >test-data.yml
+  result=$(./yq -p=hcl -o=hcl '. *= load("test-data.yml")' test.yml 2>/dev/null)
+  assertEquals 0 "$?"
+  assertEquals 'size = "var.json"' "$result"
+}
+
 testHclRejectsInvalidIdentifiers() {
   result=$(echo '{"a = 1\nb": 1}' | ./yq -p=json -o=hcl '.' 2>&1)
   assertEquals 1 "$?"
