@@ -481,6 +481,19 @@ testTomlRootValuesStayInRoot() {
   done
 }
 
+testHclUnchangedValuesKeepExpressions() {
+  expected=$(printf 'size = var.small\nname = "${var.env}-app"\nlit = "$${x}"')
+  for command in e ea; do
+    echo "$expected" >test.yml
+    ./yq "$command" -i -p=hcl -o=hcl '(.. | select(tag == "!!str")) |= sub("nginx:1.0", "nginx:2.0")' test.yml
+    assertEquals 0 "$?"
+    assertEquals "$expected" "$(cat test.yml)"
+
+    result=$(LIT='${x}' ./yq "$command" -p=hcl -o=hcl '.lit = strenv(LIT)' test.yml 2>&1)
+    assertEquals "$expected" "$result"
+  done
+}
+
 testHclTypedStringsReplaceExpressions() {
   for command in e ea; do
     printf 'size = var.small\n' >test.yml
@@ -498,6 +511,11 @@ testHclTypedStringsReplaceExpressions() {
     result=$(NEW='.size = "var.env"' ./yq "$command" -p=hcl -o=hcl 'eval(strenv(NEW))' test.yml 2>/dev/null)
     assertEquals 'size = "var.env"' "$result"
   done
+
+  printf 'size = var.small\n' >test.yml
+  assertEquals 'size = "us-east-1"' "$(./yq -p=hcl -o=hcl '.size = "us-east-1"' test.yml 2>&1)"
+  assertEquals 'size = "1.10"' "$(./yq -p=hcl -o=hcl '.size = "1.10"' test.yml 2>/dev/null)"
+  assertEquals 'size = 5' "$(./yq -p=hcl -o=hcl '.size = 5' test.yml 2>&1)"
 
   echo '{"size": "var.json"}' >test-data.yml
   result=$(./yq -p=hcl -o=hcl '. *= load("test-data.yml")' test.yml 2>/dev/null)

@@ -1385,7 +1385,36 @@ func TestHclTypedStringsReplaceExpressions(t *testing.T) {
 		{`.size = "f(\"x\", [1])"`, `var.small`, `f("x", [1])`},
 		{`.size = "\"${var.a}\""`, `var.small`, `"${var.a}"`},
 		{`.size = "${var.env}-web"`, `var.small`, `"${var.env}-web"`},
-		{`.size = "large"`, `var.small`, `large`},
+		{`.size = "large"`, `var.small`, `"large"`},
+		{`.size = "us-east-1"`, `var.small`, `"us-east-1"`},
+		{`.size = "us-east-1" | ... style=""`, `var.small`, `"us-east-1"`},
+		{`.size = "text/plain"`, `var.small`, `"text/plain"`},
+		{`.size = "1.10"`, `var.small`, `"1.10"`},
+		{`.size = "-5"`, `var.small`, `"-5"`},
+		{`.size = "2024-01-01"`, `var.small`, `"2024-01-01"`},
+		{`.size = "012345678901"`, `var.small`, `"012345678901"`},
+		{`.size = "true"`, `var.small`, `"true"`},
+		{`.size = "null"`, `var.small`, `"null"`},
+		{`.size = "each"`, `var.small`, `"each"`},
+		{`.size = true`, `var.small`, `true`},
+		{`.size = null`, `var.small`, `null`},
+		{`.size = -5`, `var.small`, `-5`},
+		{`.size = "t3.large"`, `var.small`, `t3.large`},
+		{`.size = "t3.large" | .size style="double"`, `var.small`, `"t3.large"`},
+		{`.size = "each.key"`, `var.small`, `each.key`},
+		{`.size = "1 + var.n"`, `var.small`, `1 + var.n`},
+		{`.size = "\"us-east-1\""`, `var.small`, `"us-east-1"`},
+		{`.size = "var.a" | .size = "large"`, `var.small`, `"large"`},
+		{`.size = "large" | .size = "var.a"`, `var.small`, `var.a`},
+		{`.size = "60 * 60"`, `var.small`, `"60 * 60"`},
+		{`.size = "!enabled"`, `var.small`, `!enabled`},
+		{`.size = "a == b"`, `var.small`, `a == b`},
+		{`.size = "var.large" | .size = "var.large"`, `var.small`, `var.large`},
+		{`.l[0] = "for.x"`, `var.a, "b"`, `"for.x", "b"`},
+		{`.variable.x.type = "for"`, `type = string`, `type = "for"`},
+		{`.variable.x.type = "number"`, `type = string`, `type = number`},
+		{`.variable.x.type = "list(string)" | .variable.x.type = "any"`, `type = string`, `type = any`},
+		{`.variable.x.type = "5"`, `type = string`, `type = "5"`},
 		{`.size = "large" | .size style="double"`, `var.small`, `"large"`},
 		{`.size = "large" | .size style="double" | ... style=""`, `var.small`, `"large"`},
 		{`.name = "$${id}-${var.env}"`, `${var.env}-app`, `$${id}-${var.env}`},
@@ -1419,6 +1448,93 @@ func TestHclTypedStringsReplaceExpressions(t *testing.T) {
 			test.AssertResult(t, nil, err)
 			test.AssertResult(t, strings.Replace(input, s.from, s.to, 1), result)
 		})
+	}
+}
+
+func TestHclWordsReplaceExpressionsWithoutADot(t *testing.T) {
+	for _, s := range []struct{ replaced, expected string }{
+		{"string", "number"},
+		{"list(string)", "number"},
+		{"var.x", `"number"`},
+		{"var.x[0]", `"number"`},
+		{"lower(var.x)", `"number"`},
+		{"x ? 1 : var.y", `"number"`},
+		{`"${x}"`, `"number"`},
+	} {
+		result, err := processFormatScenario(formatScenario{input: "a = " + s.replaced + "\n", expression: `.a = "number"`}, NewHclDecoder(), NewHclEncoder(ConfiguredHclPreferences))
+		test.AssertResult(t, nil, err)
+		test.AssertResultWithContext(t, "a = "+s.expected+"\n", result, s.replaced)
+	}
+}
+
+func TestHclUnchangedValuesKeepTheirSource(t *testing.T) {
+	const input = "region = var.region\nname = \"${var.env}-app\"\nescaped = \"$${x}\"\nboth = \"$${x}-${y}\"\ndoc = <<EOT\nhi ${v}\nEOT\ntext = <<EOT\nhi\nEOT\nl = [var.a, \"b\", \"${c}\"]\nblock {\n  k = upper(var.k)\n}\n"
+	t.Setenv("REGION", "var.region")
+	t.Setenv("NAME", "${var.env}-app")
+	t.Setenv("ESCAPED", "${x}")
+	t.Setenv("BOTH", "${x}-${y}")
+	for _, s := range []struct{ expression, from, to string }{
+		{`(.. | select(tag == "!!str")) |= sub("nginx:1.0", "nginx:2.0")`, "", ""},
+		{`(.. | select(tag == "!!str")) |= to_string`, "", ""},
+		{`(.. | select(tag == "!!str")) |= . + ""`, "", ""},
+		{`(.. | select(tag == "!!str")) += ""`, "", ""},
+		{`(.. | select(tag == "!!str")) |= "\(.)"`, "", ""},
+		{`(.. | select(tag == "!!str")) |= (@base64 | @base64d)`, "", ""},
+		{`(.region, .name, .l[], .block.k) |= (trim | downcase)`, "", ""},
+		{`.block |= map_values(downcase)`, "", ""},
+		{`.block |= with_entries(.value |= downcase)`, "", ""},
+		{`with(.region; . = sub("a match", ""))`, "", ""},
+		{`.region = (.region | downcase)`, "", ""},
+		{`... style="" | (.region, .name, .escaped) |= trim`, "", ""},
+		{`(.region, .name, .escaped) |= trim | ... style=""`, "", ""},
+
+		// the same text from anywhere only gives back the source that was there
+		{`.region = strenv(REGION) | .name = strenv(NAME) | .escaped = strenv(ESCAPED) | .both = strenv(BOTH)`, "", ""},
+		{`.region = "var.region" | .name = "${var.env}-app" | .escaped = "${x}" | .doc = "hi ${v}\n" | .text = "hi\n"`, "", ""},
+		// but typed text is written as typed, so it can make an escape in a template live
+		{`.both = "${x}-${y}"`, `"$${x}-${y}"`, `"${x}-${y}"`},
+		{`.both = "$${x}-${y}"`, "", ""},
+		{`.region = strenv(NAME)`, `region = var.region`, `region = "$${var.env}-app"`},
+		{`.name = "a" | .name = strenv(NAME)`, `"${var.env}-app"`, `"$${var.env}-app"`},
+		{`.region |= "x" + . | .region |= sub("^x", "")`, `region = var.region`, `region = "var.region"`},
+
+		// an explicit style still gives text
+		{`.region style="double" | .region |= trim`, `region = var.region`, `region = "var.region"`},
+		{`.region |= trim | .region style="double"`, `region = var.region`, `region = "var.region"`},
+		{`.region |= (trim | . style="double")`, `region = var.region`, `region = "var.region"`},
+
+		// so does a value given another tag along the way
+		{`.region tag="!custom" | .region |= trim | .region tag="!!str"`, `region = var.region`, `region = "var.region"`},
+	} {
+		t.Run(s.expression, func(t *testing.T) {
+			result, err := processFormatScenario(formatScenario{input: input, expression: s.expression}, NewHclDecoder(), NewHclEncoder(ConfiguredHclPreferences))
+			test.AssertResult(t, nil, err)
+			test.AssertResult(t, strings.Replace(input, s.from, s.to, 1), result)
+		})
+	}
+}
+
+func TestHclUnquotedExpressionsCanMakeAnEscapeLive(t *testing.T) {
+	const input = "lit = \"$${x}\"\n"
+	for expression, expected := range map[string]string{
+		`.lit = "${x}"`:          "lit = \"${x}\"\n",
+		`.lit |= sub("zz", "y")`: input,
+	} {
+		result, err := processFormatScenario(formatScenario{input: input, expression: expression}, NewHclDecoder(), NewHclEncoder(unquotedExpressionsHclPreferences()))
+		test.AssertResult(t, nil, err)
+		test.AssertResultWithContext(t, expected, result, expression)
+	}
+}
+
+func TestHclSameValueFromOtherHclCopiesItsSource(t *testing.T) {
+	const input = "escaped = \"$${x}\"\ntemplate = \"${x}\"\n"
+	for expression, expected := range map[string]string{
+		`.escaped = .template`: "escaped = \"${x}\"\ntemplate = \"${x}\"\n",
+		`.template = .escaped`: "escaped = \"$${x}\"\ntemplate = \"$${x}\"\n",
+	} {
+		result, err := processFormatScenario(formatScenario{input: input, expression: expression}, NewHclDecoder(), NewHclEncoder(ConfiguredHclPreferences))
+		test.AssertResult(t, nil, err)
+		test.AssertResultWithContext(t, expected, result, expression)
 	}
 }
 
@@ -1478,6 +1594,8 @@ func TestHclTypedStringsDoNotChangeOtherFormats(t *testing.T) {
 	for _, s := range []struct{ expression, expected string }{
 		{`.size = "var.large"`, "size: var.large\nname: \"${var.env}-app\"\n"},
 		{`.name = "var.large"`, "size: var.small\nname: \"var.large\"\n"},
+		{`.. |= select(tag == "!!str") |= trim`, "size: var.small\nname: \"${var.env}-app\"\n"},
+		{`.size = "1.10"`, "size: \"1.10\"\nname: \"${var.env}-app\"\n"},
 		{`.size = "var.large" | .name = .size`, "size: var.large\nname: \"var.large\"\n"},
 	} {
 		result, err := processFormatScenario(formatScenario{input: "size = var.small\nname = \"${var.env}-app\"\n", expression: s.expression}, NewHclDecoder(), NewYamlEncoder(ConfiguredYamlPreferences))

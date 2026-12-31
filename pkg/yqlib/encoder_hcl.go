@@ -347,6 +347,9 @@ func hclExpressionTokens(src string, readFromHcl bool) (hclwrite.Tokens, error) 
 				return nil, fmt.Errorf("cannot encode %q as an HCL expression: it contains a comment", src)
 			}
 		}
+		if len(lexed) > 0 && string(lexed[0].Bytes) == "for" {
+			return nil, fmt.Errorf("cannot encode %q as an HCL expression: it would start a for expression in a list", src)
+		}
 	}
 	sources := []string{src}
 	if readFromHcl {
@@ -456,8 +459,37 @@ func (he *hclEncoder) hclStyleCleared(valueNode *CandidateNode) bool {
 	return valueNode.Style == 0 && (!he.prefs.SecurityAllowUnquotedExpressions || !valueNode.RawExpression.StringLiteral)
 }
 
+// isPlainHclText reports whether a string typed over an expression is a valid expression, but
+// clearly meant as text: only constants (e.g. 1.10 or 2024-01-01), or also words (e.g. us-east-1
+// or text/plain). Words are expressions when they replace one without a ".", such as a type.
+func isPlainHclText(raw *RawExpression) bool {
+	expression, diags := hclsyntax.ParseExpression([]byte(raw.Value), "", hcl.InitialPos)
+	if diags.HasErrors() {
+		return false
+	}
+	return isPlainHclExpression(expression, strings.Contains(raw.Source, "."))
+}
+
+func isPlainHclExpression(expression hclsyntax.Expression, includeWords bool) bool {
+	switch e := expression.(type) {
+	case *hclsyntax.LiteralValueExpr:
+		return true
+	case *hclsyntax.ScopeTraversalExpr:
+		return includeWords && len(e.Traversal) == 1
+	case *hclsyntax.ParenthesesExpr:
+		return isPlainHclExpression(e.Expression, includeWords)
+	case *hclsyntax.UnaryOpExpr:
+		return e.Op == hclsyntax.OpNegate && isPlainHclExpression(e.Val, includeWords)
+	case *hclsyntax.BinaryOpExpr:
+		// comparisons and logic do not look like text, unlike the arithmetic in 2024-01-01 or text/plain
+		return e.Op.Type == cty.Number && isPlainHclExpression(e.LHS, includeWords) && isPlainHclExpression(e.RHS, includeWords)
+	}
+	return false
+}
+
 // typedHclExpressionTokens returns the tokens for a string typed in the yq expression to
-// replace an expression or template read from HCL, or false if it is not valid as one.
+// replace an expression or template read from HCL, or false if it is not valid as one or
+// is clearly text.
 func typedHclExpressionTokens(valueNode *CandidateNode) (hclwrite.Tokens, bool) {
 	raw := valueNode.RawExpression
 	if raw == nil || !raw.Typed || !raw.matches(valueNode) {
@@ -465,7 +497,7 @@ func typedHclExpressionTokens(valueNode *CandidateNode) (hclwrite.Tokens, bool) 
 	}
 	if raw.Style == 0 {
 		if tokens, err := hclExpressionTokens(raw.Value, false); err == nil {
-			return tokens, true
+			return tokens, !isPlainHclText(raw)
 		}
 	}
 	// a template can also replace a plain expression

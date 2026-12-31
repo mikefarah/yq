@@ -18,15 +18,21 @@ disables it (unsafe for untrusted input).
 total. Set `--max-hcl-loop-iterations` to change the limit; `-1` disables it (unsafe for untrusted input). This only
 stops runaway loops: a file with few iterations can still create very large values.
 
-Expressions and templates read from HCL input are written back unchanged, unless their value is modified. A string typed
-in the yq expression that replaces one, e.g. `.size = "var.large"`, is written as an expression or template too, if it is
-a valid one. This includes bare words, numbers and dates: to replace an expression with the text `large`, use
-`.size = "large" | .size style="double"`. A template keeps its quotes, so only the `${...}` and `%{...}` in the new
-string are evaluated: replace `"${var.old}"` with `"${var.new}"` rather than `"var.new"`.
+Expressions and templates read from HCL input are written back unchanged, unless an operator gives them a different
+value. A string typed in the yq expression that replaces one, e.g. `.size = "var.large"`, is written as an expression or
+template too, if it is a valid one.
+
+Plain text typed over an expression is still quoted: numbers, dates, sums, `true`, `false` and `null`, and words such as
+`us-east-1` or `text/plain`, unless the words replace something without a `.` (e.g. `type = string`). Leave out the yq
+quotes to write a number or boolean, e.g. `.size = 5`. Text that looks like a reference, such as `t3.large`, is written
+as one, so set its style to keep it as text: `.size = "t3.large" | .size style="double"`.
+
+A template keeps its quotes, so only the `${...}` and `%{...}` in the new string are evaluated: replace `"${var.old}"`
+with `"${var.new}"` rather than `"var.new"`.
 
 All other strings are written as quoted string literals, with `${` and `%{` escaped. This includes those from other
-formats, environment variables, files, variables and `eval`, computed values such as `sub` or `"\(...)"`, new attributes,
-and any that replace a quoted string. yq logs a warning (once per run) when it quotes a string that would otherwise be
+formats, environment variables, files, variables and `eval`, values changed by operators such as `sub`, new attributes,
+and any that replace quoted text or a number. yq logs a warning (once per run) when it quotes a string that would otherwise be
 written as an HCL expression, other than a bare word such as `prod`.
 
 Use `strenv` for untrusted values rather than building the yq expression from them, as yq cannot tell those apart from

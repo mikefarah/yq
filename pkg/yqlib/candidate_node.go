@@ -58,8 +58,8 @@ type RawExpression struct {
 	Source string
 	// StringLiteral is true when Source is a quoted string or heredoc with nothing to evaluate
 	StringLiteral bool
-	// Typed is true when Value is instead a string typed in the yq expression, replacing a source
-	// expression. Source is not set, as the encoder decides how, and if, it can be written.
+	// Typed is true when Value is instead a string typed in the yq expression to replace Source.
+	// The encoder decides how, and if, it can be written as an expression.
 	Typed bool
 }
 
@@ -67,6 +67,11 @@ type RawExpression struct {
 // unchanged or has been cleared.
 func (r *RawExpression) matches(n *CandidateNode) bool {
 	return r.Value == n.Value && (r.Style == n.Style || n.Style == 0)
+}
+
+// hasEscapes reports whether Value is not in Source as is, on its own, in quotes or in a heredoc.
+func (r *RawExpression) hasEscapes() bool {
+	return r.Source != r.Value && r.Source != `"`+r.Value+`"` && !strings.Contains(r.Source, "\n"+r.Value)
 }
 
 func createStringScalarNode(stringValue string) *CandidateNode {
@@ -479,6 +484,16 @@ func (n *CandidateNode) doCopy(cloneContent bool, cloneKey bool) *CandidateNode 
 	return clone
 }
 
+// keepsRawExpression reports whether updating from other would leave the value as the source
+// describes it (e.g. a sub that matches nothing), so the source still applies. This only ever
+// keeps source read from a file, so it is safe wherever other comes from. A value with its own
+// source replaces it, as different sources can have the same value, e.g. "$${x}" and "${x}".
+func (n *CandidateNode) keepsRawExpression(other *CandidateNode) bool {
+	return n.RawExpression != nil && !n.RawExpression.Typed && n.RawExpression.matches(n) &&
+		other.Kind == ScalarNode && other.Tag == "!!str" && other.Value == n.Value &&
+		(other.RawExpression == nil || other.RawExpression.Value != other.Value)
+}
+
 // updates this candidate from the given candidate node
 func (n *CandidateNode) UpdateFrom(other *CandidateNode, prefs assignPreferences) {
 	if n == other {
@@ -496,13 +511,16 @@ func (n *CandidateNode) UpdateFrom(other *CandidateNode, prefs assignPreferences
 	n.Kind = other.Kind
 	n.AddChildren(other.Content)
 
+	keepsExpression := n.keepsRawExpression(other)
 	n.Value = other.Value
 
 	targetIsRawExpression := n.RawExpression != nil
 	n.UpdateAttributesFrom(other, prefs)
 
 	// RawExpression describes the value, so it is only copied along with the value
-	n.RawExpression = other.RawExpression
+	if !keepsExpression {
+		n.RawExpression = other.RawExpression
+	}
 	if targetIsRawExpression && other.RawExpression != nil && !other.RawExpression.Typed {
 		// when replacing one decoded expression with another (e.g. HCL to HCL), keep the
 		// source's style, as a raw expression is only written as such with its decoded style

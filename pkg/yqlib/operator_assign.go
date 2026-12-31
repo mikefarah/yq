@@ -11,10 +11,18 @@ type assignPreferences struct {
 // so that it can be written as an expression too.
 func assignValue(target *CandidateNode, source *CandidateNode, prefs assignPreferences, typedString bool) {
 	replaced := target.RawExpression
-	replacesExpression := typedString && replaced != nil && !replaced.StringLiteral && replaced.matches(target)
+	replacesSource := typedString && replaced != nil && replaced.matches(target)
 	target.UpdateFrom(source, prefs)
-	if replacesExpression {
-		target.RawExpression = &RawExpression{Value: source.Value, Style: replaced.Style, Typed: true}
+	if !replacesSource {
+		return
+	}
+	switch {
+	case !replaced.Typed && source.Value == replaced.Value && !replaced.hasEscapes():
+		// the same text as in the source, so UpdateFrom kept it
+	case replaced.StringLiteral:
+		target.RawExpression = nil
+	default:
+		target.RawExpression = &RawExpression{Value: source.Value, Style: replaced.Style, Source: replaced.Source, Typed: true}
 	}
 }
 
