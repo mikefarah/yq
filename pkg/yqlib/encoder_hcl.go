@@ -448,13 +448,6 @@ func hclCandidateExpressionSource(valueNode *CandidateNode) (string, bool) {
 	return "", false
 }
 
-// hclStyleCleared reports whether a scalar read from HCL has had its style cleared, which
-// keeps its meaning. With SecurityAllowUnquotedExpressions, clearing the style of a string
-// literal is instead how it is turned into an expression.
-func (he *hclEncoder) hclStyleCleared(valueNode *CandidateNode) bool {
-	return valueNode.Style == 0 && (!he.prefs.SecurityAllowUnquotedExpressions || !valueNode.RawExpression.StringLiteral)
-}
-
 // hclEscapes removes the escapes for ${ and %{
 var hclEscapes = strings.NewReplacer("$${", "", "%%{", "")
 
@@ -538,7 +531,7 @@ func mustEscapeHcl(valueNode *CandidateNode) bool {
 	}
 	if showHclEscapedWarning && valueNode.Value != raw.Value {
 		log.Warningf("HCL output: escaping every ${ and %%{ in %q, as the value in the file had escapes and yq cannot tell which to keep. "+
-			"To write a new template, delete the old value first. Further warnings are suppressed.", valueNode.Value)
+			"To write a new template, set style=\"\" on it. Further warnings are suppressed.", valueNode.Value)
 		showHclEscapedWarning = false
 	}
 	return true
@@ -551,7 +544,7 @@ func mustEscapeHcl(valueNode *CandidateNode) bool {
 // templates. Others are only written raw when SecurityAllowUnquotedExpressions is set and
 // they are valid HCL expressions or templates.
 func (he *hclEncoder) rawHclExpressionTokens(valueNode *CandidateNode) (hclwrite.Tokens, bool, error) {
-	if raw := valueNode.RawExpression; raw != nil && raw.Source != "" && raw.Value == valueNode.Value && (raw.Style == valueNode.Style || he.hclStyleCleared(valueNode)) {
+	if raw := valueNode.RawExpression; raw != nil && raw.Source != "" && raw.Value == valueNode.Value && (raw.Style == valueNode.Style || valueNode.Style == 0) {
 		tokens, err := hclExpressionTokens(raw.Source, true, true)
 		return tokens, err == nil, err
 	}

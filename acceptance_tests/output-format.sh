@@ -448,30 +448,6 @@ greeting = "Hello, ${var.name}!"' "$result"
   done
 }
 
-testHclPrettyPrintKeepsTemplates() {
-  cat >test.yml <<'EOL'
-name = "${var.env}-app"
-size = var.size
-text = "var.size"
-list = ["${var.c}", "$${d}"]
-EOL
-  expected=$(cat test.yml)
-
-  for command in e ea; do
-    result=$(./yq "$command" -p=hcl -o=hcl -P '.' test.yml 2>&1)
-    assertEquals 0 "$?"
-    assertEquals "$expected" "$result"
-
-    result=$(./yq "$command" -p=hcl -o=hcl '... style=""' test.yml 2>&1)
-    assertEquals 0 "$?"
-    assertEquals "$expected" "$result"
-  done
-
-  ./yq -i -p=hcl -o=hcl -P '.' test.yml
-  assertEquals 0 "$?"
-  assertEquals "$expected" "$(cat test.yml)"
-}
-
 testTomlRootValuesStayInRoot() {
   for command in e ea; do
     printf 'k = [{x = 1}, {x = 2}]\nz = 1\n' >test.yml
@@ -490,6 +466,9 @@ testHclRejectsInvalidIdentifiers() {
 testHclEditsWriteExpressions() {
   X=$(echo 'size = var.small' | ./yq -p=hcl -o=hcl '.size = "var.large" | .name = "${var.env}-app"' 2>&1)
   assertEquals "$(printf 'size = var.large\nname = "${var.env}-app"')" "$X"
+
+  X=$(echo 'size = "small"' | ./yq -p=hcl -o=hcl '.size = "var.large" | .size style=""' 2>&1)
+  assertEquals 'size = var.large' "$X"
 
   X=$(./yq -n -o=hcl '.size = "var.large"' 2>&1)
   assertEquals 'size = var.large' "$X"

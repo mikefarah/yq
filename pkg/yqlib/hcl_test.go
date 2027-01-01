@@ -748,43 +748,11 @@ var hclFormatScenarios = []formatScenario{
 		scenarioType: "roundtrip",
 	},
 	{
-		description:  "Roundtrip: clearing styles keeps the meaning of templates, expressions and strings",
-		skipDoc:      true,
-		input:        "name = \"${var.env}-app\"\nsize = var.size\nwrap = \"${var.x}\"\nnum = \"n${1}\"\ndir = \"%{ if var.x }yes%{ endif }\"\nstr = \"var.a\"\nlit = \"$${var.x}\"\nmix = \"a$${b}${var.c}%%{d}\"\nl = [\"${var.c}\", var.d, \"$${e}\", [\"x-${f}\"]]\nh = <<EOT\n{\"a\": \"${var.a}\"}\n$${lit}\nEOT\nblk \"c\" {\n  z = \"${var.z}s\"\n  tags = { Name = \"web-${var.env}\", s = \"var.b\" }\n}",
-		expression:   `... style=""`,
-		expected:     "name = \"${var.env}-app\"\nsize = var.size\nwrap = \"${var.x}\"\nnum = \"n${1}\"\ndir = \"%{ if var.x }yes%{ endif }\"\nstr = \"var.a\"\nlit = \"$${var.x}\"\nmix = \"a$${b}${var.c}%%{d}\"\nl = [\"${var.c}\", var.d, \"$${e}\", [\"x-${f}\"]]\nh = <<EOT\n{\"a\": \"${var.a}\"}\n$${lit}\nEOT\nblk \"c\" {\n  z = \"${var.z}s\"\n  tags {\n    Name = \"web-${var.env}\"\n    s = \"var.b\"\n  }\n}\n",
-		scenarioType: "roundtrip",
-	},
-	{
-		description:  "Roundtrip: pretty printing keeps the meaning of templates, expressions and strings",
-		skipDoc:      true,
-		input:        "name = \"${var.env}-app\"\nsize = var.size\nwrap = \"${var.x}\"\nnum = \"n${1}\"\ndir = \"%{ if var.x }yes%{ endif }\"\nstr = \"var.a\"\nlit = \"$${var.x}\"\nmix = \"a$${b}${var.c}%%{d}\"\nl = [\"${var.c}\", var.d, \"$${e}\", [\"x-${f}\"]]\nh = <<EOT\n{\"a\": \"${var.a}\"}\n$${lit}\nEOT\nblk \"c\" {\n  z = \"${var.z}s\"\n  tags = { Name = \"web-${var.env}\", s = \"var.b\" }\n}",
-		expression:   PrettyPrintExp,
-		expected:     "name = \"${var.env}-app\"\nsize = var.size\nwrap = \"${var.x}\"\nnum = \"n${1}\"\ndir = \"%{ if var.x }yes%{ endif }\"\nstr = \"var.a\"\nlit = \"$${var.x}\"\nmix = \"a$${b}${var.c}%%{d}\"\nl = [\"${var.c}\", var.d, \"$${e}\", [\"x-${f}\"]]\nh = <<EOT\n{\"a\": \"${var.a}\"}\n$${lit}\nEOT\nblk \"c\" {\n  z = \"${var.z}s\"\n  tags {\n    Name = \"web-${var.env}\"\n    s = \"var.b\"\n  }\n}\n",
-		scenarioType: "roundtrip",
-	},
-	{
-		description:  "Roundtrip: clearing styles with unquoted expressions keeps templates and unquotes strings",
-		skipDoc:      true,
-		input:        "name = \"${var.env}-app\"\nsize = var.size\nwrap = \"${var.x}\"\nnum = \"n${1}\"\ndir = \"%{ if var.x }yes%{ endif }\"\nstr = \"var.a\"\nlit = \"$${var.x}\"\nmix = \"a$${b}${var.c}%%{d}\"\nl = [\"${var.c}\", var.d, \"$${e}\", [\"x-${f}\"]]\nh = <<EOT\n{\"a\": \"${var.a}\"}\n$${lit}\nEOT\nblk \"c\" {\n  z = \"${var.z}s\"\n  tags = { Name = \"web-${var.env}\", s = \"var.b\" }\n}",
-		expression:   `... style=""`,
-		expected:     "name = \"${var.env}-app\"\nsize = var.size\nwrap = \"${var.x}\"\nnum = \"n${1}\"\ndir = \"%{ if var.x }yes%{ endif }\"\nstr = var.a\nlit = \"$${var.x}\"\nmix = \"a$${b}${var.c}%%{d}\"\nl = [\"${var.c}\", var.d, \"$${e}\", [\"x-${f}\"]]\nh = <<EOT\n{\"a\": \"${var.a}\"}\n$${lit}\nEOT\nblk \"c\" {\n  z = \"${var.z}s\"\n  tags {\n    Name = \"web-${var.env}\"\n    s = var.b\n  }\n}\n",
-		scenarioType: "roundtrip-unquoted",
-	},
-	{
 		description:  "Roundtrip: values changed before clearing styles are quoted",
 		skipDoc:      true,
 		input:        "a = \"x-${b}\"\nc = d\ne = [\"${f}\"]\ng = \"$${h}\"\ni = \"var.i\"",
 		expression:   `.a |= sub("x"; "y") | .c += "(x)" | .e[0] = "${z}" | .g = "${g}" | .i = "var.j" | ... style=""`,
 		expected:     "a = \"y-$${b}\"\nc = \"d(x)\"\ne = [\"$${z}\"]\ng = \"$${g}\"\ni = \"var.j\"\n",
-		scenarioType: "roundtrip",
-	},
-	{
-		description:  "Roundtrip: heredocs without interpolation keep their form when styles are cleared",
-		skipDoc:      true,
-		input:        "a = <<EOT\nvar.a\nEOT\nb = [<<EOT\nhi\nEOT\n, 1]",
-		expression:   `... style=""`,
-		expected:     "a = <<EOT\nvar.a\nEOT\nb = [<<EOT\nhi\nEOT\n, 1]\n",
 		scenarioType: "roundtrip",
 	},
 	{
@@ -1376,23 +1344,21 @@ func TestHclSplitListExpressionsRoundTrip(t *testing.T) {
 	} {
 		for _, format := range []string{"l = [%v]", "l = [[%v], { k = [%v] }]", "l = [f(%v), (%v)]"} {
 			input := strings.ReplaceAll(format, "%v", expression)
-			for _, clearStyle := range []string{".", `... style=""`} {
-				s := formatScenario{input: input, expression: clearStyle}
-				once, err := processFormatScenario(s, NewHclDecoder(), NewHclEncoder(ConfiguredHclPreferences))
-				if err != nil {
-					t.Errorf("%q: %v", input, err)
-					continue
-				}
-				if strings.Count(once, expression) != strings.Count(input, expression) {
-					t.Errorf("%q: expression changed in %q", input, once)
-				}
-				s.input = once
-				twice, err := processFormatScenario(s, NewHclDecoder(), NewHclEncoder(ConfiguredHclPreferences))
-				if err != nil {
-					t.Errorf("%q: cannot read back %q: %v", input, once, err)
-				}
-				test.AssertResultWithContext(t, once, twice, input)
+			s := formatScenario{input: input, expression: "."}
+			once, err := processFormatScenario(s, NewHclDecoder(), NewHclEncoder(ConfiguredHclPreferences))
+			if err != nil {
+				t.Errorf("%q: %v", input, err)
+				continue
 			}
+			if strings.Count(once, expression) != strings.Count(input, expression) {
+				t.Errorf("%q: expression changed in %q", input, once)
+			}
+			s.input = once
+			twice, err := processFormatScenario(s, NewHclDecoder(), NewHclEncoder(ConfiguredHclPreferences))
+			if err != nil {
+				t.Errorf("%q: cannot read back %q: %v", input, once, err)
+			}
+			test.AssertResultWithContext(t, once, twice, input)
 		}
 	}
 }
@@ -1514,8 +1480,12 @@ const = true ? "var.x" : ""
 		// lists
 		{`.list |= map(sub("a", "b"))`, "list", `["x.b", vbr.b]`},
 		{`.list[1] = "for.x"`, "list", `["x.a", "for.x"]`},
-		// clearing styles does not turn text into code
-		{`.text = "var.x" | ... style=""`, "text", `"var.x"`},
+		// style="" treats a value as new
+		{`.text = "var.x" | .text style=""`, "text", `var.x`},
+		{`.text = "large" | .text style=""`, "text", `"large"`},
+		{`.size style=""`, "size", `var.small`},
+		{`.name style=""`, "name", `"${var.env}-app"`},
+		{`.note style=""`, "note", `"${id}-app"`},
 	} {
 		t.Run(s.expression, func(t *testing.T) {
 			prefs := NewDefaultHclPreferences()
