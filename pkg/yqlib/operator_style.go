@@ -65,7 +65,7 @@ func assignStyleOperator(d *dataTreeNavigator, context Context, expressionNode *
 			}
 		}
 
-		if raw := candidate.RawExpression; raw != nil && !raw.matches(candidate) {
+		if raw := candidate.RawExpression; raw != nil && (!raw.matches(candidate) || (style != 0 && style == raw.Style && !raw.Template)) {
 			// HCL code given a style is text, which clearing it later (e.g. pretty printing) must not undo
 			candidate.RawExpression = nil
 		}

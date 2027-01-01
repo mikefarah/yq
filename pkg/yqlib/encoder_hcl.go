@@ -328,10 +328,9 @@ func appendHclBlock(body *hclwrite.Body, blockType string, labels []string) (*hc
 
 // hclExpressionTokens checks that src is exactly one valid HCL expression and returns it
 // as a single token, so it is written verbatim and can never add attributes or blocks.
-// Only source read from HCL can contain comments, which would silently change the value
-// elsewhere, or be put in parentheses, which it needs if a newline would now end it early
-// (e.g. a list element split before an operator).
-func hclExpressionTokens(src string, readFromHcl bool) (hclwrite.Tokens, error) {
+// With addBrackets, src is put in brackets if a newline would end it early (e.g. a list element
+// split before an operator).
+func hclExpressionTokens(src string, addBrackets bool) (hclwrite.Tokens, error) {
 	src = strings.TrimSpace(src)
 	// a trailing newline is needed to close heredocs
 	terminated := []byte(src + "\n")
@@ -341,14 +340,9 @@ func hclExpressionTokens(src string, readFromHcl bool) (hclwrite.Tokens, error) 
 	if _, diags := hclsyntax.ParseExpression(terminated, "", hcl.InitialPos); diags.HasErrors() {
 		return nil, fmt.Errorf("cannot encode %q as an HCL expression: %w", src, diags)
 	}
-	if !readFromHcl {
-		if err := checkNewHclExpression(src, false); err != nil {
-			return nil, err
-		}
-	}
 	sources := []string{src}
-	if readFromHcl {
-		// a heredoc or line comment at the end needs the closing parenthesis on its own line
+	if addBrackets {
+		// a heredoc or line comment at the end needs the closing bracket on its own line
 		sources = append(sources, "("+src+")", "(\n"+src+"\n)")
 	}
 	for _, source := range sources {
@@ -359,22 +353,35 @@ func hclExpressionTokens(src string, readFromHcl bool) (hclwrite.Tokens, error) 
 	return nil, fmt.Errorf("cannot encode %q as a single HCL expression", src)
 }
 
-// checkNewHclExpression rejects expressions that are valid, but would mean something else in a list,
-// or by leaving out a comment.
-func checkNewHclExpression(src string, allowComments bool) error {
-	if !allowComments && hasHclComment(src) {
-		return fmt.Errorf("cannot encode %q as an HCL expression: it contains a comment", src)
+// newHclExpressionTokens is for code that was not read from HCL. Text such as "a # b" is valid
+// code too, so comments are only allowed if the code it replaces has some. A comment at the end,
+// or a name of "for" at the start, would change the meaning of a list it is in.
+func newHclExpressionTokens(src string, addBrackets bool, allowComments bool) (hclwrite.Tokens, error) {
+	tokens, err := hclExpressionTokens(src, addBrackets)
+	if err != nil {
+		return nil, err
 	}
-	lexed, _ := hclsyntax.LexExpression([]byte(src), "", hcl.InitialPos)
+	lexed := lexHclExpression(src)
+	if slices.ContainsFunc(lexed, isHclComment) && (!allowComments || isHclComment(lexed[len(lexed)-1])) {
+		return nil, fmt.Errorf("cannot encode %q as an HCL expression: it contains a comment", src)
+	}
 	if len(lexed) > 0 && string(lexed[0].Bytes) == "for" {
-		return fmt.Errorf("cannot encode %q as an HCL expression: it would start a for expression in a list", src)
+		return nil, fmt.Errorf("cannot encode %q as an HCL expression: it would start a for expression in a list", src)
 	}
-	return nil
+	return tokens, nil
 }
 
-func hasHclComment(src string) bool {
-	lexed, _ := hclsyntax.LexExpression([]byte(src+"\n"), "", hcl.InitialPos)
-	return slices.ContainsFunc(lexed, func(token hclsyntax.Token) bool { return token.Type == hclsyntax.TokenComment })
+// lexHclExpression returns the tokens of src, without newlines or the end of the file after it
+func lexHclExpression(src string) hclsyntax.Tokens {
+	tokens, _ := hclsyntax.LexExpression([]byte(src+"\n"), "", hcl.InitialPos)
+	for len(tokens) > 0 && (tokens[len(tokens)-1].Type == hclsyntax.TokenNewline || tokens[len(tokens)-1].Type == hclsyntax.TokenEOF) {
+		tokens = tokens[:len(tokens)-1]
+	}
+	return tokens
+}
+
+func isHclComment(token hclsyntax.Token) bool {
+	return token.Type == hclsyntax.TokenComment
 }
 
 // isHclAttributeValue reports whether src can be written after "name = " without its
@@ -467,23 +474,24 @@ func (he *hclEncoder) hclStyleCleared(valueNode *CandidateNode) bool {
 	return valueNode.Style == 0 && (!he.prefs.SecurityAllowUnquotedExpressions || !valueNode.RawExpression.StringLiteral)
 }
 
-// The reasons for writing a string as text, for debug logs
+// The reasons for writing a string as text, for the warning and debug logs
 var (
-	errHclNotCode       = errors.New("it is not HCL code from the file, and does not replace any")
-	errHclReplacesText  = errors.New("that was text too")
+	errHclNotCode       = errors.New("it does not replace HCL code")
+	errHclReplacesText  = errors.New("it replaces text")
 	errHclStyleSet      = errors.New("it was given a style")
 	errHclPlainText     = errors.New("it looks like plain text")
 	errHclQuotedStyle   = errors.New("it has a quoted style")
-	errHclAmbiguousEdit = errors.New("yq cannot tell which parts of that are escaped or directives after a change")
+	errHclAmbiguousEdit = errors.New("it changes a template with escapes or directives, and yq cannot tell which parts are code")
 )
 
-// isPlainHclText reports whether a string that replaced HCL code is more likely to be text. HCL reads ordinary text as sums: 2024-01-01, us-east-1 and text/plain are
-// subtractions and a division. A sum without variables or function calls always gives the same
-// value, so there is little reason to write one as code.
+// isPlainHclText reports whether a string that replaced HCL code is more likely to be text. HCL
+// reads some ordinary text as sums: 2024-01-01 is a subtraction and text/plain a division. A sum
+// without references or function calls always gives the same value, so there is little reason to
+// write one as code.
 //
-// A word, e.g. number, could be text or a keyword. Code that refers to something has a ".", e.g.
-// var.size, and a word replacing it is likely to be its value. Code without one is likely to be a
-// keyword, e.g. type = string, and so is a word replacing it.
+// HCL reads a word, e.g. number or us-east-1, as a name. Code that refers to something has a ".",
+// e.g. var.size, and a word replacing it is likely to be its value. Code without one is likely to
+// be a keyword, e.g. type = string, and so is a word replacing it.
 func isPlainHclText(raw *RawExpression) bool {
 	expression, diags := hclsyntax.ParseExpression([]byte(raw.Value), "", hcl.InitialPos)
 	if diags.HasErrors() {
@@ -526,9 +534,10 @@ func userReplacementTokens(valueNode *CandidateNode) (hclwrite.Tokens, error) {
 
 	// ordinary code, e.g. var.other, unless it looks like text, e.g. us-east-1
 	var codeErr error
-	if raw.Style == 0 {
+	allowComments := slices.ContainsFunc(lexHclExpression(raw.Source), isHclComment)
+	if !raw.Template {
 		var tokens hclwrite.Tokens
-		tokens, codeErr = changedHclExpressionTokens(raw.Value, raw.Source)
+		tokens, codeErr = newHclExpressionTokens(raw.Value, true, allowComments)
 		if codeErr == nil {
 			if isPlainHclText(raw) {
 				return nil, errHclPlainText
@@ -547,7 +556,7 @@ func userReplacementTokens(valueNode *CandidateNode) (hclwrite.Tokens, error) {
 		}
 		return nil, err
 	}
-	return changedHclExpressionTokens(source, raw.Source)
+	return newHclExpressionTokens(source, true, allowComments)
 }
 
 // hasAmbiguousHclEdits reports whether a changed value of a template could be wrong as code. The
@@ -560,17 +569,6 @@ func hasAmbiguousHclEdits(template string) bool {
 		}
 	}
 	return false
-}
-
-// changedHclExpressionTokens returns the tokens for code that replaces other code. Like code from
-// the file, it can be split over lines, but it can only have comments if the old code had some, as
-// "a # b" is more likely to be text.
-func changedHclExpressionTokens(src string, replaced string) (hclwrite.Tokens, error) {
-	tokens, err := hclExpressionTokens(src, true)
-	if err != nil {
-		return nil, err
-	}
-	return tokens, checkNewHclExpression(src, hasHclComment(replaced))
 }
 
 // rawHclExpressionTokens returns the tokens to write a string scalar as code, or false if it must
@@ -594,13 +592,15 @@ func (he *hclEncoder) rawHclExpressionTokens(valueNode *CandidateNode) (hclwrite
 		textReason = errHclStyleSet
 	}
 
-	tokens, err := he.otherHclExpressionTokens(valueNode)
 	if he.prefs.SecurityAllowUnquotedExpressions {
+		tokens, err := unquotedHclExpressionTokens(valueNode)
 		if err == nil {
 			log.Debugf("HCL output: writing %q as code: --security-allow-unquoted-hcl-expressions is set", valueNode.Value)
 			return tokens, true, nil
 		}
 		textReason = err
+	} else {
+		warnAboutQuotedHclExpression(valueNode, textReason)
 	}
 	if raw != nil {
 		log.Debugf("HCL output: writing %q as text, where the file had %v: %v", valueNode.Value, raw.Source, textReason)
@@ -610,33 +610,33 @@ func (he *hclEncoder) rawHclExpressionTokens(valueNode *CandidateNode) (hclwrite
 	return nil, false, nil
 }
 
-// otherHclExpressionTokens returns the tokens for a string that is only written as code if
+// unquotedHclExpressionTokens returns the tokens for a string that is only written as code if
 // SecurityAllowUnquotedExpressions is set, or an error with the reason if it is not valid.
-// Without the flag, it returns no tokens, and warns if they would have been written.
-func (he *hclEncoder) otherHclExpressionTokens(valueNode *CandidateNode) (hclwrite.Tokens, error) {
-	// Without the flag, parsing is only needed to decide whether to warn. Bare identifiers such
-	// as prod are almost always meant as strings, so don't warn.
-	if !he.prefs.SecurityAllowUnquotedExpressions && (!showHclQuotedExpressionWarning ||
-		len(valueNode.Value) > hclMaxWarningCheckLength ||
-		hclsyntax.ValidIdentifier(strings.TrimSpace(valueNode.Value))) {
-		return nil, nil
-	}
-
+func unquotedHclExpressionTokens(valueNode *CandidateNode) (hclwrite.Tokens, error) {
 	source, err := hclCandidateExpressionSource(valueNode)
 	if err != nil {
 		return nil, err
 	}
-	tokens, err := hclExpressionTokens(source, false)
-	if err != nil {
-		return nil, err
+	return newHclExpressionTokens(source, false, false)
+}
+
+// warnAboutQuotedHclExpression warns, once, about a string written as text that could be code.
+func warnAboutQuotedHclExpression(valueNode *CandidateNode, textReason error) {
+	// bare identifiers such as prod are almost always meant as strings, so don't warn
+	if !showHclQuotedExpressionWarning || len(valueNode.Value) > hclMaxWarningCheckLength ||
+		hclsyntax.ValidIdentifier(strings.TrimSpace(valueNode.Value)) {
+		return
 	}
-	if !he.prefs.SecurityAllowUnquotedExpressions {
-		log.Warningf("HCL output: writing %q as a quoted string rather than an HCL expression, as it was not read unchanged from HCL input. "+
-			"If the input is trusted, use --security-allow-unquoted-hcl-expressions to write such strings as expressions. Further warnings are suppressed.", valueNode.Value)
-		showHclQuotedExpressionWarning = false
-		return nil, nil
+	if _, err := unquotedHclExpressionTokens(valueNode); err != nil {
+		return
 	}
-	return tokens, nil
+	advice := "If the input is trusted, use --security-allow-unquoted-hcl-expressions to write such strings as expressions."
+	if errors.Is(textReason, errHclAmbiguousEdit) {
+		// the flag would make the escaped parts live
+		advice = "Edit it by hand instead."
+	}
+	log.Warningf("HCL output: writing %q as quoted text, as %v. %v Further warnings are suppressed.", valueNode.Value, textReason, advice)
+	showHclQuotedExpressionWarning = false
 }
 
 // terminateHeredoc adds the newline that must follow a heredoc's closing marker when an

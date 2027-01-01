@@ -393,7 +393,7 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode 
 		// Keep the source of every quoted string so escapes such as $${ are written back as they were
 		r := e.Range()
 		if r.Start.Byte >= 0 && r.End.Byte >= r.Start.Byte && r.End.Byte <= len(src) {
-			node.RawExpression = &RawExpression{Value: combined, Style: node.Style, Source: string(src[r.Start.Byte:r.End.Byte]), StringLiteral: stringLiteral}
+			node.RawExpression = &RawExpression{Value: combined, Style: node.Style, Source: string(src[r.Start.Byte:r.End.Byte]), Template: true, StringLiteral: stringLiteral}
 		}
 		return node
 	case *hclsyntax.TemplateWrapExpr:
@@ -404,7 +404,7 @@ func convertHclExprToNode(expr hclsyntax.Expression, src []byte) *CandidateNode 
 			value := "${" + string(src[inner.Start.Byte:inner.End.Byte]) + "}"
 			node := createScalarNode(value, value)
 			node.Style = DoubleQuotedStyle
-			node.RawExpression = &RawExpression{Value: value, Style: node.Style, Source: string(src[r.Start.Byte:r.End.Byte])}
+			node.RawExpression = &RawExpression{Value: value, Style: node.Style, Source: string(src[r.Start.Byte:r.End.Byte]), Template: true}
 			return node
 		}
 		return createHclExpressionNode(fmt.Sprintf("%v", e))

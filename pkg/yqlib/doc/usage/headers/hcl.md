@@ -26,7 +26,8 @@ strings from other formats, new attributes, and those that replace text.
 
 - It does not matter where the new value comes from, so values from environment variables and other files can become
   expressions when they replace one. Use `--security-disable-env-ops` and `--security-disable-file-ops` to disable the
-  operators that read them. Expressions in other HCL files (e.g. with `eval-all`) stay expressions.
+  operators that read them. Expressions in other HCL files (e.g. with `eval-all`) stay expressions, and values that are
+  quoted in a loaded JSON or YAML file stay text, but text from `load_str` can become an expression.
 - Plain text is still quoted: numbers, dates, sums, `true`, `false` and `null`, and words, unless the words replace
   something without a `.` (e.g. `type = string`).
 - `--security-allow-unquoted-hcl-expressions` also writes other strings as expressions or templates. Never use it with

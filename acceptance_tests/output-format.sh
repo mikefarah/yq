@@ -535,6 +535,10 @@ testHclExpressionsFromOtherHclFilesAreKept() {
   printf 'size = var.other\n' >test-other.yml
   result=$(./yq ea -p=hcl -o=hcl 'select(fi == 0) * select(fi == 1)' test.yml test-other.yml 2>&1)
   assertEquals "$(printf 'size = var.other\nname = "a"')" "$result"
+
+  printf 'note = "$${file(1)} "\nsize = var.other\n' >test-other.yml
+  result=$(./yq ea -p=hcl -o=hcl '(select(fi == 1) | (.note |= trim | .size += "[0]")) as $b | select(fi == 0) | .size = $b.note | .name = $b.size' test.yml test-other.yml 2>/dev/null)
+  assertEquals "$(printf 'size = "$${file(1)}"\nname = var.other[0]')" "$result"
 }
 
 testHclFromOtherFormatsIsQuoted() {

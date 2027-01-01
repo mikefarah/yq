@@ -26,7 +26,8 @@ strings from other formats, new attributes, and those that replace text.
 
 - It does not matter where the new value comes from, so values from environment variables and other files can become
   expressions when they replace one. Use `--security-disable-env-ops` and `--security-disable-file-ops` to disable the
-  operators that read them. Expressions in other HCL files (e.g. with `eval-all`) stay expressions.
+  operators that read them. Expressions in other HCL files (e.g. with `eval-all`) stay expressions, and values that are
+  quoted in a loaded JSON or YAML file stay text, but text from `load_str` can become an expression.
 - Plain text is still quoted: numbers, dates, sums, `true`, `false` and `null`, and words, unless the words replace
   something without a `.` (e.g. `type = string`).
 - `--security-allow-unquoted-hcl-expressions` also writes other strings as expressions or templates. Never use it with
@@ -205,7 +206,7 @@ new = "var.large"
 ```
 
 ## Edit: replace an expression with plain text
-Words and numbers in yq quotes are written as text. Leave out the yq quotes to write a number or boolean.
+Words and numbers in yq quotes are written as text. Leave out the yq quotes to write a number or boolean. A word that replaces something without a `.`, such as `uuid()`, is not quoted, so set its style: `.id = "web" | .id style="double"`.
 
 Given a sample.hcl file of:
 ```hcl
@@ -263,7 +264,7 @@ c = "$${id}-${var.new}"
 ```
 
 ## Edit: templates with escapes or directives are quoted
-yq cannot change or replace templates that have `$${`, `%{` or unicode escapes, so they become text, with a warning. Edit those by hand.
+yq cannot change or replace templates that have `$${`, `%{` or unicode escapes, so they become text, with a warning. Edit those by hand, as `--security-allow-unquoted-hcl-expressions` would also evaluate the escaped parts.
 
 Given a sample.hcl file of:
 ```hcl
