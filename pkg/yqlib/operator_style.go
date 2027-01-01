@@ -65,7 +65,7 @@ func assignStyleOperator(d *dataTreeNavigator, context Context, expressionNode *
 			}
 		}
 
-		if raw := candidate.RawExpression; raw != nil && raw.Typed && style != 0 && style != raw.Style {
+		if raw := candidate.RawExpression; raw != nil && raw.ReplacedByUser && style != 0 && style != raw.Style {
 			// the user wants text, which clearing the style later (e.g. pretty printing) must not undo
 			candidate.RawExpression = nil
 		}

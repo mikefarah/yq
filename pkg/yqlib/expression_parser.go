@@ -39,9 +39,9 @@ func (p *expressionParserImpl) ParseExpression(expression string) (*ExpressionNo
 	return p.createExpressionTree(Operations)
 }
 
-// parseUserExpression parses the expression given to an evaluator, marking the assignments of
-// strings typed in it. Other expressions (e.g. from eval) may be built from untrusted data, so
-// they must be parsed with ParseExpression, which does not.
+// parseUserExpression parses the expression in the yq command, marking assignments of strings
+// typed in it, e.g. .region = "var.other". Anything else, such as the argument of eval, may be
+// built from untrusted data, so it must be parsed with ParseExpression, which marks nothing.
 func parseUserExpression(expression string) (*ExpressionNode, error) {
 	node, err := ExpressionParser.ParseExpression(expression)
 	if err != nil {

@@ -6,23 +6,28 @@ type assignPreferences struct {
 	ClobberCustomTags   bool
 }
 
-// assignValue updates target from source. When source is a string typed in the user's expression
-// (typedString) and replaces an unchanged source expression, e.g. one read from HCL, it is marked
-// so that it can be written as an expression too.
+// assignValue updates target from source. If source was typed in the yq command (typedString) and
+// replaces HCL code, e.g. .region = "var.other" replacing var.region, it is marked as such, so that
+// the encoder can write it as code too.
 func assignValue(target *CandidateNode, source *CandidateNode, prefs assignPreferences, typedString bool) {
 	replaced := target.RawExpression
-	replacesSource := typedString && replaced != nil && replaced.matches(target)
+	replacesSource := replaced != nil && replaced.matches(target)
 	target.UpdateFrom(source, prefs)
 	if !replacesSource {
 		return
 	}
 	switch {
-	case !replaced.Typed && source.Value == replaced.Value && !replaced.hasEscapes():
-		// the same text as in the source, so UpdateFrom kept it
+	case !typedString:
+		if target.RawExpression == nil && target.Tag == "!!str" {
+			log.Debugf("treating %q as text, not code: it replaces %v, but came from elsewhere or was computed", target.Value, replaced.Source)
+		}
+	case !replaced.ReplacedByUser && source.Value == replaced.Value && !replaced.hasEscapes():
+		// the same text as in the file, so UpdateFrom kept its code
 	case replaced.StringLiteral:
+		log.Debugf("treating %q as text, not code: it replaces %v, which was quoted text", target.Value, replaced.Source)
 		target.RawExpression = nil
 	default:
-		target.RawExpression = &RawExpression{Value: source.Value, Style: replaced.Style, Source: replaced.Source, Typed: true}
+		target.RawExpression = &RawExpression{Value: source.Value, Style: replaced.Style, Source: replaced.Source, ReplacedByUser: true}
 	}
 }
 

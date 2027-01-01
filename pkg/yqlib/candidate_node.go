@@ -47,20 +47,21 @@ const (
 	EncodeHintBlock
 )
 
-// RawExpression records the source text of a scalar that a decoder read from an
-// expression rather than a string literal (e.g. an HCL function call or template).
-// Encoders may write Source unquoted only while the node's Value still equals Value, so a
-// value changed by an operator is never written as an expression, and its style is either
-// Style or has been cleared (e.g. by pretty printing). Any other style was set explicitly.
+// RawExpression records the HCL code that a scalar was read from, e.g. var.region.
+// It only applies while the node still has this Value, so a value changed by an operator is
+// never written as code, and while its style is either Style or has been cleared (e.g. by
+// pretty printing). Any other style was set explicitly.
 type RawExpression struct {
-	Value  string
-	Style  Style
+	Value string
+	Style Style
+	// Source is the HCL code that was in the file
 	Source string
 	// StringLiteral is true when Source is a quoted string or heredoc with nothing to evaluate
 	StringLiteral bool
-	// Typed is true when Value is instead a string typed in the yq expression to replace Source.
-	// The encoder decides how, and if, it can be written as an expression.
-	Typed bool
+	// ReplacedByUser is true when Value is a string typed in the yq command to replace Source,
+	// e.g. .region = "var.other" replacing var.region. Source must then never be written out:
+	// it is only used to guess whether Value is meant as code or text.
+	ReplacedByUser bool
 }
 
 // matches reports whether the node still has the value this describes, and its style is
@@ -151,8 +152,8 @@ type CandidateNode struct {
 	// EncodeHint controls how a mapping node is serialised by format-specific encoders
 	// (e.g. TOML, HCL) that support both inline and block/section representations.
 	EncodeHint EncodeHint
-	// RawExpression is set by decoders for scalars read from source expressions, and when a
-	// string typed in the yq expression replaces one.
+	// RawExpression is set for scalars read from HCL, and for strings typed in the yq command
+	// to replace HCL code.
 	RawExpression *RawExpression
 }
 
@@ -484,12 +485,12 @@ func (n *CandidateNode) doCopy(cloneContent bool, cloneKey bool) *CandidateNode 
 	return clone
 }
 
-// keepsRawExpression reports whether updating from other would leave the value as the source
-// describes it (e.g. a sub that matches nothing), so the source still applies. This only ever
-// keeps source read from a file, so it is safe wherever other comes from. A value with its own
-// source replaces it, as different sources can have the same value, e.g. "$${x}" and "${x}".
+// keepsRawExpression reports whether updating from other leaves the value as it was read from
+// the file (e.g. a sub that matches nothing), so its HCL code still applies. This only ever keeps
+// code from the file, so it is safe wherever other comes from. If other has its own HCL code, that
+// is used instead, as different code can have the same value, e.g. "$${x}" and "${x}".
 func (n *CandidateNode) keepsRawExpression(other *CandidateNode) bool {
-	return n.RawExpression != nil && !n.RawExpression.Typed && n.RawExpression.matches(n) &&
+	return n.RawExpression != nil && !n.RawExpression.ReplacedByUser && n.RawExpression.matches(n) &&
 		other.Kind == ScalarNode && other.Tag == "!!str" && other.Value == n.Value &&
 		(other.RawExpression == nil || other.RawExpression.Value != other.Value)
 }
@@ -521,7 +522,7 @@ func (n *CandidateNode) UpdateFrom(other *CandidateNode, prefs assignPreferences
 	if !keepsExpression {
 		n.RawExpression = other.RawExpression
 	}
-	if targetIsRawExpression && other.RawExpression != nil && !other.RawExpression.Typed {
+	if targetIsRawExpression && other.RawExpression != nil && !other.RawExpression.ReplacedByUser {
 		// when replacing one decoded expression with another (e.g. HCL to HCL), keep the
 		// source's style, as a raw expression is only written as such with its decoded style
 		n.Style = other.Style

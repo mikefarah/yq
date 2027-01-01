@@ -7,8 +7,10 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1509,6 +1511,8 @@ func TestHclTypedStringsReplaceExpressions(t *testing.T) {
 		{`.size = "var.a" | .size = "large"`, `var.small`, `"large"`},
 		{`.size = "large" | .size = "var.a"`, `var.small`, `var.a`},
 		{`.size = "60 * 60"`, `var.small`, `"60 * 60"`},
+		{`.size = "(5)"`, `var.small`, `(5)`},
+		{`.size = "(us-east-1)"`, `var.small`, `(us-east-1)`},
 		{`.size = "!enabled"`, `var.small`, `!enabled`},
 		{`.size = "a == b"`, `var.small`, `a == b`},
 		{`.size = "var.large" | .size = "var.large"`, `var.small`, `var.large`},
@@ -1549,6 +1553,59 @@ func TestHclTypedStringsReplaceExpressions(t *testing.T) {
 			result, err := processFormatScenario(formatScenario{input: input, expression: s.expression}, NewHclDecoder(), NewHclEncoder(ConfiguredHclPreferences))
 			test.AssertResult(t, nil, err)
 			test.AssertResult(t, strings.Replace(input, s.from, s.to, 1), result)
+		})
+	}
+}
+
+func TestHclDebugLogsExplainQuoting(t *testing.T) {
+	originalLogger, originalLevel := log.slogger, log.GetLevel()
+	t.Cleanup(func() {
+		log.SetSlogger(originalLogger)
+		log.SetLevel(originalLevel)
+	})
+	t.Setenv("X", "file(1)")
+	const notCode = `it is not code from the file, or typed in the yq command to replace code, or a style was set`
+
+	for _, s := range []struct {
+		input, expression string
+		allowUnquoted     bool
+		expected          []string
+	}{
+		{"a = var.b", `.`, false, []string{`HCL output: keeping var.b from the file`}},
+		{"a = var.b", `.a = "var.c"`, false, []string{`HCL output: writing "var.c" as code: it was typed in the yq command to replace var.b`}},
+		{"a = var.b", `.a = "us-east-1"`, false, []string{`HCL output: writing "us-east-1" as text, where the file had var.b: it looks like plain text`}},
+		{"a = var.b", `.a = "f("`, false, []string{`HCL output: writing "f(" as text, where the file had var.b: cannot encode "f(" as an HCL expression: `}},
+		{"a = var.b", `.a style="double"`, false, []string{`HCL output: writing "var.b" as text, where the file had var.b: its style was changed`}},
+		{`a = "b"`, `.a = "var.c"`, false, []string{`treating "var.c" as text, not code: it replaces "b", which was quoted text`, `HCL output: writing "var.c" as text: ` + notCode}},
+		{"a = var.b", `.a = strenv(X)`, false, []string{`treating "file(1)" as text, not code: it replaces var.b, but came from elsewhere or was computed`, `HCL output: writing "file(1)" as text: ` + notCode}},
+		{"a = var.b", `.a = strenv(X)`, true, []string{`HCL output: writing "file(1)" as code: --security-allow-unquoted-hcl-expressions is set`}},
+	} {
+		t.Run(s.input+" "+s.expression, func(t *testing.T) {
+			var messages []string
+			log.SetSlogger(slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug, ReplaceAttr: func(_ []string, attr slog.Attr) slog.Attr {
+				if attr.Key == slog.MessageKey {
+					messages = append(messages, attr.Value.String())
+				}
+				return attr
+			}})))
+			prefs := ConfiguredHclPreferences
+			if s.allowUnquoted {
+				prefs = unquotedExpressionsHclPreferences()
+			}
+			run := func(level slog.Level) string {
+				log.SetLevel(level)
+				result, err := processFormatScenario(formatScenario{input: s.input + "\n", expression: s.expression}, NewHclDecoder(), NewHclEncoder(prefs))
+				test.AssertResult(t, nil, err)
+				return result
+			}
+
+			withDebug := run(slog.LevelDebug)
+			for _, expected := range s.expected {
+				if !slices.ContainsFunc(messages, func(message string) bool { return strings.HasPrefix(message, expected) }) {
+					t.Errorf("expected a message starting with %q", expected)
+				}
+			}
+			test.AssertResult(t, withDebug, run(slog.LevelWarn))
 		})
 	}
 }
