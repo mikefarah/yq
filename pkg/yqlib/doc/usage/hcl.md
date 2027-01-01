@@ -24,18 +24,19 @@ When you edit HCL, or create it with `-n`, you know whether you mean an expressi
 When yq converts a file it can't tell, as `example.com` and `"${HOME}"` are both valid HCL, so strings are text by default.
 This keeps ordinary values intact, and stops untrusted files from adding code for tools such as Terraform to run.
 
-Editing a file with `region = var.region` and `plain = "small"`:
+Editing a file with `region = var.region`, `plain = "small"` and `tags = { Env = var.env }`:
 
 | Edit | Result |
 |---|---|
 | `.region = "var.other"` | `region = var.other` |
 | `.region = "us-east-1"` | `region = us-east-1` |
-| `.region = "us-east-1"`, then `.region style="double"` | `region = "us-east-1"` |
+| `.tags.Env = "prod"`, then `.tags.Env style="double"` | `tags = { Env = "prod" }` |
 | `.plain = "var.size"` | `plain = "var.size"` |
 | `.plain = "${var.size}-a"` | `plain = "${var.size}-a"` |
 | `.new = "var.size"` | `new = var.size` |
 | `.new = "small"` | `new = "small"` |
 
+Values in lists and objects follow the same rules, so `.tags.Env = "prod"` alone gives `Env = prod`.
 `style="double"` adds quotes, `style=""` removes them from a string you changed, and `$${` gives a literal `${`.
 
 | Converting YAML | Default | With `--security-allow-unquoted-hcl-expressions` |

@@ -2073,11 +2073,15 @@ func TestHclSystemOutput(t *testing.T) {
 
 // The tables in doc/usage/headers/hcl.md
 func TestHclDocumentedQuoting(t *testing.T) {
-	const input = "region = var.region\nplain = \"small\"\n"
+	const input = "region = var.region\nplain = \"small\"\ntags = { Env = var.env, Owner = var.owner }\nlist = [var.a, var.b]\n"
 	for expression, expected := range map[string]string{
 		`.region = "var.other"`:                          `region = var.other`,
 		`.region = "us-east-1"`:                          `region = us-east-1`,
 		`.region = "us-east-1" | .region style="double"`: `region = "us-east-1"`,
+		`.tags.Env = "prod"`:                             "tags = {\n  Env = prod\n  Owner = var.owner\n}",
+		`.tags.Env = "prod" | .tags.Env style="double"`:  "tags = {\n  Env = \"prod\"\n  Owner = var.owner\n}",
+		`.list[0] = "prod"`:                              `list = [prod, var.b]`,
+		`.list[0] = "prod" | .list[0] style="double"`:    `list = ["prod", var.b]`,
 		`.plain = "var.size"`:                            `plain = "var.size"`,
 		`.plain = "var.size" | .plain style=""`:          `plain = var.size`,
 		`.plain = "${var.size}-a"`:                       `plain = "${var.size}-a"`,
@@ -2086,7 +2090,7 @@ func TestHclDocumentedQuoting(t *testing.T) {
 		`.new = "small"`:                                 `new = "small"`,
 	} {
 		result := mustProcessFormatScenario(formatScenario{input: input, expression: expression}, NewHclDecoder(), NewHclEncoder(editingHclPreferences(false)))
-		test.AssertResultComplexWithContext(t, true, slices.Contains(strings.Split(result, "\n"), expected), expression+" gave:\n"+result)
+		test.AssertResultComplexWithContext(t, true, strings.Contains("\n"+result, "\n"+expected+"\n"), expression+" gave:\n"+result)
 	}
 	for value, expected := range map[string][]string{
 		`var.size`:        {`"var.size"`, `var.size`},
