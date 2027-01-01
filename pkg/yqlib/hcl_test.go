@@ -1480,9 +1480,13 @@ const = true ? "var.x" : ""
 		// lists
 		{`.list |= map(sub("a", "b"))`, "list", `["x.b", vbr.b]`},
 		{`.list[1] = "for.x"`, "list", `["x.a", "for.x"]`},
-		// style="" treats a value as new
+		// style="" removes the quotes from anything that is valid without them
 		{`.text = "var.x" | .text style=""`, "text", `var.x`},
-		{`.text = "large" | .text style=""`, "text", `"large"`},
+		{`.text = "large" | .text style=""`, "text", `large`},
+		{`.text = "hello world" | .text style=""`, "text", `"hello world"`},
+		{`.text style=""`, "text", `small`},
+		{`.text style="" | .text style="double"`, "text", `"small"`},
+		{`.new = "string" | .new style=""`, "new", `string`},
 		{`.size style=""`, "size", `var.small`},
 		{`.name style=""`, "name", `"${var.env}-app"`},
 		{`.note style=""`, "note", `"${id}-app"`},

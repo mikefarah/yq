@@ -34,10 +34,10 @@ When editing HCL (HCL input and output, or `-n`), a string is written as what it
 - Set `style="double"` to put quotes around a value, e.g. `.size = "large" | .size style="double"`.
 - A new attribute is an expression if it looks like one, e.g. `var.x` or `lower(var.x)`. Single words, numbers and dates
   are quoted. `example.com` looks like an expression, so set its style.
-- Set `style=""` to treat a value as a new one, e.g. to replace text with an expression:
-  `.size = "var.large" | .size style=""`.
-- Do not use `-P` or `... style=""` on HCL files. They do this to every value, so text such as `"main.tf"` becomes an
-  expression, keywords such as `string` are quoted and escapes are lost.
+- Set `style=""` to write a value without quotes, if it is valid, e.g. to replace text with an expression:
+  `.size = "var.large" | .size style=""`, or to add a keyword: `.type = "string" | .type style=""`.
+- Do not use `-P` or `... style=""` on HCL files. They do this to every value, so text such as `"web"` becomes an
+  expression, and escapes are lost.
 - `${...}` is live in quotes, and `$${` gives the characters `${`. When a value that has escapes in the file changes,
   every `${` in it is escaped, with a warning, as yq cannot tell which to keep.
 - Escaped text that is added to the end of another string, or put in `"\(...)"`, is no longer escaped. Check the result
