@@ -18,10 +18,34 @@ disables it (unsafe for untrusted input).
 total. Set `--max-hcl-loop-iterations` to change the limit; `-1` disables it (unsafe for untrusted input). This only
 stops runaway loops: a file with few iterations can still create very large values.
 
-Expressions and templates read from HCL input are written back unchanged, unless their value is modified. All other
-strings, including those from other formats, values assigned in the yq expression and modified HCL expressions, are
-written as quoted string literals, with `${` and `%{` escaped. yq logs a warning (once per run) when it quotes a string
-that would otherwise be written as an HCL expression, other than a bare word such as `prod`.
+## Expressions and quoting
+
+Expressions and templates read from HCL are written back unchanged, unless their value is modified.
+
+When editing HCL (HCL input and output, or `-n`), a string is written as what it replaces:
+
+| Edit | `size = var.small` | `size = "small"` |
+|---|---|---|
+| `.size = "var.large"` | `size = var.large` | `size = "var.large"` |
+| `.size = "${var.a}-b"` | `size = "${var.a}-b"` | `size = "${var.a}-b"` |
+| `.size = "hello world"` | `size = "hello world"` | `size = "hello world"` |
+| `.size = "large"` | `size = large` | `size = "large"` |
+
+- Set `style="double"` to put quotes around a value, e.g. `.size = "large" | .size style="double"`.
+- A new attribute is an expression if it looks like one, e.g. `var.x` or `lower(var.x)`. Single words, numbers and dates
+  are quoted. `example.com` looks like an expression, so set its style.
+- Set `style=""` to write a value without quotes, if it is valid, e.g. to replace text with an expression:
+  `.size = "var.large" | .size style=""`, or to add a keyword: `.type = "string" | .type style=""`.
+- Do not use `... style=""` on HCL files. It does this to every value, so text such as `"web"` becomes an expression,
+  and escapes are lost. `-P` is ignored for HCL output, with a warning, as it is a shorthand for this.
+- `${...}` is live in quotes, and `$${` gives the characters `${`. When a value that has escapes in the file changes,
+  every `${` in it is escaped, with a warning, as yq cannot tell which to keep.
+- Escaped text that is added to the end of another string, or put in `"\(...)"`, is no longer escaped. Check the result
+  when combining values that contain `$${`.
+- Values from `strenv`, `env` and `load` work like strings in the expression, so an untrusted one can add code.
+
+When converting other formats to HCL, all strings are quoted, with `${` and `%{` escaped. yq logs a warning (once per
+run) when it quotes a string that would otherwise be written as an HCL expression, other than a bare word such as `prod`.
 
 For trusted input, `--security-allow-unquoted-hcl-expressions` also writes plain strings that are valid HCL expressions
 unquoted, and double-quoted strings containing `${...}` or `%{...}` as templates. Other strings are still quoted. To

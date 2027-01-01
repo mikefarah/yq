@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mikefarah/yq/v4/pkg/yqlib"
 )
 
 func TestCreateEvaluateSequenceCommand(t *testing.T) {
@@ -93,6 +95,23 @@ func TestProcessExpression(t *testing.T) {
 				t.Errorf("processExpression(%q) = %q, want %q", tt.expression, result, tt.expected)
 			}
 		})
+	}
+}
+
+func TestProcessExpression_PrettyPrintIsIgnoredForHcl(t *testing.T) {
+	originalPrettyPrint, originalOutputFormat := prettyPrint, outputFormat
+	defer func() { prettyPrint, outputFormat = originalPrettyPrint, originalOutputFormat }()
+	prettyPrint = true
+
+	for format, expected := range map[string]string{
+		"hcl":  ".a",
+		"tf":   ".a",
+		"yaml": ".a | " + yqlib.PrettyPrintExp,
+	} {
+		outputFormat = format
+		if result := processExpression(".a"); result != expected {
+			t.Errorf("%v: got %q, want %q", format, result, expected)
+		}
 	}
 }
 

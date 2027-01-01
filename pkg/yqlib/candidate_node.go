@@ -49,9 +49,9 @@ const (
 
 // RawExpression records the source text of a scalar that a decoder read from an
 // expression rather than a string literal (e.g. an HCL function call or template).
-// Encoders may write Source unquoted only while the node's Value still equals Value, so a
-// value changed by an operator is never written as an expression, and its style is either
-// Style or has been cleared (e.g. by pretty printing). Any other style was set explicitly.
+// Encoders may write Source unquoted only while the node's Value still equals Value, and its
+// style is either Style or has been cleared (e.g. by pretty printing). Any other style was set
+// explicitly. When the values differ, it describes what the node's value was made from or replaced.
 type RawExpression struct {
 	Value  string
 	Style  Style
@@ -378,6 +378,9 @@ func (n *CandidateNode) CreateReplacement(kind Kind, tag string, value string) *
 		Tag:   tag,
 		Value: value,
 	}
+	if kind == ScalarNode && tag == "!!str" {
+		node.RawExpression = n.RawExpression
+	}
 	return n.CopyAsReplacement(node)
 }
 
@@ -491,12 +494,15 @@ func (n *CandidateNode) UpdateFrom(other *CandidateNode, prefs assignPreferences
 	targetIsRawExpression := n.RawExpression != nil
 	n.UpdateAttributesFrom(other, prefs)
 
-	// RawExpression describes the value, so it is only copied along with the value
-	n.RawExpression = other.RawExpression
-	if targetIsRawExpression && other.RawExpression != nil {
-		// when replacing one decoded expression with another (e.g. HCL to HCL), keep the
-		// source's style, as a raw expression is only written as such with its decoded style
-		n.Style = other.Style
+	// RawExpression describes the value, so it is only copied along with the value. A value without
+	// one keeps the record of what it replaced.
+	if raw := other.RawExpression; raw != nil {
+		n.RawExpression = raw
+		if targetIsRawExpression && raw.Value == other.Value && raw.Style == other.Style {
+			// when replacing one decoded expression with another (e.g. HCL to HCL), keep the
+			// source's style, as a raw expression is only written as such with its decoded style
+			n.Style = other.Style
+		}
 	}
 }
 

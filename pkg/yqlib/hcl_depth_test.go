@@ -88,7 +88,7 @@ func TestHclDepthLimitWhenEncodingExpressions(t *testing.T) {
 	result, err := processFormatScenario(formatScenario{input: "a: \"f([1])\"\nb: 'g([[[1]]])'\nc: 'g([[1]])'\n"}, NewYamlDecoder(ConfiguredYamlPreferences), NewHclEncoder(prefs))
 	test.AssertResult(t, nil, err)
 	test.AssertResult(t, true, strings.Contains(result, "\"g([[[1]]])\""))
-	_, err = hclExpressionTokens("g([[[1]]])", false)
+	_, err = hclExpressionTokens("g([[[1]]])", false, false)
 	if err == nil || !strings.HasPrefix(err.Error(), "HCL nesting exceeds the limit of 3 levels") {
 		t.Errorf("unexpected error: %v", err)
 	}
@@ -110,4 +110,15 @@ func TestHclDecodingIsNotQuadraticInDepth(t *testing.T) {
 	if small, large := allocations(100), allocations(1000); large > small*20 {
 		t.Errorf("10 times the depth took %v times the allocations", large/small)
 	}
+}
+
+func TestHclEditingQuotesDeeplyNestedStrings(t *testing.T) {
+	prefs := NewDefaultHclPreferences()
+	prefs.EditingHcl = true
+	value := strings.Repeat("(", 100000) + "var.a" + strings.Repeat(")", 100000)
+	var output strings.Builder
+	node := &CandidateNode{Kind: MappingNode}
+	node.AddKeyValueChild(createStringScalarNode("a"), createStringScalarNode(value))
+	test.AssertResult(t, nil, NewHclEncoder(prefs).Encode(&output, node))
+	test.AssertResult(t, "a = \""+value+"\"\n", output.String())
 }

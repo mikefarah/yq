@@ -66,6 +66,10 @@ func assignStyleOperator(d *dataTreeNavigator, context Context, expressionNode *
 		}
 
 		candidate.Style = style
+		if style == 0 {
+			// an unquoted expression, however it was written in the file
+			candidate.RawExpression = &RawExpression{}
+		}
 	}
 
 	return context, nil

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/fatih/color"
@@ -328,9 +329,9 @@ func appendHclBlock(body *hclwrite.Body, blockType string, labels []string) (*hc
 // hclExpressionTokens checks that src is exactly one valid HCL expression and returns it
 // as a single token, so it is written verbatim and can never add attributes or blocks.
 // Only source read from HCL can contain comments, which would silently change the value
-// elsewhere, or be put in parentheses, which it needs if a newline would now end it early
-// (e.g. a list element split before an operator).
-func hclExpressionTokens(src string, readFromHcl bool) (hclwrite.Tokens, error) {
+// elsewhere. Brackets are needed if a newline would now end it early (e.g. a list element
+// split before an operator).
+func hclExpressionTokens(src string, allowComments bool, addBrackets bool) (hclwrite.Tokens, error) {
 	src = strings.TrimSpace(src)
 	// a trailing newline is needed to close heredocs
 	terminated := []byte(src + "\n")
@@ -340,7 +341,7 @@ func hclExpressionTokens(src string, readFromHcl bool) (hclwrite.Tokens, error) 
 	if _, diags := hclsyntax.ParseExpression(terminated, "", hcl.InitialPos); diags.HasErrors() {
 		return nil, fmt.Errorf("cannot encode %q as an HCL expression: %w", src, diags)
 	}
-	if !readFromHcl {
+	if !allowComments {
 		lexed, _ := hclsyntax.LexExpression(terminated, "", hcl.InitialPos)
 		for _, token := range lexed {
 			if token.Type == hclsyntax.TokenComment {
@@ -349,7 +350,7 @@ func hclExpressionTokens(src string, readFromHcl bool) (hclwrite.Tokens, error) 
 		}
 	}
 	sources := []string{src}
-	if readFromHcl {
+	if addBrackets {
 		// a heredoc or line comment at the end needs the closing parenthesis on its own line
 		sources = append(sources, "("+src+")", "(\n"+src+"\n)")
 	}
@@ -371,13 +372,14 @@ func isHclAttributeValue(src string) bool {
 // hclTemplateSource converts a string containing ${...} interpolations or %{...} directives
 // into a quoted HCL template, escaping everything outside them. It lexes the string once
 // with the HCL template lexer, so its cost is linear in the length of the string.
-func hclTemplateSource(value string) (string, error) {
+// With keepEscapes, $${ and %%{ are already escaped, rather than text to escape again.
+func hclTemplateSource(value string, keepEscapes bool) (string, error) {
 	tokens, _ := hclsyntax.LexTemplate([]byte(value), "", hcl.InitialPos)
 	var source strings.Builder
 	source.WriteByte('"')
 	depth := 0
 	sequenceStart := 0
-	hasInterpolation := false
+	isTemplate := false
 	for _, token := range tokens {
 		start, end := token.Range.Start.Byte, token.Range.End.Byte
 		switch {
@@ -386,21 +388,26 @@ func hclTemplateSource(value string) (string, error) {
 			sequenceStart = start
 		case depth == 0 && token.Type == hclsyntax.TokenEOF:
 		case depth == 0:
-			source.WriteString(escapeHclTemplateLiteral(value[start:end]))
+			literal := escapeHclTemplateLiteral(value[start:end])
+			if keepEscapes && hclEscapes.Replace(value[start:end]) != value[start:end] {
+				literal = strings.NewReplacer("$$${", "$${", "%%%{", "%%{").Replace(literal)
+				isTemplate = true
+			}
+			source.WriteString(literal)
 		case token.Type == hclsyntax.TokenTemplateInterp || token.Type == hclsyntax.TokenTemplateControl:
 			depth++
 		case token.Type == hclsyntax.TokenTemplateSeqEnd:
 			depth--
 			if depth == 0 {
 				source.WriteString(value[sequenceStart:end])
-				hasInterpolation = true
+				isTemplate = true
 			}
 		}
 	}
 	if depth != 0 {
 		return "", fmt.Errorf("cannot encode %q as an HCL template: unclosed or invalid interpolation", value)
 	}
-	if !hasInterpolation {
+	if !isTemplate {
 		return "", fmt.Errorf("cannot encode %q as an HCL template: it has no interpolation", value)
 	}
 	source.WriteByte('"')
@@ -414,6 +421,8 @@ func escapeHclTemplateLiteral(literal string) string {
 }
 
 var showHclQuotedExpressionWarning = true
+
+var showHclEscapedWarning = true
 
 // hclMaxWarningCheckLength limits the strings parsed only to decide whether to warn, as
 // HCL template parsing is slow for very large strings.
@@ -429,7 +438,7 @@ func hclCandidateExpressionSource(valueNode *CandidateNode) (string, bool) {
 	case valueNode.Style == 0 || valueNode.Style&LiteralStyle != 0:
 		return valueNode.Value, true
 	case valueNode.Style&DoubleQuotedStyle != 0 && (strings.Contains(valueNode.Value, "${") || strings.Contains(valueNode.Value, "%{")):
-		template, err := hclTemplateSource(valueNode.Value)
+		template, err := hclTemplateSource(valueNode.Value, false)
 		if err != nil {
 			log.Debugf("writing %q as a quoted string: %v", valueNode.Value, err)
 			return "", false
@@ -439,22 +448,114 @@ func hclCandidateExpressionSource(valueNode *CandidateNode) (string, bool) {
 	return "", false
 }
 
-// hclStyleCleared reports whether a scalar read from HCL has had its style cleared, which
-// keeps its meaning. With SecurityAllowUnquotedExpressions, clearing the style of a string
-// literal is instead how it is turned into an expression.
-func (he *hclEncoder) hclStyleCleared(valueNode *CandidateNode) bool {
-	return valueNode.Style == 0 && (!he.prefs.SecurityAllowUnquotedExpressions || !valueNode.RawExpression.StringLiteral)
+// hclEscapes removes the escapes for ${ and %{
+var hclEscapes = strings.NewReplacer("$${", "", "%%{", "")
+
+var hclComments = regexp.MustCompile(`#|//|/\*`)
+
+func countHclTemplates(value string) int {
+	return strings.Count(value, "${") + strings.Count(value, "%{")
+}
+
+// hasHiddenHclEscapes reports whether quoted HCL source had escapes that its value does not show,
+// as "$${x}" and "${x}" have the same value.
+func hasHiddenHclEscapes(raw *RawExpression) bool {
+	if raw == nil || raw.Style == 0 {
+		return false
+	}
+	if raw.StringLiteral {
+		return countHclTemplates(raw.Value) > 0
+	}
+	return slices.ContainsFunc([]string{"$${", "%{", `\u`, `\U`}, func(escape string) bool {
+		return strings.Contains(raw.Source, escape)
+	})
+}
+
+// isPlainHclText reports whether a valid expression is only made of words, numbers and sums, and so
+// is more likely to be text, e.g. us-east-1, 2024-01-01 or text/plain.
+func isPlainHclText(expression hclsyntax.Expression) bool {
+	switch e := expression.(type) {
+	case *hclsyntax.LiteralValueExpr:
+		return true
+	case *hclsyntax.ScopeTraversalExpr:
+		return len(e.Traversal) == 1
+	case *hclsyntax.UnaryOpExpr:
+		return e.Op == hclsyntax.OpNegate && isPlainHclText(e.Val)
+	case *hclsyntax.BinaryOpExpr:
+		return e.Op.Type == cty.Number && isPlainHclText(e.LHS) && isPlainHclText(e.RHS)
+	}
+	return false
+}
+
+// isHclCode reports whether a string changed or added when editing HCL is code rather than text: it
+// replaces or was made from code, or is new and looks like code. Quoted styles make it text.
+func isHclCode(valueNode *CandidateNode) bool {
+	if valueNode.Style != 0 || checkHclDepth([]byte(valueNode.Value), true) != nil {
+		return false
+	}
+	if valueNode.RawExpression != nil {
+		return valueNode.RawExpression.Style == 0
+	}
+	expression, diags := hclsyntax.ParseExpression([]byte(valueNode.Value), "", hcl.InitialPos)
+	return !diags.HasErrors() && !isPlainHclText(expression)
+}
+
+// editedHclTokens returns the tokens for a string changed or added when editing HCL, or false if it
+// is text. As in HCL, ${...} is live in quotes, and $${ gives the characters ${.
+func editedHclTokens(valueNode *CandidateNode) (hclwrite.Tokens, bool) {
+	// a name such as for.x is not valid at the start of a list
+	if isHclCode(valueNode) && isHclAttributeValue("["+valueNode.Value+"\n]") {
+		raw := valueNode.RawExpression
+		hadComments := raw != nil && hclComments.MatchString(raw.Source)
+		if tokens, err := hclExpressionTokens(valueNode.Value, hadComments, true); err == nil {
+			return tokens, true
+		}
+	}
+	if countHclTemplates(valueNode.Value) == 0 {
+		return nil, false
+	}
+	source, err := hclTemplateSource(valueNode.Value, true)
+	if err != nil {
+		log.Debugf("writing %q as a quoted string: %v", valueNode.Value, err)
+		return nil, false
+	}
+	tokens, err := hclExpressionTokens(source, false, true)
+	return tokens, err == nil
+}
+
+// mustEscapeHcl reports whether a changed string has a ${ that may have been escaped in the file.
+func mustEscapeHcl(valueNode *CandidateNode) bool {
+	raw := valueNode.RawExpression
+	if !hasHiddenHclEscapes(raw) || countHclTemplates(hclEscapes.Replace(valueNode.Value)) == 0 {
+		return false
+	}
+	if showHclEscapedWarning && valueNode.Value != raw.Value {
+		log.Warningf("HCL output: escaping every ${ and %%{ in %q, as the value in the file had escapes and yq cannot tell which to keep. "+
+			"To write a new template, set style=\"\" on it. Further warnings are suppressed.", valueNode.Value)
+		showHclEscapedWarning = false
+	}
+	return true
 }
 
 // rawHclExpressionTokens returns the tokens to write unquoted for a string scalar, or
 // false if it must be written as a quoted string literal. Expressions read by the HCL
 // decoder are written raw while their value is unchanged and their style is unchanged or
-// cleared. Other strings are only written raw when SecurityAllowUnquotedExpressions is set
-// and they are valid HCL expressions or templates.
+// cleared. Strings changed or added when editing HCL are written raw if they are code or
+// templates. Others are only written raw when SecurityAllowUnquotedExpressions is set and
+// they are valid HCL expressions or templates.
 func (he *hclEncoder) rawHclExpressionTokens(valueNode *CandidateNode) (hclwrite.Tokens, bool, error) {
-	if raw := valueNode.RawExpression; raw != nil && raw.Value == valueNode.Value && (raw.Style == valueNode.Style || he.hclStyleCleared(valueNode)) {
-		tokens, err := hclExpressionTokens(raw.Source, true)
+	if raw := valueNode.RawExpression; raw != nil && raw.Source != "" && raw.Value == valueNode.Value && (raw.Style == valueNode.Style || valueNode.Style == 0) {
+		tokens, err := hclExpressionTokens(raw.Source, true, true)
 		return tokens, err == nil, err
+	}
+
+	if he.prefs.EditingHcl {
+		if mustEscapeHcl(valueNode) {
+			return nil, false, nil
+		}
+		if tokens, ok := editedHclTokens(valueNode); ok || !he.prefs.SecurityAllowUnquotedExpressions {
+			return tokens, ok, nil
+		}
 	}
 
 	// Without the flag, expression parsing is only needed to decide whether to warn. Bare
@@ -469,7 +570,7 @@ func (he *hclEncoder) rawHclExpressionTokens(valueNode *CandidateNode) (hclwrite
 	if !ok {
 		return nil, false, nil
 	}
-	tokens, err := hclExpressionTokens(source, false)
+	tokens, err := hclExpressionTokens(source, false, false)
 	if err != nil {
 		log.Debugf("writing %q as a quoted string: %v", valueNode.Value, err)
 		return nil, false, nil

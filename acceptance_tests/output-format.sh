@@ -448,30 +448,6 @@ greeting = "Hello, ${var.name}!"' "$result"
   done
 }
 
-testHclPrettyPrintKeepsTemplates() {
-  cat >test.yml <<'EOL'
-name = "${var.env}-app"
-size = var.size
-text = "var.size"
-list = ["${var.c}", "$${d}"]
-EOL
-  expected=$(cat test.yml)
-
-  for command in e ea; do
-    result=$(./yq "$command" -p=hcl -o=hcl -P '.' test.yml 2>&1)
-    assertEquals 0 "$?"
-    assertEquals "$expected" "$result"
-
-    result=$(./yq "$command" -p=hcl -o=hcl '... style=""' test.yml 2>&1)
-    assertEquals 0 "$?"
-    assertEquals "$expected" "$result"
-  done
-
-  ./yq -i -p=hcl -o=hcl -P '.' test.yml
-  assertEquals 0 "$?"
-  assertEquals "$expected" "$(cat test.yml)"
-}
-
 testTomlRootValuesStayInRoot() {
   for command in e ea; do
     printf 'k = [{x = 1}, {x = 2}]\nz = 1\n' >test.yml
@@ -485,6 +461,39 @@ testHclRejectsInvalidIdentifiers() {
   result=$(echo '{"a = 1\nb": 1}' | ./yq -p=json -o=hcl '.' 2>&1)
   assertEquals 1 "$?"
   assertContains "$result" "is not a valid HCL identifier"
+}
+
+testHclEditsWriteExpressions() {
+  X=$(echo 'size = var.small' | ./yq -p=hcl -o=hcl '.size = "var.large" | .name = "${var.env}-app"' 2>&1)
+  assertEquals "$(printf 'size = var.large\nname = "${var.env}-app"')" "$X"
+
+  X=$(echo 'size = "small"' | ./yq -p=hcl -o=hcl '.size = "var.large" | .size style=""' 2>&1)
+  assertEquals 'size = var.large' "$X"
+
+  X=$(./yq -n -o=hcl '.size = "var.large"' 2>&1)
+  assertEquals 'size = var.large' "$X"
+}
+
+testHclIgnoresPrettyPrint() {
+  input='name = "web"
+note = "$${id}"
+tags = { Env = "a" }'
+  for command in e ea; do
+    expected=$(echo "$input" | ./yq "$command" -p=hcl -o=hcl '.')
+    X=$(echo "$input" | ./yq "$command" -p=hcl -o=hcl -P '.' 2>/dev/null)
+    assertEquals "$expected" "$X"
+
+    X=$(echo "$input" | ./yq "$command" -p=hcl -o=hcl -P '.' 2>&1 >/dev/null)
+    assertContains "$X" "ignoring --prettyPrint/-P"
+  done
+
+  X=$(echo 'name = "web"' | ./yq -p=hcl -o=yaml -P '.' 2>&1)
+  assertEquals 'name: web' "$X"
+}
+
+testHclFromOtherFormatsIsQuoted() {
+  X=$(echo '{"size": "var.small", "name": "${var.env}-app"}' | ./yq -p=json -o=hcl '.size = "var.large"' 2>/dev/null)
+  assertEquals "$(printf 'size = "var.large"\nname = "$${var.env}-app"')" "$X"
 }
 
 source ./scripts/shunit2
