@@ -279,6 +279,9 @@ func TestEvaluateSequence_ExitStatus(t *testing.T) {
 }
 
 func TestProcessExpressionWhenEditingHcl(t *testing.T) {
+	if yqlib.NewHclEncoder(yqlib.ConfiguredHclPreferences) == nil {
+		t.Skip("HCL is not in this build")
+	}
 	originalPrettyPrint, originalInput, originalOutput, originalNullInput := prettyPrint, inputFormat, outputFormat, nullInput
 	defer func() {
 		prettyPrint, inputFormat, outputFormat, nullInput = originalPrettyPrint, originalInput, originalOutput, originalNullInput

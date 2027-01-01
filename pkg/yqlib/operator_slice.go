@@ -3,6 +3,7 @@ package yqlib
 import (
 	"container/list"
 	"fmt"
+	"strings"
 )
 
 func getSliceNumber(d *dataTreeNavigator, context Context, node *CandidateNode, expressionNode *ExpressionNode) (int, error) {
@@ -46,6 +47,10 @@ func sliceStringNode(lhsNode *CandidateNode, firstNumber int, secondNumber int) 
 	slicedString := string(runes[relativeFirstNumber:relativeSecondNumber])
 	replacement := lhsNode.createEditedString(slicedString)
 	replacement.Style = lhsNode.Style
+	if relativeFirstNumber > 0 && strings.HasPrefix(slicedString, string(runes[relativeFirstNumber-1])+"{") {
+		// this cut $${ or %%{ in half, so what is left was escaped
+		replacement.RawExpression = nil
+	}
 	return replacement
 }
 

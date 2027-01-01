@@ -6,6 +6,17 @@ import "strings"
 // it reads, and it follows a string when the yq command changes or copies it, e.g. with sub, so that
 // text stays text and code stays code. A string without one is text, but what it was made from is not
 // known, so the encoder escapes any ${ in it.
+//
+// These are the valid combinations of the booleans:
+//
+//	code in the file, e.g. var.region               none
+//	template in the file, e.g. "${var.env}-app"     Template
+//	text in the file, e.g. "small"                  Template, StringLiteral
+//	any of those, changed by the yq command         the same, and ReplacedByUser
+//	code from the yq command                        ReplacedByUser
+//	text from the yq command                        ReplacedByUser, StringLiteral
+//	string typed in it, and not used yet            ReplacedByUser, IsNew
+//	the same, joined to text from the file          ReplacedByUser, IsNew, HasFileText
 type RawExpression struct {
 	// Value and Style are what the file had. Source is written back while the value is unchanged.
 	Value string
@@ -36,6 +47,10 @@ var (
 
 func (r *RawExpression) isFromFile() bool {
 	return r != nil && !r.ReplacedByUser
+}
+
+func (r *RawExpression) isCode() bool {
+	return r != nil && !r.Template && !r.StringLiteral && !r.IsNew
 }
 
 // hasEscapes reports whether the file had escapes, such as $${, which the value does not show: "$${x}"
@@ -98,7 +113,8 @@ func (n *CandidateNode) combinedRawExpression(other *CandidateNode) *RawExpressi
 		return n.RawExpression
 	case other.mayHaveHclEscapes() || joinsTemplate || closesTemplate:
 		return nil
-	case n.RawExpression == nil && !n.mayHaveHclEscapes():
+	case n.RawExpression == nil && !n.mayHaveHclEscapes() && hasHclTemplate(other.Value):
+		// all of its ${ are from the yq command, so they are live
 		return typedText
 	case n.RawExpression.isOnlyTyped():
 		return &RawExpression{ReplacedByUser: true, IsNew: true, HasFileText: true}
@@ -149,6 +165,8 @@ func (n *CandidateNode) updatedRawExpression(other *CandidateNode) *RawExpressio
 	case unchanged && (updated == nil || (updated.Value == "" && !replaced.hasEscapes())):
 		// made from the value in the file, or typed again, e.g. |= "\(.)"
 		return replaced
+	case updated == nil && replaced.isCode() && other.Style == 0 && !hasHclTemplate(other.Value):
+		// code is still replaced with code when the new value is of unknown origin, e.g. from join
 	case updated == nil || !updated.IsNew:
 		return updated
 	case replaced == nil || replaced.Template || replaced.StringLiteral:

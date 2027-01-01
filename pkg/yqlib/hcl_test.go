@@ -388,7 +388,7 @@ var hclFormatScenarios = []formatScenario{
 	},
 	{
 		description:    "Edit: load values as text",
-		subdescription: "Loaded values also work like strings in the yq command. This escapes `${` and `%{`, and puts quotes around strings. If you only need to convert a file, `yq -p yaml -o hcl values.yml` already does this.",
+		subdescription: "Loaded values also work like strings in the yq command. The expression below escapes `${` and `%{`, and puts quotes around strings. If you only need to convert a file, `yq -p yaml -o hcl values.yml` already does this.",
 		input:          "size = var.size\nname = \"web\"",
 		valuesFile:     "size: var.large\nname: ${var.name}-app\ndata: file(1)\ncount: 5\n",
 		expression:     `. *= (` + loadHclValuesAsText + `)`,
@@ -405,7 +405,7 @@ var hclFormatScenarios = []formatScenario{
 	},
 	{
 		description:    "Edit: copy or add to text",
-		subdescription: "Text from the file is still text, even when it replaces an expression. Clear its style after changing it to make it an expression.",
+		subdescription: "Text that you copy from the file, or add to, is still text, even when it replaces an expression. To make a changed value an expression, clear its style.",
 		input:          "size = var.size\nname = var.name\nother = var.other\nid = \"web\"",
 		expression:     `.size = .id | .name = .id + ".name" | .other = .id + ".name" | .other style=""`,
 		expected:       "size = \"web\"\nname = \"web.name\"\nother = web.name\nid = \"web\"\n",
@@ -413,7 +413,7 @@ var hclFormatScenarios = []formatScenario{
 	},
 	{
 		description:    "Edit: escaped text stays escaped",
-		subdescription: "This includes text copied or made from it. yq cannot tell which parts of a changed template were escaped, so it escapes them all, with a warning. Edit those by hand. This applies to templates with `$${`, `%{` or unicode escapes.",
+		subdescription: "Text that is copied or made from escaped text is escaped too. When a template with `$${`, `%{` or unicode escapes changes, yq cannot tell which parts were escaped, so it escapes them all, with a warning. Edit such templates by hand.",
 		input:          "note = \"$${id}-app\"\nmixed = \"$${id}-${var.env}-app\"",
 		expression:     `(.note, .mixed) |= sub("app", "web") | .copy = .note + "-1"`,
 		expected:       "note = \"$${id}-web\"\nmixed = \"$${id}-$${var.env}-web\"\ncopy = \"$${id}-web-1\"\n",
@@ -429,7 +429,7 @@ var hclFormatScenarios = []formatScenario{
 	},
 	{
 		description:    "Print a single value",
-		subdescription: "It is printed as it is, without HCL quoting.",
+		subdescription: "A single value is printed as it is, without HCL quoting.",
 		input:          "name = \"${var.env}-app\"",
 		expression:     `.name`,
 		expected:       "${var.env}-app\n",
@@ -2018,6 +2018,59 @@ func TestHclSameValueFromOtherHclCopiesItsSource(t *testing.T) {
 	}
 }
 
+// Operators such as split and join do not say whether their result is code or text.
+func TestHclValuesOfUnknownOrigin(t *testing.T) {
+	const input = "size = var.small\ntext = \"var.text\"\nnote = \"$${file(1)}\"\ncond = \"$${file(1)}\" == var.x ? 1 : 2\n"
+	for expression, expected := range map[string]string{
+		// they replace code with code
+		`.size |= (split(".") | .[1] = "large" | join("."))`:                    `size = var.large`,
+		`.size = (["var","large"] | join("."))`:                                 `size = var.large`,
+		`.size = "var.a" | .size |= (split(".") | .[1] = "large" | join("."))`:  `size = var.large`,
+		`.size |= (match("[a-z]+$").string)`:                                    `size = small`,
+		`.size |= (capture("(?P<a>[a-z]+)\\.(?P<b>.*)") | .a + "." + .b + "x")`: `size = var.smallx`,
+		`.size = (.text | from_yaml)`:                                           `size = var.text`,
+		`.size = (["a","b"] | join("-")) + "-${v}"`:                             `size = "a-b-${v}"`,
+		`.new = (["a","b"] | join("-")) + "-${v}"`:                              `new = "a-b-${v}"`,
+		// unless it is not valid
+		`.size = (["hello","world"] | join(" "))`: `size = "hello world"`,
+		// but not text, or a new value
+		`.text |= (split(".") | join("."))`:       `text = "var.text"`,
+		`.new = (.size | split(".") | join("."))`: `new = "var.small"`,
+		// and escaped text is still escaped
+		`.size = (.note | split("x") | join("x"))`: `size = "$${file(1)}"`,
+		`.size = (.note | from_yaml | . + "-x")`:   `size = "$${file(1)}-x"`,
+		`.new = (.cond | .[2:])`:                   `new = "$${file(1)}\" == var.x ? 1 : 2"`,
+		`.size = (.cond | .[2:])`:                  `size = "$${file(1)}\" == var.x ? 1 : 2"`,
+		`.new = "$" + (.cond | .[3:])`:             `new = "$${file(1)}\" == var.x ? 1 : 2"`,
+		`.cond |= .[0:]`:                           `cond = "$${file(1)}" == var.x ? 1 : 2`,
+	} {
+		result := mustProcessFormatScenario(formatScenario{input: input, expression: expression}, NewHclDecoder(), NewHclEncoder(editingHclPreferences(false)))
+		test.AssertResultComplexWithContext(t, true, slices.Contains(strings.Split(result, "\n"), expected), expression+" gave:\n"+result)
+	}
+}
+
+// The output of a command could be made from escaped text, so it is only live when it replaces code.
+func TestHclSystemOutput(t *testing.T) {
+	printf := findExec(t, "printf")
+	original := ConfiguredSecurityPreferences.EnableSystemOps
+	ConfiguredSecurityPreferences.EnableSystemOps = true
+	defer func() { ConfiguredSecurityPreferences.EnableSystemOps = original }()
+
+	const input = "size = var.small\ntext = \"small\"\nnote = \"$${file(1)}\"\n"
+	for _, s := range []struct{ target, output, expected string }{
+		{".new", `.note`, `new = "$${file(1)}"`},
+		{".text", `.note`, `text = "$${file(1)}"`},
+		{".size", `.note`, `size = "$${file(1)}"`},
+		{".new", `"var.large"`, `new = "var.large"`},
+		{".text", `"var.large"`, `text = "var.large"`},
+		{".size", `"var.large"`, `size = var.large`},
+	} {
+		expression := s.target + ` = system("` + printf + `"; ["%s", ` + s.output + `])`
+		result := mustProcessFormatScenario(formatScenario{input: input, expression: expression}, NewHclDecoder(), NewHclEncoder(editingHclPreferences(false)))
+		test.AssertResultComplexWithContext(t, true, slices.Contains(strings.Split(result, "\n"), s.expected), expression+" gave:\n"+result)
+	}
+}
+
 // The tables in doc/usage/headers/hcl.md
 func TestHclDocumentedQuoting(t *testing.T) {
 	const input = "region = var.region\nplain = \"small\"\n"
@@ -2033,7 +2086,7 @@ func TestHclDocumentedQuoting(t *testing.T) {
 		`.new = "small"`:                                 `new = "small"`,
 	} {
 		result := mustProcessFormatScenario(formatScenario{input: input, expression: expression}, NewHclDecoder(), NewHclEncoder(editingHclPreferences(false)))
-		test.AssertResultWithContext(t, true, slices.Contains(strings.Split(result, "\n"), expected), expression+" gave:\n"+result)
+		test.AssertResultComplexWithContext(t, true, slices.Contains(strings.Split(result, "\n"), expected), expression+" gave:\n"+result)
 	}
 	for value, expected := range map[string][]string{
 		`var.size`:        {`"var.size"`, `var.size`},
@@ -2147,7 +2200,6 @@ func TestHclStringsThatAreStillQuoted(t *testing.T) {
 		// so does text with something added to it
 		`.size = .data + ""`,
 		`.size = (.data | sub("zz", "y"))`,
-		`.size = (.data | from_yaml)`,
 		`.data = "file(var.secret)" | .size = .data`,
 		// quoted before it was replaced
 		`.size style="double" | .size = "file(var.secret)"`,

@@ -248,7 +248,7 @@ variable "a" {
 ```
 
 ## Edit: load values as text
-Loaded values also work like strings in the yq command. This escapes `${` and `%{`, and puts quotes around strings. If you only need to convert a file, `yq -p yaml -o hcl values.yml` already does this.
+Loaded values also work like strings in the yq command. The expression below escapes `${` and `%{`, and puts quotes around strings. If you only need to convert a file, `yq -p yaml -o hcl values.yml` already does this.
 
 Given a sample.hcl file of:
 ```hcl
@@ -296,7 +296,7 @@ new = var.web
 ```
 
 ## Edit: copy or add to text
-Text from the file is still text, even when it replaces an expression. Clear its style after changing it to make it an expression.
+Text that you copy from the file, or add to, is still text, even when it replaces an expression. To make a changed value an expression, clear its style.
 
 Given a sample.hcl file of:
 ```hcl
@@ -318,7 +318,7 @@ id = "web"
 ```
 
 ## Edit: escaped text stays escaped
-This includes text copied or made from it. yq cannot tell which parts of a changed template were escaped, so it escapes them all, with a warning. Edit those by hand. This applies to templates with `$${`, `%{` or unicode escapes.
+Text that is copied or made from escaped text is escaped too. When a template with `$${`, `%{` or unicode escapes changes, yq cannot tell which parts were escaped, so it escapes them all, with a warning. Edit such templates by hand.
 
 Given a sample.hcl file of:
 ```hcl
@@ -363,7 +363,7 @@ ttl = 3600
 ```
 
 ## Print a single value
-It is printed as it is, without HCL quoting.
+A single value is printed as it is, without HCL quoting.
 
 Given a sample.hcl file of:
 ```hcl
