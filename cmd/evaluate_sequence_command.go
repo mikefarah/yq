@@ -49,6 +49,11 @@ expression and prints the result in sequence.`,
 }
 
 func processExpression(expression string) string {
+	if prettyPrint && isHclFormat(outputFormat) {
+		// the style of an HCL value is part of its meaning: "small" is text and small is code
+		yqlib.GetLogger().Warning("ignoring --prettyPrint/-P, as it does not support HCL output")
+		return expression
+	}
 
 	if prettyPrint && expression == "" {
 		return yqlib.PrettyPrintExp

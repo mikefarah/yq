@@ -474,6 +474,23 @@ testHclEditsWriteExpressions() {
   assertEquals 'size = var.large' "$X"
 }
 
+testHclIgnoresPrettyPrint() {
+  input='name = "web"
+note = "$${id}"
+tags = { Env = "a" }'
+  for command in e ea; do
+    expected=$(echo "$input" | ./yq "$command" -p=hcl -o=hcl '.')
+    X=$(echo "$input" | ./yq "$command" -p=hcl -o=hcl -P '.' 2>/dev/null)
+    assertEquals "$expected" "$X"
+
+    X=$(echo "$input" | ./yq "$command" -p=hcl -o=hcl -P '.' 2>&1 >/dev/null)
+    assertContains "$X" "ignoring --prettyPrint/-P"
+  done
+
+  X=$(echo 'name = "web"' | ./yq -p=hcl -o=yaml -P '.' 2>&1)
+  assertEquals 'name: web' "$X"
+}
+
 testHclFromOtherFormatsIsQuoted() {
   X=$(echo '{"size": "var.small", "name": "${var.env}-app"}' | ./yq -p=json -o=hcl '.size = "var.large"' 2>/dev/null)
   assertEquals "$(printf 'size = "var.large"\nname = "$${var.env}-app"')" "$X"
