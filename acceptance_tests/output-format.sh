@@ -487,4 +487,17 @@ testHclRejectsInvalidIdentifiers() {
   assertContains "$result" "is not a valid HCL identifier"
 }
 
+testHclEditsWriteExpressions() {
+  X=$(echo 'size = var.small' | ./yq -p=hcl -o=hcl '.size = "var.large" | .name = "${var.env}-app"' 2>&1)
+  assertEquals "$(printf 'size = var.large\nname = "${var.env}-app"')" "$X"
+
+  X=$(./yq -n -o=hcl '.size = "var.large"' 2>&1)
+  assertEquals 'size = var.large' "$X"
+}
+
+testHclFromOtherFormatsIsQuoted() {
+  X=$(echo '{"size": "var.small", "name": "${var.env}-app"}' | ./yq -p=json -o=hcl '.size = "var.large"' 2>/dev/null)
+  assertEquals "$(printf 'size = "var.large"\nname = "$${var.env}-app"')" "$X"
+}
+
 source ./scripts/shunit2

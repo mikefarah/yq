@@ -9,6 +9,9 @@ const unlimitedHclLoopIterations = -1
 type HclPreferences struct {
 	ColorsEnabled                    bool
 	SecurityAllowUnquotedExpressions bool
+	// EditingHcl writes changed and new strings as HCL expressions and templates where they look like
+	// them. Only set it when the input is HCL, or there is none, as other input may be untrusted.
+	EditingHcl bool
 	// MaxLoopIterations limits the total iterations of for and splat expressions when decoding a file. 0 means
 	// DefaultMaxHclLoopIterations, and -1 disables the limit (unsafe for untrusted input). The decoder uses the value
 	// in ConfiguredHclPreferences.
@@ -23,6 +26,7 @@ func (p *HclPreferences) Copy() HclPreferences {
 	return HclPreferences{
 		ColorsEnabled:                    p.ColorsEnabled,
 		SecurityAllowUnquotedExpressions: p.SecurityAllowUnquotedExpressions,
+		EditingHcl:                       p.EditingHcl,
 		MaxLoopIterations:                p.MaxLoopIterations,
 	}
 }

@@ -202,6 +202,11 @@ func configurePrinterWriter(format *yqlib.Format, out io.Writer) (yqlib.PrinterW
 	return printerWriter, nil
 }
 
+func isHclFormat(name string) bool {
+	format, err := yqlib.FormatFromString(name)
+	return err == nil && format == yqlib.HclFormat
+}
+
 func configureEncoder() (yqlib.Encoder, error) {
 	yqlibOutputFormat, err := yqlib.FormatFromString(outputFormat)
 	if err != nil {
@@ -227,7 +232,9 @@ func configureEncoder() (yqlib.Encoder, error) {
 	yqlib.ConfiguredYamlPreferences.PrintDocSeparators = !noDocSeparators
 	yqlib.ConfiguredKYamlPreferences.PrintDocSeparators = !noDocSeparators
 
+	yqlib.ConfiguredHclPreferences.EditingHcl = nullInput || isHclFormat(inputFormat)
 	encoder := yqlibOutputFormat.EncoderFactory()
+	yqlib.ConfiguredHclPreferences.EditingHcl = false // to_hcl and others can't tell where values came from
 
 	if encoder == nil {
 		return nil, fmt.Errorf("no support for %s output format", outputFormat)

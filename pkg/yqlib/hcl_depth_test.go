@@ -88,7 +88,7 @@ func TestHclDepthLimitWhenEncodingExpressions(t *testing.T) {
 	result, err := processFormatScenario(formatScenario{input: "a: \"f([1])\"\nb: 'g([[[1]]])'\nc: 'g([[1]])'\n"}, NewYamlDecoder(ConfiguredYamlPreferences), NewHclEncoder(prefs))
 	test.AssertResult(t, nil, err)
 	test.AssertResult(t, true, strings.Contains(result, "\"g([[[1]]])\""))
-	_, err = hclExpressionTokens("g([[[1]]])", false)
+	_, err = hclExpressionTokens("g([[[1]]])", false, false)
 	if err == nil || !strings.HasPrefix(err.Error(), "HCL nesting exceeds the limit of 3 levels") {
 		t.Errorf("unexpected error: %v", err)
 	}

@@ -1408,7 +1408,7 @@ func TestHclExpressionTokensOnlyAcceptsOneExpression(t *testing.T) {
 		"a /*",
 		"",
 	} {
-		if tokens, err := hclExpressionTokens(source, true); err == nil {
+		if tokens, err := hclExpressionTokens(source, true, true); err == nil {
 			t.Errorf("expected %q to be rejected, got %q", source, tokens.Bytes())
 		}
 	}
@@ -1461,5 +1461,84 @@ func TestHclCommentsAreAddedInOnePass(t *testing.T) {
 	few, many := allocations(50), allocations(200)
 	if many > 6*few {
 		t.Errorf("writing 50 comments took %v allocations but 200 took %v", few, many)
+	}
+}
+
+func TestHclEditing(t *testing.T) {
+	const input = `size = var.small
+text = "small"
+name = "${var.env}-app"
+note = "$${id}-app"
+mixed = "$${id}-${var.env}"
+list = ["x.a", var.a]
+call = f(
+  var.a, # why
+  var.b
+)
+const = true ? "var.x" : ""
+`
+	for _, s := range []struct{ expression, path, expected string }{
+		// replacing code
+		{`.size = "var.large"`, "size", `var.large`},
+		{`.size = "large"`, "size", `large`},
+		{`.size = "large" | .size style="double"`, "size", `"large"`},
+		{`.size = "hello world"`, "size", `"hello world"`},
+		{`.size = "var.x # comment"`, "size", `"var.x # comment"`},
+		{`.size = "${var.a}-b"`, "size", `"${var.a}-b"`},
+		{`.size |= sub("small", "large")`, "size", `var.large`},
+		{`.size = .text`, "size", `"small"`},
+		{`.size = .text + ".id"`, "size", `"small.id"`},
+		{`.size = "var." + .text`, "size", `var.small`},
+		{`.call |= sub("var.b", "var.c")`, "call", "f(\n  var.a, # why\n  var.c\n)"},
+		// replacing text and templates
+		{`.text = "var.large"`, "text", `"var.large"`},
+		{`.text = "${var.a}-b"`, "text", `"${var.a}-b"`},
+		{`.text = "$${var.a}"`, "text", `"$${var.a}"`},
+		{`.text = "${var.a"`, "text", `"$${var.a"`},
+		{`.text = .size`, "text", `var.small`},
+		{`.name |= sub("app", "web")`, "name", `"${var.env}-web"`},
+		// escaped text stays escaped
+		{`.note += "-x"`, "note", `"$${id}-app-x"`},
+		{`.note |= (split("-") | join("_"))`, "note", `"$${id}_app"`},
+		{`.note = "$${new}"`, "note", `"$${new}"`},
+		{`.new = .note + "-x"`, "new", `"$${id}-app-x"`},
+		{`.mixed += "-x"`, "mixed", `"$${id}-$${var.env}-x"`},
+		{`del(.note) | .note = "${var.a}"`, "note", `"${var.a}"`},
+		// new values
+		{`.new = "lower(var.x)"`, "new", `lower(var.x)`},
+		{`.new = "us-east-1"`, "new", `"us-east-1"`},
+		{`.new = "2024-01-01"`, "new", `"2024-01-01"`},
+		{`.new = "${var.a}"`, "new", `"${var.a}"`},
+		{`.new = (.text | sub("small", "var.x"))`, "new", `"var.x"`},
+		{`.new = .const`, "new", `"var.x"`},
+		// lists
+		{`.list |= map(sub("a", "b"))`, "list", `["x.b", vbr.b]`},
+		{`.list[1] = "for.x"`, "list", `["x.a", "for.x"]`},
+		// clearing styles does not turn text into code
+		{`.text = "var.x" | ... style=""`, "text", `"var.x"`},
+	} {
+		t.Run(s.expression, func(t *testing.T) {
+			prefs := NewDefaultHclPreferences()
+			prefs.EditingHcl = true
+			expression := s.expression + ` | pick(["` + s.path + `"])`
+			result, err := processFormatScenario(formatScenario{input: input, expression: expression}, NewHclDecoder(), NewHclEncoder(prefs))
+			test.AssertResult(t, nil, err)
+			test.AssertResult(t, s.path+" = "+s.expected+"\n", result)
+		})
+	}
+}
+
+func TestHclEditingWarnsAboutEscapes(t *testing.T) {
+	showHclEscapedWarning = true
+	defer func() { showHclEscapedWarning = true }()
+	prefs := NewDefaultHclPreferences()
+	prefs.EditingHcl = true
+	for _, s := range []struct {
+		expression string
+		warns      bool
+	}{{".", false}, {`.a = "${c}"`, true}} {
+		_, err := processFormatScenario(formatScenario{input: "a = \"$${b}\"\n", expression: s.expression}, NewHclDecoder(), NewHclEncoder(prefs))
+		test.AssertResult(t, nil, err)
+		test.AssertResult(t, !s.warns, showHclEscapedWarning)
 	}
 }
