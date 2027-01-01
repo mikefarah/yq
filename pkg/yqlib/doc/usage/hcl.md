@@ -361,26 +361,47 @@ text = "var.large"
 new = var.large
 ```
 
-## Edit: text that is copied or changed is still text
-This includes text that is only part of a value, so clear the style if it should be an expression.
+## Edit: build an expression from text
+A string that starts in the yq command works like any other string in it.
+
+Given a sample.hcl file of:
+```hcl
+region = var.region
+zone = var.zone
+id = "web"
+```
+then
+```bash
+yq '.region = "var." + .id | .zone = "var.\(.id)" | .new = "var." + .id' sample.hcl
+```
+will output
+```hcl
+region = var.web
+zone = var.web
+id = "web"
+new = var.web
+```
+
+## Edit: copy or add to text
+Text from the file is still text, even when it replaces an expression. Clear its style after changing it to make it an expression.
 
 Given a sample.hcl file of:
 ```hcl
 size = var.size
-id = "web"
 name = var.name
 other = var.other
+id = "web"
 ```
 then
 ```bash
-yq '.size = .id | .name = "var." + .id | .other = "var.\(.id)" | .other style=""' sample.hcl
+yq '.size = .id | .name = .id + ".name" | .other = .id + ".name" | .other style=""' sample.hcl
 ```
 will output
 ```hcl
 size = "web"
+name = "web.name"
+other = web.name
 id = "web"
-name = "var.web"
-other = var.web
 ```
 
 ## Edit: escaped text stays escaped

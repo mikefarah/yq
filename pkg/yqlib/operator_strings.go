@@ -57,6 +57,10 @@ func interpolate(d *dataTreeNavigator, context Context, str string) (*CandidateN
 	var expSb strings.Builder
 	inExpression := false
 	result := createTypedString("")
+	add := func(part *CandidateNode) {
+		result.RawExpression = result.combinedRawExpression(part)
+		result.Value += part.Value
+	}
 	nestedBracketsCounter := 0
 	runes := []rune(str)
 	for i := 0; i < len(runes); i++ {
@@ -86,12 +90,11 @@ func interpolate(d *dataTreeNavigator, context Context, str string) (*CandidateN
 					if err != nil {
 						return nil, err
 					}
-					result.Value = sb.String()
-					result.RawExpression = result.combinedRawExpression(value)
+					add(createTypedString(sb.String()))
+					add(value)
+					sb.Reset()
 					inExpression = false
 					expSb = strings.Builder{} // reset this
-
-					sb.WriteString(value.Value)
 					continue
 				}
 				nestedBracketsCounter--
@@ -115,7 +118,7 @@ func interpolate(d *dataTreeNavigator, context Context, str string) (*CandidateN
 		log.Warning("unclosed interpolation string, skipping interpolation")
 		return createTypedString(str), nil
 	}
-	result.Value = sb.String()
+	add(createTypedString(sb.String()))
 	return result, nil
 }
 

@@ -22,14 +22,14 @@ type RawExpression struct {
 	// IsNew is true when that value has not replaced anything yet, e.g. the "var.x" in
 	// .new = "var.x". It could be code or text, so the encoder decides by what it looks like.
 	IsNew bool
+	// HasFileText is true when a value that IsNew has other text in it, e.g. "var." + .id
+	HasFileText bool
 }
 
 // What a string from the yq command is
 var (
 	// typedString is one that has not been used yet, e.g. "var.x"
 	typedString = &RawExpression{ReplacedByUser: true, IsNew: true}
-	// typedCode replaces code, or had its style cleared
-	typedCode = &RawExpression{ReplacedByUser: true}
 	// typedText replaces text or a template, or was given a quoted style
 	typedText = &RawExpression{ReplacedByUser: true, StringLiteral: true}
 )
@@ -66,10 +66,6 @@ func (n *CandidateNode) mayHaveHclEscapes() bool {
 	return n.RawExpression.hasEscapes()
 }
 
-func (n *CandidateNode) isHclText() bool {
-	return n.Tag == "!!str" && (n.RawExpression == nil || n.RawExpression.StringLiteral)
-}
-
 // createEditedString is for operators that change a string, e.g. trim. The result is still code or
 // text, unlike what other operators return, e.g. tag.
 func (n *CandidateNode) createEditedString(value string) *CandidateNode {
@@ -82,23 +78,30 @@ func (n *CandidateNode) createEditedString(value string) *CandidateNode {
 	return edited
 }
 
-// makesHclTemplate reports whether joining the values of two nodes makes a ${ that neither has, unless
-// the yq command has both parts of it.
-func (n *CandidateNode) makesHclTemplate(other *CandidateNode) bool {
-	typed := n.RawExpression != nil && n.RawExpression.IsNew && other.RawExpression != nil && other.RawExpression.IsNew
-	return !typed && strings.HasPrefix(other.Value, "{") && (strings.HasSuffix(n.Value, "$") || strings.HasSuffix(n.Value, "%"))
+// isOnlyTyped reports whether all of a string was typed in the yq command
+func (r *RawExpression) isOnlyTyped() bool {
+	return r != nil && r.IsNew && !r.HasFileText
 }
 
 // combinedRawExpression returns the RawExpression of a string made by adding another one to n. It is
-// text if either is, and if the other may have escapes then so may the result.
+// the same kind as n, so "var." + .id can be code and .id + "-x" is text. But if either may have
+// escapes, or a ${ is only there once they are joined, then the result is escaped text, unless the yq
+// command has all of it.
 func (n *CandidateNode) combinedRawExpression(other *CandidateNode) *RawExpression {
+	onlyTyped := n.RawExpression.isOnlyTyped() && other.RawExpression.isOnlyTyped()
+	joinsTemplate := strings.HasPrefix(other.Value, "{") && (strings.HasSuffix(n.Value, "$") || strings.HasSuffix(n.Value, "%"))
+	// e.g. .a[0:2] + .b, where .a starts with a ${ that only .b closes
+	closesTemplate := n.RawExpression != nil && !n.RawExpression.IsNew && !other.RawExpression.isOnlyTyped() &&
+		max(strings.LastIndex(n.Value, "${"), strings.LastIndex(n.Value, "%{")) > strings.LastIndex(n.Value, "}")
 	switch {
-	case other.mayHaveHclEscapes() || n.makesHclTemplate(other):
-		return nil
-	case n.mayHaveHclEscapes():
+	case onlyTyped:
 		return n.RawExpression
-	case n.RawExpression == nil || (other.isHclText() && !n.isHclText()):
+	case other.mayHaveHclEscapes() || joinsTemplate || closesTemplate:
+		return nil
+	case n.RawExpression == nil && !n.mayHaveHclEscapes():
 		return typedText
+	case n.RawExpression.isOnlyTyped():
+		return &RawExpression{ReplacedByUser: true, IsNew: true, HasFileText: true}
 	}
 	return n.RawExpression
 }
@@ -129,7 +132,7 @@ func (n *CandidateNode) updateRawExpressionForStyle(style Style) {
 		}
 	case n.mayHaveHclEscapes():
 	case raw == nil || raw.IsNew || (raw.StringLiteral && raw.Value != n.Value):
-		n.RawExpression = typedCode
+		n.RawExpression = &RawExpression{ReplacedByUser: true}
 	}
 }
 
