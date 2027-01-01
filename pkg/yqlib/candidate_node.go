@@ -504,6 +504,7 @@ func (n *CandidateNode) UpdateFrom(other *CandidateNode, prefs assignPreferences
 			n.Style = other.Style
 		}
 	}
+	normaliseEmptyCollectionMapKeyComment(n)
 }
 
 func (n *CandidateNode) UpdateAttributesFrom(other *CandidateNode, prefs assignPreferences) {
