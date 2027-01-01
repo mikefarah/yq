@@ -234,7 +234,7 @@ func configureEncoder() (yqlib.Encoder, error) {
 
 	yqlib.ConfiguredHclPreferences.EditingHcl = nullInput || isHclFormat(inputFormat)
 	encoder := yqlibOutputFormat.EncoderFactory()
-	yqlib.ConfiguredHclPreferences.EditingHcl = false // to_hcl and others can't tell where values came from
+	yqlib.ConfiguredHclPreferences.EditingHcl = false // only for this encoder
 
 	if encoder == nil {
 		return nil, fmt.Errorf("no support for %s output format", outputFormat)

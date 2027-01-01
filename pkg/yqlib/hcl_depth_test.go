@@ -111,3 +111,14 @@ func TestHclDecodingIsNotQuadraticInDepth(t *testing.T) {
 		t.Errorf("10 times the depth took %v times the allocations", large/small)
 	}
 }
+
+func TestHclEditingQuotesDeeplyNestedStrings(t *testing.T) {
+	prefs := NewDefaultHclPreferences()
+	prefs.EditingHcl = true
+	value := strings.Repeat("(", 100000) + "var.a" + strings.Repeat(")", 100000)
+	var output strings.Builder
+	node := &CandidateNode{Kind: MappingNode}
+	node.AddKeyValueChild(createStringScalarNode("a"), createStringScalarNode(value))
+	test.AssertResult(t, nil, NewHclEncoder(prefs).Encode(&output, node))
+	test.AssertResult(t, "a = \""+value+"\"\n", output.String())
+}

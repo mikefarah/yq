@@ -490,7 +490,7 @@ func isPlainHclText(expression hclsyntax.Expression) bool {
 // isHclCode reports whether a string changed or added when editing HCL is code rather than text: it
 // replaces or was made from code, or is new and looks like code. Quoted styles make it text.
 func isHclCode(valueNode *CandidateNode) bool {
-	if valueNode.Style != 0 {
+	if valueNode.Style != 0 || checkHclDepth([]byte(valueNode.Value), true) != nil {
 		return false
 	}
 	if valueNode.RawExpression != nil {
