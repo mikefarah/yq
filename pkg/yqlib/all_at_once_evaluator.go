@@ -33,7 +33,7 @@ func (e *allAtOnceEvaluator) EvaluateNodes(expression string, nodes ...*Candidat
 }
 
 func (e *allAtOnceEvaluator) EvaluateCandidateNodes(expression string, inputCandidates *list.List) (*list.List, error) {
-	node, err := parseUserExpression(expression)
+	node, err := ExpressionParser.ParseExpression(expression)
 	if err != nil {
 		return nil, err
 	}

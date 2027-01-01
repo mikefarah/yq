@@ -6,35 +6,10 @@ type assignPreferences struct {
 	ClobberCustomTags   bool
 }
 
-// assignValue updates target from source. If source was typed in the yq command (typedString) and
-// replaces HCL code, e.g. .region = "var.other" replacing var.region, it is marked as such, so that
-// the encoder can write it as code too.
-func assignValue(target *CandidateNode, source *CandidateNode, prefs assignPreferences, typedString bool) {
-	replaced := target.RawExpression
-	replacesSource := replaced != nil && replaced.matches(target)
-	target.UpdateFrom(source, prefs)
-	if !replacesSource {
-		return
-	}
-	switch {
-	case !typedString:
-		if target.RawExpression == nil && target.Tag == "!!str" {
-			log.Debugf("treating %q as text, not code: it replaces %v, but came from elsewhere or was computed", target.Value, replaced.Source)
-		}
-	case !replaced.ReplacedByUser && source.Value == replaced.Value && !replaced.hasEscapes():
-		// the same text as in the file, so UpdateFrom kept its code
-	case replaced.StringLiteral:
-		log.Debugf("treating %q as text, not code: it replaces %v, which was quoted text", target.Value, replaced.Source)
-		target.RawExpression = nil
-	default:
-		target.RawExpression = &RawExpression{Value: source.Value, Style: replaced.Style, Source: replaced.Source, ReplacedByUser: true}
-	}
-}
-
-func assignUpdateFunc(prefs assignPreferences, typedString bool) crossFunctionCalculation {
+func assignUpdateFunc(prefs assignPreferences) crossFunctionCalculation {
 	return func(_ *dataTreeNavigator, _ Context, lhs *CandidateNode, rhs *CandidateNode) (*CandidateNode, error) {
 		if !prefs.OnlyWriteNull || lhs.Tag == "!!null" {
-			assignValue(lhs, rhs, prefs, typedString)
+			lhs.UpdateFrom(rhs, prefs)
 		}
 		return lhs, nil
 	}
@@ -66,7 +41,7 @@ func assignUpdateOperator(d *dataTreeNavigator, context Context, expressionNode 
 
 	if !expressionNode.Operation.UpdateAssign {
 		// this works because we already ran against LHS with an editable context.
-		_, err := crossFunction(d, context.ReadOnlyClone(), expressionNode, assignUpdateFunc(prefs, expressionNode.Operation.AssignsTypedString), false)
+		_, err := crossFunction(d, context.ReadOnlyClone(), expressionNode, assignUpdateFunc(prefs), false)
 		return context, err
 	}
 
@@ -88,7 +63,7 @@ func assignUpdateOperator(d *dataTreeNavigator, context Context, expressionNode 
 
 		if first != nil {
 			rhsCandidate := first.Value.(*CandidateNode)
-			assignValue(candidate, rhsCandidate, prefs, expressionNode.Operation.AssignsTypedString)
+			candidate.UpdateFrom(rhsCandidate, prefs)
 		}
 	}
 

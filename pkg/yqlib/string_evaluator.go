@@ -52,7 +52,7 @@ func (s *stringEvaluator) Evaluate(expression string, input string, encoder Enco
 	printer := NewPrinter(encoder, NewSinglePrinterWriter(out))
 
 	InitExpressionParser()
-	node, err := parseUserExpression(expression)
+	node, err := ExpressionParser.ParseExpression(expression)
 	if err != nil {
 		return "", err
 	}

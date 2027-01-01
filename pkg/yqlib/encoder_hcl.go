@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/fatih/color"
@@ -341,14 +342,8 @@ func hclExpressionTokens(src string, readFromHcl bool) (hclwrite.Tokens, error) 
 		return nil, fmt.Errorf("cannot encode %q as an HCL expression: %w", src, diags)
 	}
 	if !readFromHcl {
-		lexed, _ := hclsyntax.LexExpression(terminated, "", hcl.InitialPos)
-		for _, token := range lexed {
-			if token.Type == hclsyntax.TokenComment {
-				return nil, fmt.Errorf("cannot encode %q as an HCL expression: it contains a comment", src)
-			}
-		}
-		if len(lexed) > 0 && string(lexed[0].Bytes) == "for" {
-			return nil, fmt.Errorf("cannot encode %q as an HCL expression: it would start a for expression in a list", src)
+		if err := checkNewHclExpression(src, false); err != nil {
+			return nil, err
 		}
 	}
 	sources := []string{src}
@@ -362,6 +357,24 @@ func hclExpressionTokens(src string, readFromHcl bool) (hclwrite.Tokens, error) 
 		}
 	}
 	return nil, fmt.Errorf("cannot encode %q as a single HCL expression", src)
+}
+
+// checkNewHclExpression rejects expressions that are valid, but would mean something else in a list,
+// or by leaving out a comment.
+func checkNewHclExpression(src string, allowComments bool) error {
+	if !allowComments && hasHclComment(src) {
+		return fmt.Errorf("cannot encode %q as an HCL expression: it contains a comment", src)
+	}
+	lexed, _ := hclsyntax.LexExpression([]byte(src), "", hcl.InitialPos)
+	if len(lexed) > 0 && string(lexed[0].Bytes) == "for" {
+		return fmt.Errorf("cannot encode %q as an HCL expression: it would start a for expression in a list", src)
+	}
+	return nil
+}
+
+func hasHclComment(src string) bool {
+	lexed, _ := hclsyntax.LexExpression([]byte(src+"\n"), "", hcl.InitialPos)
+	return slices.ContainsFunc(lexed, func(token hclsyntax.Token) bool { return token.Type == hclsyntax.TokenComment })
 }
 
 // isHclAttributeValue reports whether src can be written after "name = " without its
@@ -456,14 +469,15 @@ func (he *hclEncoder) hclStyleCleared(valueNode *CandidateNode) bool {
 
 // The reasons for writing a string as text, for debug logs
 var (
-	errHclNotCode     = errors.New("it is not code from the file, or typed in the yq command to replace code, or a style was set")
-	errHclStyleSet    = errors.New("its style was changed")
-	errHclPlainText   = errors.New("it looks like plain text")
-	errHclQuotedStyle = errors.New("it has a quoted style")
+	errHclNotCode       = errors.New("it is not HCL code from the file, and does not replace any")
+	errHclReplacesText  = errors.New("that was text too")
+	errHclStyleSet      = errors.New("it was given a style")
+	errHclPlainText     = errors.New("it looks like plain text")
+	errHclQuotedStyle   = errors.New("it has a quoted style")
+	errHclAmbiguousEdit = errors.New("yq cannot tell which parts of that are escaped or directives after a change")
 )
 
-// isPlainHclText reports whether a string typed in the yq command to replace HCL code is more
-// likely to be text. HCL reads ordinary text as sums: 2024-01-01, us-east-1 and text/plain are
+// isPlainHclText reports whether a string that replaced HCL code is more likely to be text. HCL reads ordinary text as sums: 2024-01-01, us-east-1 and text/plain are
 // subtractions and a division. A sum without variables or function calls always gives the same
 // value, so there is little reason to write one as code.
 //
@@ -496,26 +510,33 @@ func isPlainHclExpression(expression hclsyntax.Expression, wordsAreText bool) bo
 	return false
 }
 
-// userReplacementTokens returns the tokens for a string typed in the yq command to replace HCL
-// code, or an error with the reason if it is not one or must be written as text.
+// userReplacementTokens returns the tokens for a string that replaced HCL code, or an error with
+// the reason if it is not one or must be written as text.
 func userReplacementTokens(valueNode *CandidateNode) (hclwrite.Tokens, error) {
-	// does this apply? e.g. .region = "var.other" replacing var.region, but not strenv(X)
+	// does this apply? e.g. .region = "var.other" replacing var.region, but not replacing "text"
 	raw := valueNode.RawExpression
-	if raw == nil || !raw.ReplacedByUser || !raw.matches(valueNode) {
+	switch {
+	case raw == nil || !raw.ReplacedByUser || raw.Value != valueNode.Value:
 		return nil, errHclNotCode
+	case raw.StringLiteral:
+		return nil, errHclReplacesText
+	case !raw.matches(valueNode):
+		return nil, errHclStyleSet
 	}
 
 	// ordinary code, e.g. var.other, unless it looks like text, e.g. us-east-1
 	var codeErr error
 	if raw.Style == 0 {
 		var tokens hclwrite.Tokens
-		tokens, codeErr = hclExpressionTokens(raw.Value, false)
+		tokens, codeErr = changedHclExpressionTokens(raw.Value, raw.Source)
 		if codeErr == nil {
 			if isPlainHclText(raw) {
 				return nil, errHclPlainText
 			}
 			return tokens, nil
 		}
+	} else if hasAmbiguousHclEdits(raw.Source) {
+		return nil, errHclAmbiguousEdit
 	}
 
 	// a template, e.g. ${var.env}-web, which can replace ordinary code too
@@ -526,19 +547,42 @@ func userReplacementTokens(valueNode *CandidateNode) (hclwrite.Tokens, error) {
 		}
 		return nil, err
 	}
-	return hclExpressionTokens(source, false)
+	return changedHclExpressionTokens(source, raw.Source)
+}
+
+// hasAmbiguousHclEdits reports whether a changed value of a template could be wrong as code. The
+// value does not show what was escaped ("$${x}" and "${x}" have the same one, and \u0024 is a $),
+// and has the source of directives, with their own escapes, e.g. "%{ if x }a\n%{ endif }".
+func hasAmbiguousHclEdits(template string) bool {
+	for _, part := range []string{"$${", "%{", `\u`, `\U`} {
+		if strings.Contains(template, part) {
+			return true
+		}
+	}
+	return false
+}
+
+// changedHclExpressionTokens returns the tokens for code that replaces other code. Like code from
+// the file, it can be split over lines, but it can only have comments if the old code had some, as
+// "a # b" is more likely to be text.
+func changedHclExpressionTokens(src string, replaced string) (hclwrite.Tokens, error) {
+	tokens, err := hclExpressionTokens(src, true)
+	if err != nil {
+		return nil, err
+	}
+	return tokens, checkNewHclExpression(src, hasHclComment(replaced))
 }
 
 // rawHclExpressionTokens returns the tokens to write a string scalar as code, or false if it must
 // be written as quoted text. These are written as code:
 //   - code from the file, while its value is unchanged and its style is unchanged or cleared
-//   - valid code typed in the yq command to replace it
+//   - a string that replaced code, if it is valid
 //   - any other valid code, but only if SecurityAllowUnquotedExpressions is set
 func (he *hclEncoder) rawHclExpressionTokens(valueNode *CandidateNode) (hclwrite.Tokens, bool, error) {
 	raw := valueNode.RawExpression
 	tokens, textReason := userReplacementTokens(valueNode)
 	if textReason == nil {
-		log.Debugf("HCL output: writing %q as code: it was typed in the yq command to replace %v", valueNode.Value, raw.Source)
+		log.Debugf("HCL output: writing %q as code: it replaces %v, which was code", valueNode.Value, raw.Source)
 		return tokens, true, nil
 	}
 	if raw != nil && !raw.ReplacedByUser && raw.Value == valueNode.Value {

@@ -20,20 +20,20 @@ stops runaway loops: a file with few iterations can still create very large valu
 
 ## Expressions and quoting
 
-Tools such as Terraform evaluate HCL expressions, so yq writes strings as quoted text, with `${` and `%{` escaped,
-unless it knows that an expression is wanted. The examples below show each case:
-- Expressions and templates read from HCL are written back as they were, unless an operator changes their value.
-- A string typed in the yq expression that replaces an expression or template is written as one too, if it is valid.
-  Plain text is still quoted: numbers, dates, sums, `true`, `false` and `null`, and words, unless the words replace
+Tools such as Terraform evaluate HCL expressions. When you edit an HCL file, a string that replaces an expression or
+template is written as one too, if it is valid. All other strings are written as quoted text, with `${` and `%{` escaped:
+strings from other formats, new attributes, and those that replace text.
+
+- It does not matter where the new value comes from, so values from environment variables and other files can become
+  expressions when they replace one. Use `--security-disable-env-ops` and `--security-disable-file-ops` to disable the
+  operators that read them. Expressions in other HCL files (e.g. with `eval-all`) stay expressions.
+- Plain text is still quoted: numbers, dates, sums, `true`, `false` and `null`, and words, unless the words replace
   something without a `.` (e.g. `type = string`).
 - `--security-allow-unquoted-hcl-expressions` also writes other strings as expressions or templates. Never use it with
   untrusted input.
 
 yq logs a warning (once per run) when it quotes a string that would otherwise be written as an HCL expression, other than
-a bare word such as `prod`.
-
-Use `strenv` for untrusted values rather than building the yq expression from them, as yq cannot tell those apart from
-what you typed.
+a bare word such as `prod`. Use `-v` to see why each string was quoted or not.
 
 When the result is a single scalar (e.g. `.name`), yq prints its value as it is, without HCL quoting. Do not
 append such output to HCL files when the value may be untrusted.

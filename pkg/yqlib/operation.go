@@ -9,9 +9,6 @@ type Operation struct {
 	CandidateNode *CandidateNode // used for Value Path elements
 	Preferences   interface{}
 	UpdateAssign  bool // used for assign ops, when true it means we evaluate the rhs given the lhs
-	// AssignsTypedString is set on assign ops whose rhs is a plain string typed in the yq command,
-	// e.g. .region = "var.other", but not .region = strenv(X) or .region = "a" + .b
-	AssignsTypedString bool
 }
 
 type operationType struct {

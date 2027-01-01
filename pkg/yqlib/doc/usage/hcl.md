@@ -20,20 +20,20 @@ stops runaway loops: a file with few iterations can still create very large valu
 
 ## Expressions and quoting
 
-Tools such as Terraform evaluate HCL expressions, so yq writes strings as quoted text, with `${` and `%{` escaped,
-unless it knows that an expression is wanted. The examples below show each case:
-- Expressions and templates read from HCL are written back as they were, unless an operator changes their value.
-- A string typed in the yq expression that replaces an expression or template is written as one too, if it is valid.
-  Plain text is still quoted: numbers, dates, sums, `true`, `false` and `null`, and words, unless the words replace
+Tools such as Terraform evaluate HCL expressions. When you edit an HCL file, a string that replaces an expression or
+template is written as one too, if it is valid. All other strings are written as quoted text, with `${` and `%{` escaped:
+strings from other formats, new attributes, and those that replace text.
+
+- It does not matter where the new value comes from, so values from environment variables and other files can become
+  expressions when they replace one. Use `--security-disable-env-ops` and `--security-disable-file-ops` to disable the
+  operators that read them. Expressions in other HCL files (e.g. with `eval-all`) stay expressions.
+- Plain text is still quoted: numbers, dates, sums, `true`, `false` and `null`, and words, unless the words replace
   something without a `.` (e.g. `type = string`).
 - `--security-allow-unquoted-hcl-expressions` also writes other strings as expressions or templates. Never use it with
   untrusted input.
 
 yq logs a warning (once per run) when it quotes a string that would otherwise be written as an HCL expression, other than
-a bare word such as `prod`.
-
-Use `strenv` for untrusted values rather than building the yq expression from them, as yq cannot tell those apart from
-what you typed.
+a bare word such as `prod`. Use `-v` to see why each string was quoted or not.
 
 When the result is a single scalar (e.g. `.name`), yq prints its value as it is, without HCL quoting. Do not
 append such output to HCL files when the value may be untrusted.
@@ -122,7 +122,7 @@ service "cat" {
 ```
 
 ## Edit: replace expressions and templates
-A string typed in the yq expression is written as the same kind as the expression or template it replaces.
+A string that replaces an expression or template is written as one too.
 
 Given a sample.hcl file of:
 ```hcl
@@ -145,6 +145,26 @@ variable "zones" {
 }
 ```
 
+## Edit: change part of an expression or template
+To change every item of a list, use `.zones[] |= ...`, as `.zones |= map(...)` makes a new list, which is quoted.
+
+Given a sample.hcl file of:
+```hcl
+region = var.region
+name = "${var.env}-app"
+zones = [var.a, var.b]
+```
+then
+```bash
+yq '.region |= sub("region", "zone") | .name += "-web" | .zones[] |= sub("var", "local")' sample.hcl
+```
+will output
+```hcl
+region = var.zone
+name = "${var.env}-app-web"
+zones = [local.a, local.b]
+```
+
 ## Edit: bulk updates leave other expressions alone
 Values that an update does not change are written back as they were.
 
@@ -163,6 +183,25 @@ will output
 image = "nginx:2.0"
 size = var.small
 name = "${var.env}-app"
+```
+
+## Edit: use an environment variable
+Here `SIZE` is `var.large`. It is an expression if it replaces one, and text otherwise.
+
+Given a sample.hcl file of:
+```hcl
+size = var.small
+text = "small"
+```
+then
+```bash
+SIZE="var.large" yq '(.size, .text, .new) = strenv(SIZE)' sample.hcl
+```
+will output
+```hcl
+size = var.large
+text = "var.large"
+new = "var.large"
 ```
 
 ## Edit: replace an expression with plain text
@@ -186,7 +225,7 @@ count = 5
 ```
 
 ## Edit: replace an expression with text that looks like a reference
-Text such as `t3.large` cannot be told apart from a reference, so set its style to keep it as text.
+Text such as `t3.large`, `app.example.com` or `ghcr.io/foo/bar` cannot be told apart from a reference, so set its style to keep it as text.
 
 Given a sample.hcl file of:
 ```hcl
@@ -223,22 +262,48 @@ b = "var.new"
 c = "$${id}-${var.new}"
 ```
 
-## Edit: values from elsewhere are quoted
-This keeps untrusted values from being evaluated. It includes environment variables, other files, yq variables and `eval`.
+## Edit: templates with escapes or directives are quoted
+yq cannot change or replace templates that have `$${`, `%{` or unicode escapes, so they become text, with a warning. Edit those by hand.
 
 Given a sample.hcl file of:
 ```hcl
-size = var.small
-name = "${var.env}-app"
+escape = "$${id}-${var.env}-app"
+directive = "%{ if var.a }app%{ endif }"
 ```
 then
 ```bash
-SIZE="var.large" yq '.size = strenv(SIZE) | .name += "-web"' sample.hcl
+yq '.[] |= sub("app", "web")' sample.hcl
 ```
 will output
 ```hcl
-size = "var.large"
-name = "$${var.env}-app-web"
+escape = "$${id}-$${var.env}-web"
+directive = "%%{ if var.a }web%%{ endif }"
+```
+
+## Edit: heredocs, split expressions and constants
+A heredoc that changes becomes a one-line template. Constant expressions are always written as their value.
+
+Given a sample.hcl file of:
+```hcl
+doc = <<EOT
+Hello ${var.a}
+EOT
+any = [
+  var.a
+    || var.b
+]
+ttl = 60 * 60
+```
+then
+```bash
+yq '(.doc, .any[]) |= sub("var.a", "var.c")' sample.hcl
+```
+will output
+```hcl
+doc = "Hello ${var.c}\n"
+any = [(var.c
+    || var.b)]
+ttl = 3600
 ```
 
 ## Edit: new attributes, and replaced text and numbers, are quoted

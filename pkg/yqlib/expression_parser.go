@@ -39,30 +39,6 @@ func (p *expressionParserImpl) ParseExpression(expression string) (*ExpressionNo
 	return p.createExpressionTree(Operations)
 }
 
-// parseUserExpression parses the expression in the yq command, marking assignments of strings
-// typed in it, e.g. .region = "var.other". Anything else, such as the argument of eval, may be
-// built from untrusted data, so it must be parsed with ParseExpression, which marks nothing.
-func parseUserExpression(expression string) (*ExpressionNode, error) {
-	node, err := ExpressionParser.ParseExpression(expression)
-	if err != nil {
-		return nil, err
-	}
-	markTypedStringAssignments(node)
-	return node, nil
-}
-
-func markTypedStringAssignments(node *ExpressionNode) {
-	if node == nil {
-		return
-	}
-	if node.Operation.OperationType == assignOpType && node.RHS != nil {
-		rhs := node.RHS.Operation
-		node.Operation.AssignsTypedString = rhs.OperationType == stringInterpolationOpType && !strings.Contains(rhs.StringValue, `\(`)
-	}
-	markTypedStringAssignments(node.LHS)
-	markTypedStringAssignments(node.RHS)
-}
-
 func (p *expressionParserImpl) createExpressionTree(postFixPath []*Operation) (*ExpressionNode, error) {
 	var stack = make([]*ExpressionNode, 0)
 

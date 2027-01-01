@@ -494,7 +494,7 @@ testHclUnchangedValuesKeepExpressions() {
   done
 }
 
-testHclTypedStringsReplaceExpressions() {
+testHclStringsReplaceExpressions() {
   for command in e ea; do
     printf 'size = var.small\n' >test.yml
     ./yq "$command" -i -p=hcl -o=hcl '.size = "var.large"' test.yml
@@ -505,11 +505,15 @@ testHclTypedStringsReplaceExpressions() {
     result=$(./yq "$command" -p=hcl -o=hcl --from-file test-expression.yml test.yml 2>&1)
     assertEquals 'size = var.file' "$result"
 
-    result=$(NEW='var.env' ./yq "$command" -p=hcl -o=hcl '.size = strenv(NEW)' test.yml 2>/dev/null)
-    assertEquals 'size = "var.env"' "$result"
+    result=$(NEW='var.env' ./yq "$command" -p=hcl -o=hcl '.size = strenv(NEW)' test.yml 2>&1)
+    assertEquals 'size = var.env' "$result"
 
-    result=$(NEW='.size = "var.env"' ./yq "$command" -p=hcl -o=hcl 'eval(strenv(NEW))' test.yml 2>/dev/null)
-    assertEquals 'size = "var.env"' "$result"
+    result=$(NEW='[0]' ./yq "$command" -p=hcl -o=hcl '.size += strenv(NEW) | .size |= sub("large", "huge")' test.yml 2>&1)
+    assertEquals 'size = var.huge[0]' "$result"
+
+    result=$(NEW='var.env' ./yq "$command" --security-disable-env-ops -p=hcl -o=hcl '.size = strenv(NEW)' test.yml 2>&1)
+    assertEquals 1 "$?"
+    assertContains "$result" "env operations have been disabled"
   done
 
   printf 'size = var.small\n' >test.yml
@@ -517,10 +521,37 @@ testHclTypedStringsReplaceExpressions() {
   assertEquals 'size = "1.10"' "$(./yq -p=hcl -o=hcl '.size = "1.10"' test.yml 2>/dev/null)"
   assertEquals 'size = 5' "$(./yq -p=hcl -o=hcl '.size = 5' test.yml 2>&1)"
 
-  echo '{"size": "var.json"}' >test-data.yml
-  result=$(./yq -p=hcl -o=hcl '. *= load("test-data.yml")' test.yml 2>/dev/null)
+  echo 'size: var.yaml' >test-data.yml
+  result=$(./yq -p=hcl -o=hcl '. *= load("test-data.yml")' test.yml 2>&1)
   assertEquals 0 "$?"
-  assertEquals 'size = "var.json"' "$result"
+  assertEquals 'size = var.yaml' "$result"
+
+  result=$(./yq -p=hcl -o=hcl --security-disable-file-ops '. *= load("test-data.yml")' test.yml 2>&1)
+  assertEquals 1 "$?"
+}
+
+testHclExpressionsFromOtherHclFilesAreKept() {
+  printf 'size = var.small\nname = "a"\n' >test.yml
+  printf 'size = var.other\n' >test-other.yml
+  result=$(./yq ea -p=hcl -o=hcl 'select(fi == 0) * select(fi == 1)' test.yml test-other.yml 2>&1)
+  assertEquals "$(printf 'size = var.other\nname = "a"')" "$result"
+}
+
+testHclFromOtherFormatsIsQuoted() {
+  echo '{"size": "file(1)", "name": "a"}' >test.yml
+  echo '{"size": "file(2)", "name": "${b}"}' >test-other.yml
+  expected=$(printf 'size = "file(2)"\nname = "$${b}"')
+  for flags in '' '-P'; do
+    # shellcheck disable=SC2086
+    result=$(./yq ea $flags -p=json -o=hcl '. as $item ireduce ({}; . * $item)' test.yml test-other.yml 2>/dev/null)
+    assertEquals "$expected" "$result"
+    # shellcheck disable=SC2086
+    result=$(./yq $flags -p=json -o=hcl '. *= load("test-other.yml")' test.yml 2>/dev/null)
+    assertEquals "$expected" "$result"
+    # shellcheck disable=SC2086
+    result=$(./yq $flags -p=json -o=hcl '.size = "var.x" | .size |= sub("x", "y")' test.yml 2>/dev/null)
+    assertEquals "$(printf 'size = "var.y"\nname = "a"')" "$result"
+  done
 }
 
 testHclRejectsInvalidIdentifiers() {
