@@ -108,6 +108,7 @@ func addScalars(context Context, target *CandidateNode, lhs *CandidateNode, rhs 
 			target.Value = lhs.Value
 		} else {
 			target.Value = lhs.Value + rhs.Value
+			target.RawExpression = lhs.combinedRawExpression(rhs)
 		}
 
 	} else if rhsTag == "!!str" {

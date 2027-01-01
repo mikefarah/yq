@@ -47,31 +47,6 @@ const (
 	EncodeHintBlock
 )
 
-// RawExpression records the HCL code that a scalar was read from, e.g. var.region, or that it
-// replaced. It only applies while the node still has this Value, and while its style is either
-// Style or has been cleared (e.g. by pretty printing). Any other style was set explicitly.
-type RawExpression struct {
-	Value string
-	Style Style
-	// Source is the HCL code that was in the file
-	Source string
-	// Template is true when Source is in quotes or a heredoc, e.g. "${var.env}-app"
-	Template bool
-	// StringLiteral is true when Source is text: a quoted string or heredoc with nothing to
-	// evaluate, or code that was given another style before it was replaced
-	StringLiteral bool
-	// ReplacedByUser is true when Value is a string that the yq command replaced Source with,
-	// e.g. .region = "var.other" replacing var.region. Source must then never be written out:
-	// it is only used to decide whether Value is code or text.
-	ReplacedByUser bool
-}
-
-// matches reports whether the node still has the value this describes, and its style is
-// unchanged or has been cleared.
-func (r *RawExpression) matches(n *CandidateNode) bool {
-	return r.Value == n.Value && (r.Style == n.Style || n.Style == 0)
-}
-
 func createStringScalarNode(stringValue string) *CandidateNode {
 	var node = &CandidateNode{Kind: ScalarNode}
 	node.Value = stringValue
@@ -149,7 +124,7 @@ type CandidateNode struct {
 	// EncodeHint controls how a mapping node is serialised by format-specific encoders
 	// (e.g. TOML, HCL) that support both inline and block/section representations.
 	EncodeHint EncodeHint
-	// RawExpression is set for scalars read from HCL, and for strings that replace them.
+	// RawExpression is set for scalars read from HCL, and for strings typed in the yq command.
 	RawExpression *RawExpression
 }
 
@@ -390,6 +365,12 @@ func (n *CandidateNode) CreateReplacement(kind Kind, tag string, value string) *
 		Tag:   tag,
 		Value: value,
 	}
+	if raw := n.RawExpression; raw != nil {
+		// a string made from code or text is still code or text
+		made := *raw
+		made.ReplacedByUser = true
+		node.RawExpression = &made
+	}
 	return n.CopyAsReplacement(node)
 }
 
@@ -481,34 +462,6 @@ func (n *CandidateNode) doCopy(cloneContent bool, cloneKey bool) *CandidateNode 
 	return clone
 }
 
-// updatedRawExpression returns what describes n after updating it from other. HCL code that is
-// replaced stays code, and text stays text, however the new value was made:
-//   - a value copied from elsewhere in HCL is still code or text, even if it was changed there,
-//     e.g. .a = .b
-//   - a value that did not change keeps its code, e.g. a sub that matches nothing
-//   - any other string is marked with what it replaces, e.g. .region = "var.other" replacing
-//     var.region, so that the encoder can write it as the same kind
-func (n *CandidateNode) updatedRawExpression(other *CandidateNode) *RawExpression {
-	replaced, copied := n.RawExpression, other.RawExpression
-	if copied != nil && copied.Value == other.Value {
-		return copied
-	}
-	if replaced == nil || other.Tag != "!!str" {
-		return nil
-	}
-	if other.Value == n.Value {
-		return replaced
-	}
-	return &RawExpression{
-		Value:          other.Value,
-		Style:          replaced.Style,
-		Source:         replaced.Source,
-		Template:       replaced.Template,
-		StringLiteral:  replaced.StringLiteral || !replaced.matches(n),
-		ReplacedByUser: true,
-	}
-}
-
 // updates this candidate from the given candidate node
 func (n *CandidateNode) UpdateFrom(other *CandidateNode, prefs assignPreferences) {
 	if n == other {
@@ -526,22 +479,13 @@ func (n *CandidateNode) UpdateFrom(other *CandidateNode, prefs assignPreferences
 	n.Kind = other.Kind
 	n.AddChildren(other.Content)
 
-	targetIsRawExpression := n.RawExpression != nil
+	// when replacing one decoded expression with another (e.g. HCL to HCL), use the style of the source
+	copyStyle := n.RawExpression.isFromFile() && other.RawExpression.isFromFile()
 	n.RawExpression = n.updatedRawExpression(other)
 	n.Value = other.Value
 	n.UpdateAttributesFrom(other, prefs)
-
-	if targetIsRawExpression && other.RawExpression != nil && !other.RawExpression.ReplacedByUser {
-		// when replacing one decoded expression with another (e.g. HCL to HCL), keep the
-		// source's style, as a raw expression is only written as such with its decoded style
+	if copyStyle {
 		n.Style = other.Style
-	}
-	if raw := n.RawExpression; raw != nil && raw == other.RawExpression && raw.ReplacedByUser {
-		// other formats keep the style that the target had, so note that it was not set explicitly here
-		copied := *raw
-		copied.Style = n.Style
-		copied.StringLiteral = raw.StringLiteral || !raw.matches(other)
-		n.RawExpression = &copied
 	}
 }
 

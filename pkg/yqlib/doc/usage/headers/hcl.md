@@ -20,21 +20,27 @@ stops runaway loops: a file with few iterations can still create very large valu
 
 ## Expressions and quoting
 
-Tools such as Terraform evaluate HCL expressions. When you edit an HCL file, a string that replaces an expression or
-template is written as one too, if it is valid. All other strings are written as quoted text, with `${` and `%{` escaped:
-strings from other formats, new attributes, and those that replace text.
+Tools such as Terraform evaluate HCL expressions, so it matters whether a string is written as an expression (`var.size`)
+or as text (`"var.size"`).
 
-- It does not matter where the new value comes from, so values from environment variables and other files can become
-  expressions when they replace one. Use `--security-disable-env-ops` and `--security-disable-file-ops` to disable the
-  operators that read them. Expressions in other HCL files (e.g. with `eval-all`) stay expressions, and values that are
-  quoted in a loaded JSON or YAML file stay text, but text from `load_str` can become an expression.
-- Plain text is still quoted: numbers, dates, sums, `true`, `false` and `null`, and words, unless the words replace
-  something without a `.` (e.g. `type = string`).
-- `--security-allow-unquoted-hcl-expressions` also writes other strings as expressions or templates. Never use it with
-  untrusted input.
+When you edit HCL, or create it with `-n`:
 
-yq logs a warning (once per run) when it quotes a string that would otherwise be written as an HCL expression, other than
-a bare word such as `prod`. Use `-v` to see why each string was quoted or not.
+- A string that replaces an expression is an expression, if it is valid. One that replaces text is quoted.
+- A new string is an expression if it looks like one, e.g. `var.size` but not `small`.
+- `style="double"` puts quotes around a value, and `style=""` makes a string that you changed or added an expression.
+- As in HCL, `${...}` and `%{...}` are evaluated inside quotes. To get the characters `${`, write `$${`. Text that is
+  escaped in the file stays escaped.
+
+This is also true of values from `strenv`, `env` and `load`. For example, `.name = strenv(BRANCH)` in a CI job lets
+anyone who can name a branch add a `${...}` for Terraform to evaluate, so only use values that you trust. Use
+`--security-disable-env-ops` and `--security-disable-file-ops` to turn these operators off.
+
+When you convert another format to HCL, every string is text, whatever its style. Use
+`--security-allow-unquoted-hcl-expressions` to write valid expressions and templates without quoting them, but never with
+untrusted input.
+
+yq logs a warning (once per run) when it escapes or quotes something that you may have meant as an expression. Use `-v`
+to see why each string was quoted or not.
 
 When the result is a single scalar (e.g. `.name`), yq prints its value as it is, without HCL quoting. Do not
 append such output to HCL files when the value may be untrusted.

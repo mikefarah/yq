@@ -49,11 +49,16 @@ expression and prints the result in sequence.`,
 }
 
 func processExpression(expression string) string {
+	prettyPrintExp := yqlib.PrettyPrintExp
+	if isEditingHcl() {
+		// clearing the style of a string would turn text that the expression changed into code
+		prettyPrintExp = `(... | select(tag != "!!str")) style=""`
+	}
 
 	if prettyPrint && expression == "" {
-		return yqlib.PrettyPrintExp
+		return prettyPrintExp
 	} else if prettyPrint {
-		return fmt.Sprintf("%v | %v", expression, yqlib.PrettyPrintExp)
+		return fmt.Sprintf("%v | %v", expression, prettyPrintExp)
 	}
 	return expression
 }

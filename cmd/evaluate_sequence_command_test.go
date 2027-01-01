@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mikefarah/yq/v4/pkg/yqlib"
 )
 
 func TestCreateEvaluateSequenceCommand(t *testing.T) {
@@ -273,5 +275,42 @@ func TestEvaluateSequence_ExitStatus(t *testing.T) {
 	// Should error when no matches found and exit status is enabled
 	if err == nil {
 		t.Error("Expected error when no matches found and exit status is enabled")
+	}
+}
+
+func TestProcessExpressionWhenEditingHcl(t *testing.T) {
+	originalPrettyPrint, originalInput, originalOutput, originalNullInput := prettyPrint, inputFormat, outputFormat, nullInput
+	defer func() {
+		prettyPrint, inputFormat, outputFormat, nullInput = originalPrettyPrint, originalInput, originalOutput, originalNullInput
+	}()
+	prettyPrint = true
+
+	for _, s := range []struct {
+		input, output string
+		nullInput     bool
+		editing       bool
+	}{
+		{"hcl", "hcl", false, true},
+		{"tf", "h", false, true},
+		{"yaml", "hcl", true, true},
+		{"yaml", "hcl", false, false},
+		{"hcl", "yaml", false, false},
+		{"yaml", "yaml", true, false},
+	} {
+		inputFormat, outputFormat, nullInput = s.input, s.output, s.nullInput
+		expected := ".a | " + yqlib.PrettyPrintExp
+		if s.editing {
+			expected = `.a | (... | select(tag != "!!str")) style=""`
+		}
+		if result := processExpression(".a"); result != expected {
+			t.Errorf("%+v: got %q, want %q", s, result, expected)
+		}
+
+		if _, err := configureEncoder(); err != nil {
+			t.Errorf("%+v: %v", s, err)
+		}
+		if yqlib.ConfiguredHclPreferences.AllowTypedExpressions {
+			t.Errorf("%+v: the preference must only apply to the main encoder", s)
+		}
 	}
 }

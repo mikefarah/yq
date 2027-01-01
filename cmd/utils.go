@@ -202,6 +202,16 @@ func configurePrinterWriter(format *yqlib.Format, out io.Writer) (yqlib.PrinterW
 	return printerWriter, nil
 }
 
+// isEditingHcl reports whether the output is HCL and the input is too, or there is no input
+func isEditingHcl() bool {
+	return isHclFormat(outputFormat) && (nullInput || isHclFormat(inputFormat))
+}
+
+func isHclFormat(name string) bool {
+	format, err := yqlib.FormatFromString(name)
+	return err == nil && format == yqlib.HclFormat
+}
+
 func configureEncoder() (yqlib.Encoder, error) {
 	yqlibOutputFormat, err := yqlib.FormatFromString(outputFormat)
 	if err != nil {
@@ -227,7 +237,10 @@ func configureEncoder() (yqlib.Encoder, error) {
 	yqlib.ConfiguredYamlPreferences.PrintDocSeparators = !noDocSeparators
 	yqlib.ConfiguredKYamlPreferences.PrintDocSeparators = !noDocSeparators
 
+	// only for this encoder, so that nothing else writes HCL with it
+	yqlib.ConfiguredHclPreferences.AllowTypedExpressions = isEditingHcl()
 	encoder := yqlibOutputFormat.EncoderFactory()
+	yqlib.ConfiguredHclPreferences.AllowTypedExpressions = false
 
 	if encoder == nil {
 		return nil, fmt.Errorf("no support for %s output format", outputFormat)

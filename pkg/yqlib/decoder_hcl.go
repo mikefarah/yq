@@ -467,7 +467,10 @@ func convertCtyValueToNode(v cty.Value) *CandidateNode {
 	}
 	switch {
 	case v.Type().Equals(cty.String):
-		return createScalarNode("", v.AsString())
+		// what this was calculated from is not kept, so it is always text
+		node := createScalarNode("", v.AsString())
+		node.RawExpression = &RawExpression{Value: node.Value, StringLiteral: true, ReplacedByUser: true}
+		return node
 	case v.Type().Equals(cty.Bool):
 		b := v.True()
 		return createScalarNode(b, strconv.FormatBool(b))

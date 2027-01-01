@@ -9,6 +9,10 @@ const unlimitedHclLoopIterations = -1
 type HclPreferences struct {
 	ColorsEnabled                    bool
 	SecurityAllowUnquotedExpressions bool
+	// AllowTypedExpressions lets a yq command write HCL expressions when it edits HCL, e.g.
+	// .region = "var.other". Only set it when the input is HCL, or there is none: when converting
+	// other formats to HCL, every string must be quoted, as the document may be untrusted.
+	AllowTypedExpressions bool
 	// MaxLoopIterations limits the total iterations of for and splat expressions when decoding a file. 0 means
 	// DefaultMaxHclLoopIterations, and -1 disables the limit (unsafe for untrusted input). The decoder uses the value
 	// in ConfiguredHclPreferences.
@@ -23,6 +27,7 @@ func (p *HclPreferences) Copy() HclPreferences {
 	return HclPreferences{
 		ColorsEnabled:                    p.ColorsEnabled,
 		SecurityAllowUnquotedExpressions: p.SecurityAllowUnquotedExpressions,
+		AllowTypedExpressions:            p.AllowTypedExpressions,
 		MaxLoopIterations:                p.MaxLoopIterations,
 	}
 }

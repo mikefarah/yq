@@ -489,8 +489,11 @@ testHclUnchangedValuesKeepExpressions() {
     assertEquals 0 "$?"
     assertEquals "$expected" "$(cat test.yml)"
 
-    result=$(LIT='${x}' ./yq "$command" -p=hcl -o=hcl '.lit = strenv(LIT)' test.yml 2>&1)
-    assertEquals "$expected" "$result"
+    result=$(LIT='${x}' ./yq "$command" -p=hcl -o=hcl '.lit = strenv(LIT) | .name |= sub("app", "app")' test.yml 2>&1)
+    assertEquals "$(printf 'size = var.small\nname = "${var.env}-app"\nlit = "${x}"')" "$result"
+
+    result=$(./yq "$command" -p=hcl -o=hcl '.lit += "-y" | .lit style="double"' test.yml 2>&1)
+    assertEquals "$(printf 'size = var.small\nname = "${var.env}-app"\nlit = "$${x}-y"')" "$result"
   done
 }
 
@@ -517,9 +520,11 @@ testHclStringsReplaceExpressions() {
   done
 
   printf 'size = var.small\n' >test.yml
-  assertEquals 'size = "us-east-1"' "$(./yq -p=hcl -o=hcl '.size = "us-east-1"' test.yml 2>&1)"
-  assertEquals 'size = "1.10"' "$(./yq -p=hcl -o=hcl '.size = "1.10"' test.yml 2>/dev/null)"
+  assertEquals 'size = us-east-1' "$(./yq -p=hcl -o=hcl '.size = "us-east-1"' test.yml 2>&1)"
+  assertEquals 'size = "us-east-1"' "$(./yq -p=hcl -o=hcl '.size = "us-east-1" | .size style="double"' test.yml 2>&1)"
   assertEquals 'size = 5' "$(./yq -p=hcl -o=hcl '.size = 5' test.yml 2>&1)"
+
+  assertEquals 'size = "${var.a}-b"' "$(./yq -p=hcl -o=hcl '.size = "${var.a}-b" | .size style="double"' test.yml 2>&1)"
 
   echo 'size: var.yaml' >test-data.yml
   result=$(./yq -p=hcl -o=hcl '. *= load("test-data.yml")' test.yml 2>&1)
@@ -528,6 +533,30 @@ testHclStringsReplaceExpressions() {
 
   result=$(./yq -p=hcl -o=hcl --security-disable-file-ops '. *= load("test-data.yml")' test.yml 2>&1)
   assertEquals 1 "$?"
+}
+
+testHclEditingDependsOnTheFormats() {
+  add='.size = "var.a" | .text = "web" | .set = "web" | .set style=""'
+  code=$(printf 'size = var.a\ntext = "web"\nset = web')
+  text=$(printf 'size = "var.a"\ntext = "web"\nset = "web"')
+  for command in e ea; do
+    assertEquals "$code" "$(./yq "$command" -n -o=hcl "$add" 2>&1)"
+
+    printf 'size = "a"\n' >test-edit.hcl
+    assertEquals "$code" "$(./yq "$command" "del(.size) | $add" test-edit.hcl 2>&1)"
+    assertEquals "$code" "$(./yq "$command" -p=hcl -o=hcl "del(.size) | $add" - 2>&1 <test-edit.hcl)"
+    ./yq "$command" -i "del(.size) | $add" test-edit.hcl
+    assertEquals "$code" "$(cat test-edit.hcl)"
+
+    echo '{}' >test-edit.json
+    assertEquals "$text" "$(./yq "$command" -o=hcl "$add" test-edit.json 2>/dev/null)"
+    assertEquals "$text" "$(./yq "$command" -p=yaml -o=hcl "$add" - 2>/dev/null <test-edit.json)"
+  done
+
+  # clearing other styles must not turn changed text into code
+  printf 'size = "a"\ntags = { a = 1 }\n' >test-edit.hcl
+  assertEquals "$(printf 'size = "b"\ntags {\n  a = 1\n}')" "$(./yq -P '.size = "b"' test-edit.hcl 2>&1)"
+  rm -f test-edit.hcl test-edit.json
 }
 
 testHclExpressionsFromOtherHclFilesAreKept() {

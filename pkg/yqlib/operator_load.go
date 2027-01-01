@@ -196,7 +196,7 @@ func loadString(filename string) (*CandidateNode, error) {
 		return nil, err
 	}
 
-	return &CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: string(filebytes)}, nil
+	return &CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: string(filebytes), RawExpression: typedString}, nil
 }
 
 func loadWithDecoder(filename string, decoder Decoder) (*CandidateNode, error) {
@@ -298,6 +298,7 @@ func loadOperator(d *dataTreeNavigator, context Context, expressionNode *Express
 		if err != nil {
 			return Context{}, fmt.Errorf("failed to load %v: %w", filename, err)
 		}
+		contentsCandidate.markAsTyped()
 
 		results.PushBack(contentsCandidate)
 

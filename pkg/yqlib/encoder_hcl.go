@@ -361,11 +361,12 @@ func newHclExpressionTokens(src string, addBrackets bool, allowComments bool) (h
 	if err != nil {
 		return nil, err
 	}
-	lexed := lexHclExpression(src)
+	lexed := lexHclExpression(strings.TrimSpace(src))
 	if slices.ContainsFunc(lexed, isHclComment) && (!allowComments || isHclComment(lexed[len(lexed)-1])) {
 		return nil, fmt.Errorf("cannot encode %q as an HCL expression: it contains a comment", src)
 	}
-	if len(lexed) > 0 && string(lexed[0].Bytes) == "for" {
+	first := slices.IndexFunc(lexed, func(token hclsyntax.Token) bool { return !isHclComment(token) })
+	if first >= 0 && string(lexed[first].Bytes) == "for" {
 		return nil, fmt.Errorf("cannot encode %q as an HCL expression: it would start a for expression in a list", src)
 	}
 	return tokens, nil
@@ -467,132 +468,122 @@ func hclCandidateExpressionSource(valueNode *CandidateNode) (string, error) {
 	return "", errHclQuotedStyle
 }
 
-// hclStyleCleared reports whether a scalar read from HCL has had its style cleared, which
-// keeps its meaning. With SecurityAllowUnquotedExpressions, clearing the style of a string
-// literal is instead how it is turned into an expression.
-func (he *hclEncoder) hclStyleCleared(valueNode *CandidateNode) bool {
-	return valueNode.Style == 0 && (!he.prefs.SecurityAllowUnquotedExpressions || !valueNode.RawExpression.StringLiteral)
-}
-
 // The reasons for writing a string as text, for the warning and debug logs
 var (
-	errHclNotCode       = errors.New("it does not replace HCL code")
-	errHclReplacesText  = errors.New("it replaces text")
-	errHclStyleSet      = errors.New("it was given a style")
-	errHclPlainText     = errors.New("it looks like plain text")
-	errHclQuotedStyle   = errors.New("it has a quoted style")
-	errHclAmbiguousEdit = errors.New("it changes a template with escapes or directives, and yq cannot tell which parts are code")
+	errHclConverted   = errors.New("the input is not HCL")
+	errHclText        = errors.New("it replaces text or a template, comes from text or has a quoted style")
+	errHclPlainText   = errors.New("it looks like plain text")
+	errHclQuotedStyle = errors.New("it has a quoted style")
+	errHclEscapes     = errors.New("yq cannot tell which parts of it were escaped in the file")
+	errHclTemplate    = errors.New("it is not a valid template")
 )
 
-// isPlainHclText reports whether a string that replaced HCL code is more likely to be text. HCL
-// reads some ordinary text as sums: 2024-01-01 is a subtraction and text/plain a division. A sum
-// without references or function calls always gives the same value, so there is little reason to
-// write one as code.
-//
-// HCL reads a word, e.g. number or us-east-1, as a name. Code that refers to something has a ".",
-// e.g. var.size, and a word replacing it is likely to be its value. Code without one is likely to
-// be a keyword, e.g. type = string, and so is a word replacing it.
-func isPlainHclText(raw *RawExpression) bool {
-	expression, diags := hclsyntax.ParseExpression([]byte(raw.Value), "", hcl.InitialPos)
-	if diags.HasErrors() {
-		return false
-	}
-	wordsAreText := strings.Contains(raw.Source, ".")
-	return isPlainHclExpression(expression, wordsAreText)
+// isPlainHclText reports whether a new string is more likely to be text, though it is valid code.
+// HCL reads a word, e.g. us-east-1, as a name, and some ordinary text as sums: 2024-01-01 is a
+// subtraction and text/plain a division. Nobody puts brackets or comparisons in such text, so
+// (5) and a == b are code.
+func isPlainHclText(source string) bool {
+	expression, diags := hclsyntax.ParseExpression([]byte(source), "", hcl.InitialPos)
+	return !diags.HasErrors() && isPlainHclExpression(expression)
 }
 
-// isPlainHclExpression reports whether an expression is only made of numbers, true, false, null,
-// sums of them, and words if wordsAreText. Nobody puts brackets or comparisons in such text, so
-// (5) and a == b are code.
-func isPlainHclExpression(expression hclsyntax.Expression, wordsAreText bool) bool {
+// isPlainHclExpression reports whether an expression is only made of words, numbers, true, false,
+// null and sums of them.
+func isPlainHclExpression(expression hclsyntax.Expression) bool {
 	switch e := expression.(type) {
 	case *hclsyntax.LiteralValueExpr:
 		return true
 	case *hclsyntax.ScopeTraversalExpr:
-		return wordsAreText && len(e.Traversal) == 1
+		return len(e.Traversal) == 1
 	case *hclsyntax.UnaryOpExpr:
-		return e.Op == hclsyntax.OpNegate && isPlainHclExpression(e.Val, wordsAreText)
+		return e.Op == hclsyntax.OpNegate && isPlainHclExpression(e.Val)
 	case *hclsyntax.BinaryOpExpr:
-		return e.Op.Type == cty.Number && isPlainHclExpression(e.LHS, wordsAreText) && isPlainHclExpression(e.RHS, wordsAreText)
+		return e.Op.Type == cty.Number && isPlainHclExpression(e.LHS) && isPlainHclExpression(e.RHS)
 	}
 	return false
 }
 
-// userReplacementTokens returns the tokens for a string that replaced HCL code, or an error with
-// the reason if it is not one or must be written as text.
-func userReplacementTokens(valueNode *CandidateNode) (hclwrite.Tokens, error) {
-	// does this apply? e.g. .region = "var.other" replacing var.region, but not replacing "text"
+// typedHclExpressionTokens returns the tokens for a string that the yq command changed or added when
+// editing HCL, or an error with the reason if it has nothing to evaluate. The command writes HCL, so
+// its ${...} are live, in quotes too, and it has to write $${ for the characters ${.
+func (he *hclEncoder) typedHclExpressionTokens(valueNode *CandidateNode) (hclwrite.Tokens, error) {
 	raw := valueNode.RawExpression
 	switch {
-	case raw == nil || !raw.ReplacedByUser || raw.Value != valueNode.Value:
-		return nil, errHclNotCode
-	case raw.StringLiteral:
-		return nil, errHclReplacesText
-	case !raw.matches(valueNode):
-		return nil, errHclStyleSet
+	case !he.prefs.AllowTypedExpressions:
+		return nil, errHclConverted
+	case hasHclTemplate(valueNode.Value) && valueNode.mayHaveHclEscapes():
+		return nil, errHclEscapes
+	case raw == nil:
+		return nil, errHclText
 	}
-
-	// ordinary code, e.g. var.other, unless it looks like text, e.g. us-east-1
-	var codeErr error
 	allowComments := slices.ContainsFunc(lexHclExpression(raw.Source), isHclComment)
-	if !raw.Template {
-		var tokens hclwrite.Tokens
-		tokens, codeErr = newHclExpressionTokens(raw.Value, true, allowComments)
-		if codeErr == nil {
-			if isPlainHclText(raw) {
-				return nil, errHclPlainText
-			}
+	textReason := errHclText
+
+	// ordinary code, e.g. .region = "var.other" replacing var.region, but not replacing "text"
+	if !raw.Template && !raw.StringLiteral {
+		if raw.IsNew && !he.prefs.SecurityAllowUnquotedExpressions && isPlainHclText(valueNode.Value) {
+			return nil, errHclPlainText
+		}
+		tokens, err := newHclExpressionTokens(valueNode.Value, true, allowComments)
+		if err == nil {
 			return tokens, nil
 		}
-	} else if hasAmbiguousHclEdits(raw.Source) {
-		return nil, errHclAmbiguousEdit
+		textReason = err
 	}
 
-	// a template, e.g. ${var.env}-web, which can replace ordinary code too
-	source, err := hclTemplateSource(raw.Value, true)
-	if err != nil {
-		if codeErr != nil {
-			return nil, codeErr
-		}
-		return nil, err
+	// a template, e.g. ${var.env}-web
+	if !hasHclTemplate(valueNode.Value) {
+		return nil, textReason
 	}
-	return newHclExpressionTokens(source, true, allowComments)
+	source, err := hclTemplateSource(valueNode.Value, true)
+	if err == nil {
+		var tokens hclwrite.Tokens
+		if tokens, err = newHclExpressionTokens(source, true, allowComments); err == nil {
+			return tokens, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: %w", errHclTemplate, err)
 }
 
-// hasAmbiguousHclEdits reports whether a changed value of a template could be wrong as code. The
-// value does not show what was escaped ("$${x}" and "${x}" have the same one, and \u0024 is a $),
-// and has the source of directives, with their own escapes, e.g. "%{ if x }a\n%{ endif }".
-func hasAmbiguousHclEdits(template string) bool {
-	for _, part := range []string{"$${", "%{", `\u`, `\U`} {
-		if strings.Contains(template, part) {
-			return true
-		}
+// hclSourceTokens returns the tokens of the HCL code a string was read from, or false if it was
+// changed or given another style since. With SecurityAllowUnquotedExpressions, clearing the style of
+// text in the file turns it into an expression.
+func (he *hclEncoder) hclSourceTokens(valueNode *CandidateNode) (hclwrite.Tokens, bool, error) {
+	raw := valueNode.RawExpression
+	if raw == nil || raw.Source == "" || raw.Value != valueNode.Value || he.isUnquotedHclText(valueNode) {
+		return nil, false, nil
 	}
-	return false
+	if raw.Style != valueNode.Style && valueNode.Style != 0 && (raw.StringLiteral || !he.prefs.AllowTypedExpressions) {
+		return nil, false, nil
+	}
+	tokens, err := hclExpressionTokens(raw.Source, true)
+	return tokens, err == nil, err
+}
+
+// isUnquotedHclText reports whether the style of text in the file was cleared, when that makes it code
+func (he *hclEncoder) isUnquotedHclText(valueNode *CandidateNode) bool {
+	raw := valueNode.RawExpression
+	return he.prefs.SecurityAllowUnquotedExpressions && raw.isFromFile() && raw.StringLiteral && !raw.hasEscapes() &&
+		raw.Value == valueNode.Value && raw.Style != 0 && valueNode.Style == 0
 }
 
 // rawHclExpressionTokens returns the tokens to write a string scalar as code, or false if it must
 // be written as quoted text. These are written as code:
-//   - code from the file, while its value is unchanged and its style is unchanged or cleared
-//   - a string that replaced code, if it is valid
+//   - code from the file, while it is unchanged
+//   - when editing HCL, code that the yq command changed or added
 //   - any other valid code, but only if SecurityAllowUnquotedExpressions is set
 func (he *hclEncoder) rawHclExpressionTokens(valueNode *CandidateNode) (hclwrite.Tokens, bool, error) {
-	raw := valueNode.RawExpression
-	tokens, textReason := userReplacementTokens(valueNode)
+	if tokens, unchanged, err := he.hclSourceTokens(valueNode); unchanged || err != nil {
+		log.Debugf("HCL output: keeping %v from the file", valueNode.RawExpression.Source)
+		return tokens, unchanged, err
+	}
+	tokens, textReason := he.typedHclExpressionTokens(valueNode)
 	if textReason == nil {
-		log.Debugf("HCL output: writing %q as code: it replaces %v, which was code", valueNode.Value, raw.Source)
+		log.Debugf("HCL output: writing %q as code or a template: it comes from the yq command", valueNode.Value)
 		return tokens, true, nil
 	}
-	if raw != nil && !raw.ReplacedByUser && raw.Value == valueNode.Value {
-		if raw.Style == valueNode.Style || he.hclStyleCleared(valueNode) {
-			log.Debugf("HCL output: keeping %v from the file", raw.Source)
-			tokens, err := hclExpressionTokens(raw.Source, true)
-			return tokens, err == nil, err
-		}
-		textReason = errHclStyleSet
-	}
 
-	if he.prefs.SecurityAllowUnquotedExpressions {
+	if he.prefs.SecurityAllowUnquotedExpressions && (!he.prefs.AllowTypedExpressions || he.isUnquotedHclText(valueNode)) {
 		tokens, err := unquotedHclExpressionTokens(valueNode)
 		if err == nil {
 			log.Debugf("HCL output: writing %q as code: --security-allow-unquoted-hcl-expressions is set", valueNode.Value)
@@ -600,13 +591,9 @@ func (he *hclEncoder) rawHclExpressionTokens(valueNode *CandidateNode) (hclwrite
 		}
 		textReason = err
 	} else {
-		warnAboutQuotedHclExpression(valueNode, textReason)
+		he.warnAboutQuotedHclExpression(valueNode, textReason)
 	}
-	if raw != nil {
-		log.Debugf("HCL output: writing %q as text, where the file had %v: %v", valueNode.Value, raw.Source, textReason)
-	} else {
-		log.Debugf("HCL output: writing %q as text: %v", valueNode.Value, textReason)
-	}
+	log.Debugf("HCL output: writing %q as text: %v", valueNode.Value, textReason)
 	return nil, false, nil
 }
 
@@ -621,22 +608,37 @@ func unquotedHclExpressionTokens(valueNode *CandidateNode) (hclwrite.Tokens, err
 }
 
 // warnAboutQuotedHclExpression warns, once, about a string written as text that could be code.
-func warnAboutQuotedHclExpression(valueNode *CandidateNode, textReason error) {
-	// bare identifiers such as prod are almost always meant as strings, so don't warn
-	if !showHclQuotedExpressionWarning || len(valueNode.Value) > hclMaxWarningCheckLength ||
-		hclsyntax.ValidIdentifier(strings.TrimSpace(valueNode.Value)) {
-		return
-	}
-	if _, err := unquotedHclExpressionTokens(valueNode); err != nil {
+func (he *hclEncoder) warnAboutQuotedHclExpression(valueNode *CandidateNode, textReason error) {
+	if !showHclQuotedExpressionWarning {
 		return
 	}
 	advice := "If the input is trusted, use --security-allow-unquoted-hcl-expressions to write such strings as expressions."
-	if errors.Is(textReason, errHclAmbiguousEdit) {
-		// the flag would make the escaped parts live
+	switch {
+	case errors.Is(textReason, errHclConverted):
+		// bare identifiers such as prod are almost always meant as strings, so don't warn
+		if len(valueNode.Value) > hclMaxWarningCheckLength || hclsyntax.ValidIdentifier(strings.TrimSpace(valueNode.Value)) {
+			return
+		}
+		if _, err := unquotedHclExpressionTokens(valueNode); err != nil {
+			return
+		}
+	case errors.Is(textReason, errHclEscapes):
+		if raw := valueNode.RawExpression; raw != nil && raw.StringLiteral && countHclTemplates(valueNode.Value) <= countHclTemplates(raw.Value) {
+			// text with nothing new to evaluate, so this is no surprise
+			return
+		}
 		advice = "Edit it by hand instead."
+	case errors.Is(textReason, errHclTemplate):
+		advice = "Use $${ for the characters ${."
+	default:
+		return
 	}
 	log.Warningf("HCL output: writing %q as quoted text, as %v. %v Further warnings are suppressed.", valueNode.Value, textReason, advice)
 	showHclQuotedExpressionWarning = false
+}
+
+func countHclTemplates(value string) int {
+	return strings.Count(value, "${") + strings.Count(value, "%{")
 }
 
 // terminateHeredoc adds the newline that must follow a heredoc's closing marker when an

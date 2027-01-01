@@ -49,6 +49,7 @@ func envOperator(_ *dataTreeNavigator, context Context, expressionNode *Expressi
 		}
 
 	}
+	node.markAsTyped()
 	log.Debugf("ENV tag: %v", node.Tag)
 	log.Debugf("ENV value: %v", node.Value)
 	log.Debugf("ENV Kind: %v", node.Kind)
@@ -87,6 +88,10 @@ func envsubstOperator(_ *dataTreeNavigator, context Context, expressionNode *Exp
 			return Context{}, err
 		}
 		result := node.CreateReplacement(ScalarNode, "!!str", value)
+		if strings.Contains(node.Value, "$${") {
+			// envsubst removes this escape, which HCL has too
+			result.RawExpression = nil
+		}
 		results.PushBack(result)
 	}
 

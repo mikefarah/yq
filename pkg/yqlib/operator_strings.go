@@ -26,29 +26,37 @@ func encodeToYamlString(node *CandidateNode) (string, error) {
 	return chomper.ReplaceAllString(result, ""), nil
 }
 
-func evaluate(d *dataTreeNavigator, context Context, expStr string) (string, error) {
+func evaluate(d *dataTreeNavigator, context Context, expStr string) (*CandidateNode, error) {
 	exp, err := ExpressionParser.ParseExpression(expStr)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	result, err := d.GetMatchingNodes(context, exp)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if result.MatchingNodes.Len() == 0 {
-		return "", nil
+		return createTypedString(""), nil
 	}
 	node := result.MatchingNodes.Front().Value.(*CandidateNode)
 	if node.Kind != ScalarNode {
-		return encodeToYamlString(node)
+		value, err := encodeToYamlString(node)
+		return createScalarNode(value, value), err
 	}
-	return node.Value, nil
+	return node, nil
 }
 
-func interpolate(d *dataTreeNavigator, context Context, str string) (string, error) {
+func createTypedString(value string) *CandidateNode {
+	node := createScalarNode(value, value)
+	node.RawExpression = typedString
+	return node
+}
+
+func interpolate(d *dataTreeNavigator, context Context, str string) (*CandidateNode, error) {
 	var sb strings.Builder
 	var expSb strings.Builder
 	inExpression := false
+	result := createTypedString("")
 	nestedBracketsCounter := 0
 	runes := []rune(str)
 	for i := 0; i < len(runes); i++ {
@@ -76,12 +84,14 @@ func interpolate(d *dataTreeNavigator, context Context, str string) (string, err
 					log.Debugf("Expression is :%v", expSb.String())
 					value, err := evaluate(d, context, expSb.String())
 					if err != nil {
-						return "", err
+						return nil, err
 					}
+					result.Value = sb.String()
+					result.RawExpression = result.combinedRawExpression(value)
 					inExpression = false
 					expSb = strings.Builder{} // reset this
 
-					sb.WriteString(value)
+					sb.WriteString(value.Value)
 					continue
 				}
 				nestedBracketsCounter--
@@ -103,23 +113,23 @@ func interpolate(d *dataTreeNavigator, context Context, str string) (string, err
 	}
 	if inExpression {
 		log.Warning("unclosed interpolation string, skipping interpolation")
-		return str, nil
+		return createTypedString(str), nil
 	}
-	return sb.String(), nil
+	result.Value = sb.String()
+	return result, nil
 }
 
 func stringInterpolationOperator(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {
 	if !StringInterpolationEnabled {
 		return context.SingleChildContext(
-			createScalarNode(expressionNode.Operation.StringValue, expressionNode.Operation.StringValue),
+			createTypedString(expressionNode.Operation.StringValue),
 		), nil
 	}
 	if context.MatchingNodes.Len() == 0 {
-		value, err := interpolate(d, context, expressionNode.Operation.StringValue)
+		node, err := interpolate(d, context, expressionNode.Operation.StringValue)
 		if err != nil {
 			return Context{}, err
 		}
-		node := createScalarNode(value, value)
 		return context.SingleChildContext(node), nil
 	}
 
@@ -127,11 +137,10 @@ func stringInterpolationOperator(d *dataTreeNavigator, context Context, expressi
 
 	for el := context.MatchingNodes.Front(); el != nil; el = el.Next() {
 		candidate := el.Value.(*CandidateNode)
-		value, err := interpolate(d, context.SingleChildContext(candidate), expressionNode.Operation.StringValue)
+		node, err := interpolate(d, context.SingleChildContext(candidate), expressionNode.Operation.StringValue)
 		if err != nil {
 			return Context{}, err
 		}
-		node := createScalarNode(value, value)
 		results.PushBack(node)
 	}
 
@@ -208,13 +217,13 @@ func changeCaseOperator(_ *dataTreeNavigator, context Context, expressionNode *E
 
 }
 
-func getSubstituteParameters(d *dataTreeNavigator, block *ExpressionNode, context Context) (string, string, error) {
+func getSubstituteParameters(d *dataTreeNavigator, block *ExpressionNode, context Context) (string, *CandidateNode, error) {
 	regEx := ""
-	replacementText := ""
+	replacement := createTypedString("")
 
 	regExNodes, err := d.GetMatchingNodes(context.ReadOnlyClone(), block.LHS)
 	if err != nil {
-		return "", "", err
+		return "", nil, err
 	}
 	if regExNodes.MatchingNodes.Front() != nil {
 		regEx = regExNodes.MatchingNodes.Front().Value.(*CandidateNode).Value
@@ -224,13 +233,13 @@ func getSubstituteParameters(d *dataTreeNavigator, block *ExpressionNode, contex
 
 	replacementNodes, err := d.GetMatchingNodes(context, block.RHS)
 	if err != nil {
-		return "", "", err
+		return "", nil, err
 	}
 	if replacementNodes.MatchingNodes.Front() != nil {
-		replacementText = replacementNodes.MatchingNodes.Front().Value.(*CandidateNode).Value
+		replacement = replacementNodes.MatchingNodes.Front().Value.(*CandidateNode)
 	}
 
-	return regEx, replacementText, nil
+	return regEx, replacement, nil
 }
 
 func substitute(original string, regex *regexp.Regexp, replacement string) (Kind, string, string) {
@@ -244,7 +253,7 @@ func substituteStringOperator(d *dataTreeNavigator, context Context, expressionN
 	//rhs of block = replacement expression
 	block := expressionNode.RHS
 
-	regExStr, replacementText, err := getSubstituteParameters(d, block, context)
+	regExStr, replacement, err := getSubstituteParameters(d, block, context)
 
 	if err != nil {
 		return Context{}, err
@@ -263,7 +272,8 @@ func substituteStringOperator(d *dataTreeNavigator, context Context, expressionN
 			return Context{}, fmt.Errorf("cannot substitute with %v, can only substitute strings. Hint: Most often you'll want to use '|=' over '=' for this operation", node.Tag)
 		}
 
-		result := node.CreateReplacement(substitute(node.Value, regEx, replacementText))
+		result := node.CreateReplacement(substitute(node.Value, regEx, replacement.Value))
+		result.RawExpression = result.combinedRawExpression(replacement)
 		results.PushBack(result)
 	}
 
