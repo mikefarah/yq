@@ -292,6 +292,7 @@ var hclFormatScenarios = []formatScenario{
 		expression:     `.size = "var.large" | .name = "${var.env}-web" | .variable.zones.type = "list(string)"`,
 		expected:       "size = var.large\nname = \"${var.env}-web\"\nvariable \"zones\" {\n  type = list(string)\n}\n",
 		scenarioType:   "roundtrip",
+		skipDoc:        true,
 	},
 	{
 		description:    "Edit: replace an expression with text",
@@ -300,6 +301,7 @@ var hclFormatScenarios = []formatScenario{
 		expression:     `.a = "us-east-1" | .b = "us-east-1" | .b style="double" | .c = "hello world" | .d = 5`,
 		expected:       "a = us-east-1\nb = \"us-east-1\"\nc = \"hello world\"\nd = 5\n",
 		scenarioType:   "roundtrip",
+		skipDoc:        true,
 	},
 	{
 		description:  "Edit: change part of an expression or template",
@@ -330,6 +332,7 @@ var hclFormatScenarios = []formatScenario{
 		expression:     `.size = "var.large" | .name = "${var.env}-app" | .note = "$${literal}"`,
 		expected:       "size = \"var.large\"\nname = \"${var.env}-app\"\nnote = \"$${literal}\"\n",
 		scenarioType:   "roundtrip",
+		skipDoc:        true,
 	},
 	{
 		description:    "Edit: replace text with an expression",
@@ -341,7 +344,7 @@ var hclFormatScenarios = []formatScenario{
 	},
 	{
 		description:    "Edit: add attributes",
-		subdescription: "A new value is an expression or template if it looks like one. Single words, numbers, dates and sums are text. Names with a `.`, such as `example.com`, look like expressions, so set the style of those that are text.",
+		subdescription: "A new value is an expression or template if it looks like one. Single words, numbers, dates and sums are text. Names with a `.`, such as `example.com`, look like expressions, so set the style of those that are text. Anything that is not valid HCL, such as `hello world`, is always quoted.",
 		input:          "name = \"app\"",
 		expression:     `.size = "var.size" | .tag = "${var.env}-app" | .region = "us-east-1" | .version = "1.10" | .host = "example.com" | .host style="double"`,
 		expected:       "name = \"app\"\nsize = var.size\ntag = \"${var.env}-app\"\nregion = \"us-east-1\"\nversion = \"1.10\"\nhost = \"example.com\"\n",
@@ -349,7 +352,7 @@ var hclFormatScenarios = []formatScenario{
 	},
 	{
 		description:    "Edit: add a keyword",
-		subdescription: "Clear the style of a single word to write it as an expression.",
+		subdescription: "Clear the style of a single word to write it as an expression. `--security-allow-unquoted-hcl-expressions` does this for every new word.",
 		input:          "variable \"a\" {\n}",
 		expression:     `.variable.a.type = "string" | .variable.a.type style=""`,
 		expected:       "variable \"a\" {\n  type = string\n}\n",
@@ -362,6 +365,7 @@ var hclFormatScenarios = []formatScenario{
 		expression:     `.variable.a.type = "string" | .variable.a.default = "web" | .variable.a.default style="double"`,
 		expected:       "variable \"a\" {\n  type = string\n  default = \"web\"\n}\n",
 		scenarioType:   "roundtrip-unquoted",
+		skipDoc:        true,
 	},
 	{
 		description:    "Edit: put quotes around a value",
@@ -370,6 +374,7 @@ var hclFormatScenarios = []formatScenario{
 		expression:     `.size style="double" | .name = "${var.env}-app" | .name style="double"`,
 		expected:       "size = \"var.size\"\nname = \"${var.env}-app\"\n",
 		scenarioType:   "roundtrip",
+		skipDoc:        true,
 	},
 	{
 		description:          "Edit: use an environment variable",
@@ -379,6 +384,7 @@ var hclFormatScenarios = []formatScenario{
 		expression:           `(.size, .text, .new) = strenv(SIZE)`,
 		expected:             "size = var.large\ntext = \"var.large\"\nnew = var.large\n",
 		scenarioType:         "roundtrip",
+		skipDoc:              true,
 	},
 	{
 		description:    "Edit: load values as text",
@@ -2009,6 +2015,35 @@ func TestHclSameValueFromOtherHclCopiesItsSource(t *testing.T) {
 		result, err := processFormatScenario(formatScenario{input: input, expression: expression}, NewHclDecoder(), NewHclEncoder(editingHclPreferences(false)))
 		test.AssertResult(t, nil, err)
 		test.AssertResultWithContext(t, expected, result, expression)
+	}
+}
+
+// The tables in doc/usage/headers/hcl.md
+func TestHclDocumentedQuoting(t *testing.T) {
+	const input = "region = var.region\nplain = \"small\"\n"
+	for expression, expected := range map[string]string{
+		`.region = "var.other"`:                          `region = var.other`,
+		`.region = "us-east-1"`:                          `region = us-east-1`,
+		`.region = "us-east-1" | .region style="double"`: `region = "us-east-1"`,
+		`.plain = "var.size"`:                            `plain = "var.size"`,
+		`.plain = "var.size" | .plain style=""`:          `plain = var.size`,
+		`.plain = "${var.size}-a"`:                       `plain = "${var.size}-a"`,
+		`.plain = "$${HOME}"`:                            `plain = "$${HOME}"`,
+		`.new = "var.size"`:                              `new = var.size`,
+		`.new = "small"`:                                 `new = "small"`,
+	} {
+		result := mustProcessFormatScenario(formatScenario{input: input, expression: expression}, NewHclDecoder(), NewHclEncoder(editingHclPreferences(false)))
+		test.AssertResultWithContext(t, true, slices.Contains(strings.Split(result, "\n"), expected), expression+" gave:\n"+result)
+	}
+	for value, expected := range map[string][]string{
+		`var.size`:        {`"var.size"`, `var.size`},
+		`example.com`:     {`"example.com"`, `example.com`},
+		`"${var.size}-a"`: {`"$${var.size}-a"`, `"${var.size}-a"`},
+	} {
+		for i, prefs := range []HclPreferences{ConfiguredHclPreferences, unquotedExpressionsHclPreferences()} {
+			result := mustProcessFormatScenario(formatScenario{input: "a: " + value}, NewYamlDecoder(ConfiguredYamlPreferences), NewHclEncoder(prefs))
+			test.AssertResultWithContext(t, "a = "+expected[i]+"\n", result, value)
+		}
 	}
 }
 

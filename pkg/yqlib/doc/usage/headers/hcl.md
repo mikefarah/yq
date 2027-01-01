@@ -20,27 +20,36 @@ stops runaway loops: a file with few iterations can still create very large valu
 
 ## Expressions and quoting
 
-Tools such as Terraform evaluate HCL expressions, so it matters whether a string is written as an expression (`var.size`)
-or as text (`"var.size"`).
+When you edit HCL, or create it with `-n`, you know whether you mean an expression or text, so yq writes what you say.
+When yq converts a file it can't tell, as `example.com` and `"${HOME}"` are both valid HCL, so strings are text by default.
+This keeps ordinary values intact, and stops untrusted files from adding code for tools such as Terraform to run.
 
-When you edit HCL, or create it with `-n`:
+Editing a file with `region = var.region` and `plain = "small"`:
 
-- A string that replaces an expression is an expression, if it is valid. One that replaces text is quoted.
-- A new string is an expression if it looks like one, e.g. `var.size` but not `small`.
-- `style="double"` puts quotes around a value, and `style=""` makes a string that you changed or added an expression.
-- As in HCL, `${...}` and `%{...}` are evaluated inside quotes. To get the characters `${`, write `$${`. Text that is
-  escaped in the file stays escaped.
+| Edit | Result |
+|---|---|
+| `.region = "var.other"` | `region = var.other` |
+| `.region = "us-east-1"` | `region = us-east-1` |
+| `.region = "us-east-1"`, then `.region style="double"` | `region = "us-east-1"` |
+| `.plain = "var.size"` | `plain = "var.size"` |
+| `.plain = "${var.size}-a"` | `plain = "${var.size}-a"` |
+| `.new = "var.size"` | `new = var.size` |
+| `.new = "small"` | `new = "small"` |
 
-This is also true of values from `strenv`, `env` and `load`. For example, `.name = strenv(BRANCH)` in a CI job lets
-anyone who can name a branch add a `${...}` for Terraform to evaluate, so only use values that you trust. Use
-`--security-disable-env-ops` and `--security-disable-file-ops` to turn these operators off.
+`style="double"` adds quotes, `style=""` removes them from a string you changed, and `$${` gives a literal `${`.
 
-When you convert another format to HCL, every string is text, whatever its style. Use
-`--security-allow-unquoted-hcl-expressions` to write valid expressions and templates without quoting them, but never with
-untrusted input.
+| Converting YAML | Default | With `--security-allow-unquoted-hcl-expressions` |
+|---|---|---|
+| `var.size` | `"var.size"` | `var.size` |
+| `example.com` | `"example.com"` | `example.com` |
+| `"${var.size}-a"` | `"$${var.size}-a"` | `"${var.size}-a"` |
 
-yq logs a warning (once per run) when it escapes or quotes something that you may have meant as an expression. Use `-v`
-to see why each string was quoted or not.
+Never use the flag with untrusted input. yq logs a warning (once per run) when it quotes or escapes what may be an
+expression. Use `-v` to see why.
+
+Values from `strenv`, `env` and `load` work like strings you type, so an untrusted one can add code when you edit. Turn
+these operators off with `--security-disable-env-ops` and `--security-disable-file-ops`, or
+[load values as text](#edit-load-values-as-text).
 
 When the result is a single scalar (e.g. `.name`), yq prints its value as it is, without HCL quoting. Do not
 append such output to HCL files when the value may be untrusted.

@@ -20,27 +20,36 @@ stops runaway loops: a file with few iterations can still create very large valu
 
 ## Expressions and quoting
 
-Tools such as Terraform evaluate HCL expressions, so it matters whether a string is written as an expression (`var.size`)
-or as text (`"var.size"`).
+When you edit HCL, or create it with `-n`, you know whether you mean an expression or text, so yq writes what you say.
+When yq converts a file it can't tell, as `example.com` and `"${HOME}"` are both valid HCL, so strings are text by default.
+This keeps ordinary values intact, and stops untrusted files from adding code for tools such as Terraform to run.
 
-When you edit HCL, or create it with `-n`:
+Editing a file with `region = var.region` and `plain = "small"`:
 
-- A string that replaces an expression is an expression, if it is valid. One that replaces text is quoted.
-- A new string is an expression if it looks like one, e.g. `var.size` but not `small`.
-- `style="double"` puts quotes around a value, and `style=""` makes a string that you changed or added an expression.
-- As in HCL, `${...}` and `%{...}` are evaluated inside quotes. To get the characters `${`, write `$${`. Text that is
-  escaped in the file stays escaped.
+| Edit | Result |
+|---|---|
+| `.region = "var.other"` | `region = var.other` |
+| `.region = "us-east-1"` | `region = us-east-1` |
+| `.region = "us-east-1"`, then `.region style="double"` | `region = "us-east-1"` |
+| `.plain = "var.size"` | `plain = "var.size"` |
+| `.plain = "${var.size}-a"` | `plain = "${var.size}-a"` |
+| `.new = "var.size"` | `new = var.size` |
+| `.new = "small"` | `new = "small"` |
 
-This is also true of values from `strenv`, `env` and `load`. For example, `.name = strenv(BRANCH)` in a CI job lets
-anyone who can name a branch add a `${...}` for Terraform to evaluate, so only use values that you trust. Use
-`--security-disable-env-ops` and `--security-disable-file-ops` to turn these operators off.
+`style="double"` adds quotes, `style=""` removes them from a string you changed, and `$${` gives a literal `${`.
 
-When you convert another format to HCL, every string is text, whatever its style. Use
-`--security-allow-unquoted-hcl-expressions` to write valid expressions and templates without quoting them, but never with
-untrusted input.
+| Converting YAML | Default | With `--security-allow-unquoted-hcl-expressions` |
+|---|---|---|
+| `var.size` | `"var.size"` | `var.size` |
+| `example.com` | `"example.com"` | `example.com` |
+| `"${var.size}-a"` | `"$${var.size}-a"` | `"${var.size}-a"` |
 
-yq logs a warning (once per run) when it escapes or quotes something that you may have meant as an expression. Use `-v`
-to see why each string was quoted or not.
+Never use the flag with untrusted input. yq logs a warning (once per run) when it quotes or escapes what may be an
+expression. Use `-v` to see why.
+
+Values from `strenv`, `env` and `load` work like strings you type, so an untrusted one can add code when you edit. Turn
+these operators off with `--security-disable-env-ops` and `--security-disable-file-ops`, or
+[load values as text](#edit-load-values-as-text).
 
 When the result is a single scalar (e.g. `.name`), yq prints its value as it is, without HCL quoting. Do not
 append such output to HCL files when the value may be untrusted.
@@ -128,52 +137,6 @@ service "cat" {
 }
 ```
 
-## Edit: replace expressions and templates
-A valid expression that replaces one is written as one, without quotes. A template keeps its quotes.
-
-Given a sample.hcl file of:
-```hcl
-size = var.small
-name = "${var.env}-app"
-variable "zones" {
-  type = string
-}
-```
-then
-```bash
-yq '.size = "var.large" | .name = "${var.env}-web" | .variable.zones.type = "list(string)"' sample.hcl
-```
-will output
-```hcl
-size = var.large
-name = "${var.env}-web"
-variable "zones" {
-  type = list(string)
-}
-```
-
-## Edit: replace an expression with text
-`us-east-1`, `1.10` and `2024-01-01` are valid expressions too, so set the style to `double` when you mean text. Anything that is not valid, such as `hello world`, is quoted for you.
-
-Given a sample.hcl file of:
-```hcl
-a = var.a
-b = var.b
-c = var.c
-d = var.d
-```
-then
-```bash
-yq '.a = "us-east-1" | .b = "us-east-1" | .b style="double" | .c = "hello world" | .d = 5' sample.hcl
-```
-will output
-```hcl
-a = us-east-1
-b = "us-east-1"
-c = "hello world"
-d = 5
-```
-
 ## Edit: change part of an expression or template
 Given a sample.hcl file of:
 ```hcl
@@ -226,26 +189,6 @@ size = var.small
 name = "${var.env}-app"
 ```
 
-## Edit: replaced text is still quoted
-Like in HCL, `${...}` is evaluated inside the quotes. Use `$${` for the characters `${`.
-
-Given a sample.hcl file of:
-```hcl
-size = "small"
-name = "app"
-note = "text"
-```
-then
-```bash
-yq '.size = "var.large" | .name = "${var.env}-app" | .note = "$${literal}"' sample.hcl
-```
-will output
-```hcl
-size = "var.large"
-name = "${var.env}-app"
-note = "$${literal}"
-```
-
 ## Edit: replace text with an expression
 Clear the style of text that you changed to write it as an expression. Clearing the style of text that you did not change does nothing.
 
@@ -265,7 +208,7 @@ keep = "var.keep"
 ```
 
 ## Edit: add attributes
-A new value is an expression or template if it looks like one. Single words, numbers, dates and sums are text. Names with a `.`, such as `example.com`, look like expressions, so set the style of those that are text.
+A new value is an expression or template if it looks like one. Single words, numbers, dates and sums are text. Names with a `.`, such as `example.com`, look like expressions, so set the style of those that are text. Anything that is not valid HCL, such as `hello world`, is always quoted.
 
 Given a sample.hcl file of:
 ```hcl
@@ -286,7 +229,7 @@ host = "example.com"
 ```
 
 ## Edit: add a keyword
-Clear the style of a single word to write it as an expression.
+Clear the style of a single word to write it as an expression. `--security-allow-unquoted-hcl-expressions` does this for every new word.
 
 Given a sample.hcl file of:
 ```hcl
@@ -302,63 +245,6 @@ will output
 variable "a" {
   type = string
 }
-```
-
-## Edit: add keywords with unquoted expressions
-The flag does the same for every new word, so set the style of those that are text.
-
-Given a sample.hcl file of:
-```hcl
-variable "a" {
-}
-```
-then
-```bash
-yq --security-allow-unquoted-hcl-expressions '.variable.a.type = "string" | .variable.a.default = "web" | .variable.a.default style="double"' sample.hcl
-```
-will output
-```hcl
-variable "a" {
-  type = string
-  default = "web"
-}
-```
-
-## Edit: put quotes around a value
-The `double` style only adds quotes, so `${...}` is still evaluated.
-
-Given a sample.hcl file of:
-```hcl
-size = var.size
-name = var.name
-```
-then
-```bash
-yq '.size style="double" | .name = "${var.env}-app" | .name style="double"' sample.hcl
-```
-will output
-```hcl
-size = "var.size"
-name = "${var.env}-app"
-```
-
-## Edit: use an environment variable
-These work like strings in the yq command.
-
-Given a sample.hcl file of:
-```hcl
-size = var.small
-text = "small"
-```
-then
-```bash
-SIZE="var.large" yq '(.size, .text, .new) = strenv(SIZE)' sample.hcl
-```
-will output
-```hcl
-size = var.large
-text = "var.large"
-new = var.large
 ```
 
 ## Edit: load values as text
