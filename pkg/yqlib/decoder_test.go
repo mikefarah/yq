@@ -19,6 +19,8 @@ type formatScenario struct {
 	expectedError  string
 	// set by the test function, only for the formats that need it
 	environmentVariables map[string]string
+	// the content of values.yml, for expressions that load it
+	valuesFile string
 }
 
 func processFormatScenario(s formatScenario, decoder Decoder, encoder Encoder) (string, error) {

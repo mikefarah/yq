@@ -361,6 +361,33 @@ text = "var.large"
 new = var.large
 ```
 
+## Edit: load values as text
+Loaded values also work like strings in the yq command. This escapes `${` and `%{`, and puts quotes around strings. If you only need to convert a file, `yq -p yaml -o hcl values.yml` already does this.
+
+Given a sample.hcl file of:
+```hcl
+size = var.size
+name = "web"
+```
+and a values.yml file of:
+```yaml
+size: var.large
+name: ${var.name}-app
+data: file(1)
+count: 5
+```
+then
+```bash
+yq '. *= (load("values.yml") | (.. | select(tag == "!!str")) |= sub("([$%]){", "$1$1{") | .. style="double")' sample.hcl
+```
+will output
+```hcl
+size = "var.large"
+name = "$${var.name}-app"
+data = "file(1)"
+count = 5
+```
+
 ## Edit: build an expression from text
 A string that starts in the yq command works like any other string in it.
 

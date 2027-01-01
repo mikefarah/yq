@@ -95,6 +95,8 @@ message: "Hello, ${name}!"
 shouty_message: upper(message)
 `
 
+const loadHclValuesAsText = `load("values.yml") | (.. | select(tag == "!!str")) |= sub("([$%]){", "$1$1{") | .. style="double"`
+
 var hclFormatScenarios = []formatScenario{
 	{
 		description:  "Parse HCL",
@@ -377,6 +379,15 @@ var hclFormatScenarios = []formatScenario{
 		expression:           `(.size, .text, .new) = strenv(SIZE)`,
 		expected:             "size = var.large\ntext = \"var.large\"\nnew = var.large\n",
 		scenarioType:         "roundtrip",
+	},
+	{
+		description:    "Edit: load values as text",
+		subdescription: "Loaded values also work like strings in the yq command. This escapes `${` and `%{`, and puts quotes around strings. If you only need to convert a file, `yq -p yaml -o hcl values.yml` already does this.",
+		input:          "size = var.size\nname = \"web\"",
+		valuesFile:     "size: var.large\nname: ${var.name}-app\ndata: file(1)\ncount: 5\n",
+		expression:     `. *= (` + loadHclValuesAsText + `)`,
+		expected:       "size = \"var.large\"\nname = \"$${var.name}-app\"\ndata = \"file(1)\"\ncount = 5\n",
+		scenarioType:   "roundtrip",
 	},
 	{
 		description:    "Edit: build an expression from text",
@@ -1242,10 +1253,18 @@ func editingHclPreferences(allowUnquoted bool) HclPreferences {
 	return prefs
 }
 
-func testHclScenario(t *testing.T, s formatScenario) {
+func setUpHclScenario(t *testing.T, s formatScenario) {
 	for name, value := range s.environmentVariables {
 		t.Setenv(name, value)
 	}
+	if s.valuesFile != "" {
+		test.AssertResult(t, nil, os.WriteFile("values.yml", []byte(s.valuesFile), 0600))
+		t.Cleanup(func() { os.Remove("values.yml") })
+	}
+}
+
+func testHclScenario(t *testing.T, s formatScenario) {
+	setUpHclScenario(t, s)
 	var decoder Decoder
 	encoder := NewHclEncoder(ConfiguredHclPreferences)
 	switch s.scenarioType {
@@ -1291,9 +1310,7 @@ func testHclScenario(t *testing.T, s formatScenario) {
 
 func documentHclScenario(t *testing.T, w *bufio.Writer, i interface{}) {
 	s := i.(formatScenario)
-	for name, value := range s.environmentVariables {
-		t.Setenv(name, value)
-	}
+	setUpHclScenario(t, s)
 
 	if s.skipDoc {
 		return
@@ -1350,6 +1367,10 @@ func documentHclRoundTripScenario(w *bufio.Writer, s formatScenario, flags strin
 
 	writeOrPanic(w, "Given a sample.hcl file of:\n")
 	writeOrPanic(w, fmt.Sprintf("```hcl\n%v\n```\n", s.input))
+	if s.valuesFile != "" {
+		writeOrPanic(w, "and a values.yml file of:\n")
+		writeOrPanic(w, fmt.Sprintf("```yaml\n%v```\n", s.valuesFile))
+	}
 
 	writeOrPanic(w, "then\n")
 	expression := s.expression
@@ -1988,6 +2009,42 @@ func TestHclSameValueFromOtherHclCopiesItsSource(t *testing.T) {
 		result, err := processFormatScenario(formatScenario{input: input, expression: expression}, NewHclDecoder(), NewHclEncoder(editingHclPreferences(false)))
 		test.AssertResult(t, nil, err)
 		test.AssertResultWithContext(t, expected, result, expression)
+	}
+}
+
+// The documented way to load values as text gives the same text as converting the file.
+func TestHclLoadedValuesAsText(t *testing.T) {
+	values := map[string]string{
+		"yaml": `ref: var.x
+quoted: "${var.q}"
+directive: '%{ if x }a%{ endif }'
+escaped: $${file(1)}
+twice: $$${file(1)}
+percent: '%%{ x }'
+invalid: a ${b
+block: |
+  ${file(1)}
+  two
+numbers: [5, 1.5, "5", true, null]
+nested:
+  deep: {a: "${var.n}", "${file(2)}": file(2)}
+list: [file(1), "${v}", {a: "%{ if y }"}]
+`,
+		"json": `{"ref": "var.x", "quoted": "${file(1)}", "escaped": "$${v}", "list": ["%{ if x }", {"a": "${v}"}]}`,
+	}
+	t.Chdir(t.TempDir())
+	for format, content := range values {
+		test.AssertResult(t, nil, os.WriteFile("values.yml", []byte(content), 0600))
+		decoder := NewYamlDecoder(ConfiguredYamlPreferences)
+		converted := mustProcessFormatScenario(formatScenario{input: content}, decoder, NewHclEncoder(ConfiguredHclPreferences))
+		loaded := mustProcessFormatScenario(formatScenario{input: "ref = var.a\n", expression: `. *= (` + loadHclValuesAsText + `)`},
+			NewHclDecoder(), NewHclEncoder(editingHclPreferences(false)))
+
+		toYaml := func(hcl string) string {
+			return mustProcessFormatScenario(formatScenario{input: hcl, expression: `... style=""`}, NewHclDecoder(), NewYamlEncoder(ConfiguredYamlPreferences))
+		}
+		test.AssertResultWithContext(t, toYaml(converted), toYaml(loaded), format)
+		assertHclIsOnlyText(t, loaded)
 	}
 }
 
