@@ -583,7 +583,7 @@ func (he *hclEncoder) rawHclExpressionTokens(valueNode *CandidateNode) (hclwrite
 		return tokens, true, nil
 	}
 
-	if he.prefs.SecurityAllowUnquotedExpressions && (!he.prefs.AllowTypedExpressions || he.isUnquotedHclText(valueNode)) {
+	if he.prefs.SecurityAllowUnquotedExpressions && (!he.prefs.AllowTypedExpressions || he.isUnquotedHclText(valueNode) || isUnknownHclWord(valueNode)) {
 		tokens, err := unquotedHclExpressionTokens(valueNode)
 		if err == nil {
 			log.Debugf("HCL output: writing %q as code: --security-allow-unquoted-hcl-expressions is set", valueNode.Value)
@@ -595,6 +595,11 @@ func (he *hclEncoder) rawHclExpressionTokens(valueNode *CandidateNode) (hclwrite
 	}
 	log.Debugf("HCL output: writing %q as text: %v", valueNode.Value, textReason)
 	return nil, false, nil
+}
+
+// isUnknownHclWord reports whether a string is plain, but not known to be text, e.g. from split
+func isUnknownHclWord(valueNode *CandidateNode) bool {
+	return valueNode.RawExpression == nil && valueNode.Style == 0 && !valueNode.mayHaveHclEscapes()
 }
 
 // unquotedHclExpressionTokens returns the tokens for a string that is only written as code if
@@ -635,10 +640,6 @@ func (he *hclEncoder) warnAboutQuotedHclExpression(valueNode *CandidateNode, tex
 	}
 	log.Warningf("HCL output: writing %q as quoted text, as %v. %v Further warnings are suppressed.", valueNode.Value, textReason, advice)
 	showHclQuotedExpressionWarning = false
-}
-
-func countHclTemplates(value string) int {
-	return strings.Count(value, "${") + strings.Count(value, "%{")
 }
 
 // terminateHeredoc adds the newline that must follow a heredoc's closing marker when an

@@ -49,15 +49,19 @@ func (r *RawExpression) hasEscapes() bool {
 		strings.Contains(r.Source, `\u`) || strings.Contains(r.Source, `\U`))
 }
 
+func countHclTemplates(value string) int {
+	return strings.Count(value, "${") + strings.Count(value, "%{")
+}
+
 func hasHclTemplate(value string) bool {
-	return strings.Contains(value, "${") || strings.Contains(value, "%{")
+	return countHclTemplates(value) > 0
 }
 
 // mayHaveHclEscapes reports whether the value of a node could hold something that was escaped in the
-// file. Parts of one, e.g. from split, could make one again.
+// file.
 func (n *CandidateNode) mayHaveHclEscapes() bool {
 	if n.RawExpression == nil {
-		return strings.ContainsAny(n.Value, "$%{")
+		return hasHclTemplate(n.Value)
 	}
 	return n.RawExpression.hasEscapes()
 }
@@ -66,11 +70,30 @@ func (n *CandidateNode) isHclText() bool {
 	return n.Tag == "!!str" && (n.RawExpression == nil || n.RawExpression.StringLiteral)
 }
 
+// createEditedString is for operators that change a string, e.g. trim. The result is still code or
+// text, unlike what other operators return, e.g. tag.
+func (n *CandidateNode) createEditedString(value string) *CandidateNode {
+	edited := n.CreateReplacement(ScalarNode, n.Tag, value)
+	if n.RawExpression != nil {
+		raw := *n.RawExpression
+		raw.ReplacedByUser = true
+		edited.RawExpression = &raw
+	}
+	return edited
+}
+
+// makesHclTemplate reports whether joining the values of two nodes makes a ${ that neither has, unless
+// the yq command has both parts of it.
+func (n *CandidateNode) makesHclTemplate(other *CandidateNode) bool {
+	typed := n.RawExpression != nil && n.RawExpression.IsNew && other.RawExpression != nil && other.RawExpression.IsNew
+	return !typed && strings.HasPrefix(other.Value, "{") && (strings.HasSuffix(n.Value, "$") || strings.HasSuffix(n.Value, "%"))
+}
+
 // combinedRawExpression returns the RawExpression of a string made by adding another one to n. It is
 // text if either is, and if the other may have escapes then so may the result.
 func (n *CandidateNode) combinedRawExpression(other *CandidateNode) *RawExpression {
 	switch {
-	case other.mayHaveHclEscapes():
+	case other.mayHaveHclEscapes() || n.makesHclTemplate(other):
 		return nil
 	case n.mayHaveHclEscapes():
 		return n.RawExpression
@@ -130,5 +153,7 @@ func (n *CandidateNode) updatedRawExpression(other *CandidateNode) *RawExpressio
 	case replaced.IsNew:
 		return updated
 	}
-	return typedCode
+	code := *replaced
+	code.ReplacedByUser = true
+	return &code
 }

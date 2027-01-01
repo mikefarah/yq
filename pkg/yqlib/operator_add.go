@@ -114,6 +114,7 @@ func addScalars(context Context, target *CandidateNode, lhs *CandidateNode, rhs 
 	} else if rhsTag == "!!str" {
 		target.Tag = rhs.Tag
 		target.Value = lhs.Value + rhs.Value
+		target.RawExpression = lhs.combinedRawExpression(rhs)
 	} else if lhsTag == "!!int" && rhsTag == "!!int" {
 		format, lhsNum, err := parseInt64(lhs.Value)
 		if err != nil {

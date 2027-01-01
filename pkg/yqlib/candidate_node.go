@@ -365,12 +365,6 @@ func (n *CandidateNode) CreateReplacement(kind Kind, tag string, value string) *
 		Tag:   tag,
 		Value: value,
 	}
-	if raw := n.RawExpression; raw != nil {
-		// a string made from code or text is still code or text
-		made := *raw
-		made.ReplacedByUser = true
-		node.RawExpression = &made
-	}
 	return n.CopyAsReplacement(node)
 }
 

@@ -44,7 +44,7 @@ func sliceStringNode(lhsNode *CandidateNode, firstNumber int, secondNumber int) 
 	log.Debugf("sliceStringNode: slice from %v to %v", relativeFirstNumber, relativeSecondNumber)
 
 	slicedString := string(runes[relativeFirstNumber:relativeSecondNumber])
-	replacement := lhsNode.CreateReplacement(ScalarNode, lhsNode.Tag, slicedString)
+	replacement := lhsNode.createEditedString(slicedString)
 	replacement.Style = lhsNode.Style
 	return replacement
 }

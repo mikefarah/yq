@@ -139,6 +139,7 @@ func systemOperator(d *dataTreeNavigator, context Context, expressionNode *Expre
 			result = result[:len(result)-1]
 		}
 		newNode := candidate.CreateReplacement(ScalarNode, "!!str", result)
+		newNode.markAsTyped()
 		results.PushBack(newNode)
 	}
 

@@ -156,7 +156,7 @@ func trimSpaceOperator(_ *dataTreeNavigator, context Context, _ *ExpressionNode)
 			return Context{}, fmt.Errorf("cannot trim %v, can only operate on strings. ", node.Tag)
 		}
 
-		newStringNode := node.CreateReplacement(ScalarNode, node.Tag, strings.TrimSpace(node.Value))
+		newStringNode := node.createEditedString(strings.TrimSpace(node.Value))
 		newStringNode.Style = node.Style
 		results.PushBack(newStringNode)
 
@@ -171,7 +171,7 @@ func toStringOperator(_ *dataTreeNavigator, context Context, _ *ExpressionNode) 
 		node := el.Value.(*CandidateNode)
 		var newStringNode *CandidateNode
 		if node.Tag == "!!str" {
-			newStringNode = node.CreateReplacement(ScalarNode, "!!str", node.Value)
+			newStringNode = node.createEditedString(node.Value)
 		} else if node.Kind == ScalarNode {
 			newStringNode = node.CreateReplacement(ScalarNode, "!!str", node.Value)
 			newStringNode.Style = DoubleQuotedStyle
@@ -207,7 +207,7 @@ func changeCaseOperator(_ *dataTreeNavigator, context Context, expressionNode *E
 		} else {
 			value = strings.ToLower(node.Value)
 		}
-		newStringNode := node.CreateReplacement(ScalarNode, node.Tag, value)
+		newStringNode := node.createEditedString(value)
 		newStringNode.Style = node.Style
 		results.PushBack(newStringNode)
 
@@ -242,9 +242,16 @@ func getSubstituteParameters(d *dataTreeNavigator, block *ExpressionNode, contex
 	return regEx, replacement, nil
 }
 
-func substitute(original string, regex *regexp.Regexp, replacement string) (Kind, string, string) {
-	replacedString := regex.ReplaceAllString(original, replacement)
-	return ScalarNode, "!!str", replacedString
+var regexpGroupReference = regexp.MustCompile(`\$\{\w+\}`)
+
+// substitutedRawExpression is combinedRawExpression for sub, where $${ in the replacement is an escape
+// for ${, and removing text can leave a ${ that was not there before
+func (n *CandidateNode) substitutedRawExpression(replacement *CandidateNode, result *CandidateNode) *RawExpression {
+	addsTemplate := hasHclTemplate(regexpGroupReference.ReplaceAllString(replacement.Value, ""))
+	if strings.Contains(replacement.Value, "$${") || (!addsTemplate && countHclTemplates(result.Value) > countHclTemplates(n.Value)) {
+		return nil
+	}
+	return result.combinedRawExpression(replacement)
 }
 
 func substituteStringOperator(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {
@@ -272,8 +279,11 @@ func substituteStringOperator(d *dataTreeNavigator, context Context, expressionN
 			return Context{}, fmt.Errorf("cannot substitute with %v, can only substitute strings. Hint: Most often you'll want to use '|=' over '=' for this operation", node.Tag)
 		}
 
-		result := node.CreateReplacement(substitute(node.Value, regEx, replacement.Value))
-		result.RawExpression = result.combinedRawExpression(replacement)
+		result := node.createEditedString(regEx.ReplaceAllString(node.Value, replacement.Value))
+		result.Tag = "!!str"
+		if result.Value != node.Value {
+			result.RawExpression = node.substitutedRawExpression(replacement, result)
+		}
 		results.PushBack(result)
 	}
 

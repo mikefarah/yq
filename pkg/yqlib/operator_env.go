@@ -87,7 +87,7 @@ func envsubstOperator(_ *dataTreeNavigator, context Context, expressionNode *Exp
 		if err != nil {
 			return Context{}, err
 		}
-		result := node.CreateReplacement(ScalarNode, "!!str", value)
+		result := node.createEditedString(value)
 		if strings.Contains(node.Value, "$${") {
 			// envsubst removes this escape, which HCL has too
 			result.RawExpression = nil

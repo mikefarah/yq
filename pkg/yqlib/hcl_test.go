@@ -1802,6 +1802,52 @@ func TestHclUnchangedValuesKeepTheirSource(t *testing.T) {
 	}
 }
 
+func TestHclCombinedValues(t *testing.T) {
+	const input = "a = var.size # file(1)\nn = 5\nid = \"web\"\nprice = \"price$\"\nbrace = \"{file(1)}\"\ngap = \"$X{file(1)}\"\nl = [var.main, \"${v}-x\", \"main.tf\"]\nany = a /* why */ || b\n"
+	for _, s := range []struct {
+		expression    string
+		allowUnquoted bool
+		expected      string
+	}{
+		// what describes code is not code
+		{`.x = (.a | kind)`, false, `"scalar"`},
+		{`.x = (.a | tag)`, false, `"!!str"`},
+		{`.x = (.a | line_comment)`, false, `"file(1)"`},
+		{`.x = (.a | @base64)`, false, `"dmFyLnNpemU="`},
+		{`.x = (.a | length | tostring)`, false, `"8"`},
+
+		// text from the file that only has a ${ once it is joined or changed
+		{`.x = .price + .brace`, false, `"price$${file(1)}"`},
+		{`.x = "\(.price)\(.brace)"`, false, `"price$${file(1)}"`},
+		{`.x = (.gap | sub("X", ""))`, false, `"$${file(1)}"`},
+		{`.x = ("" + .price + "") | .x += .brace`, false, `"price$${file(1)}"`},
+		{`.x = (.price | split("") | join("")) + .brace`, false, `"price$${file(1)}"`},
+		// but one that is typed is live
+		{`.x = "$" + "{v}"`, false, `"${v}"`},
+		{`.x = .price + "${v}"`, false, `"price$${v}"`},
+		{`.x = .brace + "${v}"`, false, `"{file(1)}${v}"`},
+		{`.x = "${v}-" + ("50% x" | split(" ") | .[0])`, false, `"${v}-50%"`},
+		{`.x = .n + "-${v}"`, false, `"5-${v}"`},
+		{`.x = "${v}-" + .n`, false, `"${v}-5"`},
+		{`.x = 2 * "${v}"`, false, `"${v}${v}"`},
+		{`.x = 2 * "{v}$"`, false, `"{v}${v}$"`},
+
+		// sub removes one $ from $$, and has groups such as ${1}
+		{`.x = (.id | sub("web", "$${file(1)}"))`, false, `"$${file(1)}"`},
+		{`.x = (.id | sub("(w)eb", "${1}-${v.w}"))`, false, `"w-${v.w}"`},
+		// it only matters what the replacement is if it is used
+		{`. as $r | .l |= map(sub("zzz", $r.id)) | .x = .l[0]`, false, `var.main`},
+
+		{`.x = .any | .x = "a /* why */ || c"`, false, `a /* why */ || c`},
+		{`.x = (["var.b"] | join(""))`, true, `var.b`},
+		{`.x = (["var.b"] | join(""))`, false, `"var.b"`},
+	} {
+		result, err := processFormatScenario(formatScenario{input: input, expression: s.expression + ` | {"x": .x}`}, NewHclDecoder(), NewHclEncoder(editingHclPreferences(s.allowUnquoted)))
+		test.AssertResult(t, nil, err)
+		test.AssertResultWithContext(t, "x = "+s.expected+"\n", result, s.expression)
+	}
+}
+
 func TestHclEscapedTextIsNeverLive(t *testing.T) {
 	const input = "lit = \"$${x}\"\nsize = var.a\nl = [\"$${x}\", \"$${x}\"]\n"
 	for _, expression := range []string{
