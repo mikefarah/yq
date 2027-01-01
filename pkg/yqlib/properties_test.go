@@ -236,6 +236,13 @@ user.credentials[2].password=$2b$10$...`,
 
 	{
 		skipDoc:      true,
+		description:  "Decode properties - keeps keys that collide with a dotted prefix",
+		input:        "a=1\na.b=2\nx.y=3\n",
+		expected:     "a: \"1\"\na.b: \"2\"\nx:\n  y: \"3\"\n",
+		scenarioType: "decode",
+	},
+	{
+		skipDoc:      true,
 		description:  "Decode properties - keeps key information",
 		input:        expectedPropertiesUnwrapped,
 		expression:   ".person.name | key",

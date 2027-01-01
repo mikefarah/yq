@@ -91,6 +91,32 @@ func parsePropKeyArrayBracketSegment(segment string) ([]interface{}, bool) {
 	return path, true
 }
 
+// findLiteralPropKeys returns the keys that cannot be represented as nested
+// mappings because another property already names one of their dot- or
+// bracket-delimited prefixes (for example "a" alongside "a.b"). Those keys are
+// kept as literal mapping keys so no value is silently dropped.
+func findLiteralPropKeys(keys []string) map[string]struct{} {
+	keySet := make(map[string]struct{}, len(keys))
+	for _, key := range keys {
+		keySet[key] = struct{}{}
+	}
+
+	literalKeys := make(map[string]struct{})
+	for _, key := range keys {
+		for index := 1; index < len(key); index++ {
+			if key[index] != '.' && key[index] != '[' {
+				continue
+			}
+			prefix := key[:index]
+			if _, ok := keySet[prefix]; ok {
+				literalKeys[prefix] = struct{}{}
+				literalKeys[key] = struct{}{}
+			}
+		}
+	}
+	return literalKeys
+}
+
 func (dec *propertiesDecoder) processComment(c string) string {
 	if c == "" {
 		return ""
@@ -122,9 +148,12 @@ func (dec *propertiesDecoder) applyPropertyComments(context Context, path []inte
 	return err
 }
 
-func (dec *propertiesDecoder) applyProperty(context Context, properties *properties.Properties, key string) error {
+func (dec *propertiesDecoder) applyProperty(context Context, properties *properties.Properties, key string, literalKeys map[string]struct{}) error {
 	value, _ := properties.Get(key)
 	path := parsePropKey(key, dec.prefs)
+	if _, literal := literalKeys[key]; literal {
+		path = []interface{}{key}
+	}
 
 	propertyComments := properties.GetComments(key)
 	if len(propertyComments) > 0 {
@@ -171,8 +200,10 @@ func (dec *propertiesDecoder) Decode() (*CandidateNode, error) {
 	context := Context{arrayPadding: dec.arrayPadding}
 	context = context.SingleChildContext(rootMap)
 
-	for _, key := range properties.Keys() {
-		if err := dec.applyProperty(context, properties, key); err != nil {
+	keys := properties.Keys()
+	literalKeys := findLiteralPropKeys(keys)
+	for _, key := range keys {
+		if err := dec.applyProperty(context, properties, key, literalKeys); err != nil {
 			return nil, err
 		}
 
