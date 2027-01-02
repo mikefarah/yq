@@ -691,6 +691,26 @@ var multiplyOperatorScenarios = []expressionScenario{
 		},
 	},
 	{
+		skipDoc:     true,
+		description: "Keep a comment-only header when merging files",
+		document:    "# This file is generated.\n",
+		document2:   "foo: bar\n",
+		expression:  `. as $item ireduce ({}; . * $item)`,
+		expected: []string{
+			"D0, P[], (!!map)::# This file is generated.\nfoo: bar\n",
+		},
+	},
+	{
+		skipDoc:     true,
+		description: "An explicit null does not add a header when merging files",
+		document:    "# Null input\nnull\n",
+		document2:   "foo: bar\n",
+		expression:  `. as $item ireduce ({}; . * $item)`,
+		expected: []string{
+			"D0, P[], (!!map)::foo: bar\n",
+		},
+	},
+	{
 		description: "Merging a null with an array",
 		expression:  `null * ["some"]`,
 		expected: []string{
