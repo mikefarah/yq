@@ -40,6 +40,7 @@ When editing HCL (HCL input and output, or `-n`), a string is written as what it
   `.domains += [dq("example.com"), unquote("var.b")]`.
 - Do not use `... style=""` on HCL files. It does this to every value, so text such as `"web"` becomes an expression,
   and escapes are lost. `-P` is ignored for HCL output, with a warning, as it is a shorthand for this.
+  Likewise, `.. |= uq` makes all text expressions, and `.. |= dq` makes expressions text.
 - `${...}` is live in quotes, and `$${` gives the characters `${`. When a value that has escapes in the file changes,
   every `${` in it is escaped, with a warning, as yq cannot tell which to keep.
 - Escaped text that is added to the end of another string, or put in `"\(...)"`, is no longer escaped. Check the result

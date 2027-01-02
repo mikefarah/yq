@@ -1507,6 +1507,7 @@ tags = {
 		{`.new = unquote("string")`, "new", `string`},
 		{`.name |= unquote`, "name", `"${var.env}-app"`},
 		{`.note |= unquote`, "note", `"${id}-app"`},
+		{`.tags |= dq`, "tags", "{\n  Name = \"web\"\n}"},
 		// and do not change what they read
 		{`.new = unquote(.text)`, "text", `"small"`},
 		{`.new = unquote(.note)`, "note", `"$${id}-app"`},
@@ -1521,6 +1522,56 @@ tags = {
 			test.AssertResult(t, nil, err)
 			test.AssertResult(t, s.path+" = "+s.expected+"\n", result)
 		})
+	}
+}
+
+func TestQuoteOperatorsOnEveryHclValue(t *testing.T) {
+	const input = `# why
+size = var.small
+name = "${var.env}-app"
+note = "$${id}-app"
+count = 5
+list = ["x.a", var.a]
+tags = {
+  Name = "web"
+}
+block "l" {
+  cat = f(var.x)
+}
+`
+	for _, s := range []struct{ expression, expected string }{
+		{`.. |= dq`, `# why
+size = "var.small"
+name = "${var.env}-app"
+note = "$${id}-app"
+count = 5
+list = ["x.a", "var.a"]
+tags = {
+  Name = "web"
+}
+block "l" {
+  cat = "f(var.x)"
+}
+`},
+		{`.. |= uq`, `# why
+size = var.small
+name = "${var.env}-app"
+note = "${id}-app"
+count = 5
+list = [x.a, var.a]
+tags = {
+  Name = web
+}
+block "l" {
+  cat = f(var.x)
+}
+`},
+	} {
+		prefs := NewDefaultHclPreferences()
+		prefs.EditingHcl = true
+		result, err := processFormatScenario(formatScenario{input: input, expression: s.expression}, NewHclDecoder(), NewHclEncoder(prefs))
+		test.AssertResult(t, nil, err)
+		test.AssertResult(t, s.expected, result)
 	}
 }
 

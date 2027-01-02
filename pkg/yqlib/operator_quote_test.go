@@ -7,6 +7,8 @@ import (
 	"github.com/mikefarah/yq/v4/test"
 )
 
+const quoteNestedDocument = "m: &x {b: 'cat', n: {k: [1, 'true', \"z\"]}} # line\nal: *x\nl:\n    - one # c\n    - [p, {q: r}]\nt: &s \"plain\"\nu: *s\n"
+
 var quoteOperatorScenarios = []expressionScenario{
 	{
 		description: "Quote new values",
@@ -30,9 +32,9 @@ var quoteOperatorScenarios = []expressionScenario{
 	},
 	{
 		description:    "Quote every value",
-		subdescription: "Select the scalars, as maps and arrays cannot be quoted.",
+		subdescription: "Use `...` instead of `..` to quote the keys too.",
 		document:       "a: cat\nb: [x, 5]",
-		expression:     `(.. | select(kind == "scalar")) |= dq`,
+		expression:     `.. |= dq`,
 		expected:       []string{"D0, P[], (!!map)::a: \"cat\"\nb: [\"x\", \"5\"]\n"},
 	},
 	{
@@ -43,18 +45,103 @@ var quoteOperatorScenarios = []expressionScenario{
 		expected:              []string{"D0, P[], (!!map)::c: \"x\"\nnew: x\n"},
 	},
 	{
-		skipDoc:       true,
-		description:   "Maps cannot be quoted",
-		document:      "a: {b: c}",
-		expression:    `.a |= dq`,
-		expectedError: "cannot dq !!map, can only operate on scalars",
+		skipDoc:     true,
+		description: "Quote every value, keeping flow style, comments, anchors and aliases",
+		document:    quoteNestedDocument,
+		expression:  `.. |= dq`,
+		expected:    []string{"D0, P[], (!!map)::m: &x {b: \"cat\", n: {k: [\"1\", \"true\", \"z\"]}} # line\nal: *x\nl:\n    - \"one\" # c\n    - [\"p\", {q: \"r\"}]\nt: &s \"plain\"\nu: *s\n"},
 	},
 	{
-		skipDoc:       true,
-		description:   "Arrays cannot be quoted",
-		document:      "a: [b]",
-		expression:    `unquote(.a)`,
-		expectedError: "cannot unquote !!seq, can only operate on scalars",
+		skipDoc:     true,
+		description: "Quote every value, selecting the scalars",
+		document:    quoteNestedDocument,
+		expression:  `(.. | select(kind == "scalar")) |= dq`,
+		expected:    []string{"D0, P[], (!!map)::m: &x {b: \"cat\", n: {k: [\"1\", \"true\", \"z\"]}} # line\nal: *x\nl:\n    - \"one\" # c\n    - [\"p\", {q: \"r\"}]\nt: &s \"plain\"\nu: *s\n"},
+	},
+	{
+		skipDoc:     true,
+		description: "Single quote every value",
+		document:    quoteNestedDocument,
+		expression:  `.. |= sq`,
+		expected:    []string{"D0, P[], (!!map)::m: &x {b: 'cat', n: {k: ['1', 'true', 'z']}} # line\nal: *x\nl:\n    - 'one' # c\n    - ['p', {q: 'r'}]\nt: &s 'plain'\nu: *s\n"},
+	},
+	{
+		skipDoc:     true,
+		description: "Unquote every value",
+		document:    quoteNestedDocument,
+		expression:  `.. |= uq`,
+		expected:    []string{"D0, P[], (!!map)::m: &x {b: cat, n: {k: [1, \"true\", z]}} # line\nal: *x\nl:\n    - one # c\n    - [p, {q: r}]\nt: &s plain\nu: *s\n"},
+	},
+	{
+		skipDoc:     true,
+		description: "Quote every value and key",
+		document:    quoteNestedDocument,
+		expression:  `... |= dq`,
+		expected:    []string{"D0, P[], (!!map)::\"m\": &x {\"b\": \"cat\", \"n\": {\"k\": [\"1\", \"true\", \"z\"]}} # line\n\"al\": *x\n\"l\":\n    - \"one\" # c\n    - [\"p\", {\"q\": \"r\"}]\n\"t\": &s \"plain\"\n\"u\": *s\n"},
+	},
+	{
+		skipDoc:     true,
+		description: "Maps and arrays are unchanged",
+		document:    quoteNestedDocument,
+		expression:  `.m |= dq | .l |= uq | .m.n.k |= sq`,
+		expected:    []string{"D0, P[], (!!map)::m: &x {b: 'cat', n: {k: [1, 'true', \"z\"]}} # line\nal: *x\nl:\n    - one # c\n    - [p, {q: r}]\nt: &s \"plain\"\nu: *s\n"},
+	},
+	{
+		skipDoc:     true,
+		description: "Quote the scalars directly in a map",
+		document:    quoteNestedDocument,
+		expression:  `.m[] |= dq`,
+		expected:    []string{"D0, P[], (!!map)::m: &x {b: \"cat\", n: {k: [1, 'true', \"z\"]}} # line\nal: *x\nl:\n    - one # c\n    - [p, {q: r}]\nt: &s \"plain\"\nu: *s\n"},
+	},
+	{
+		skipDoc:     true,
+		description: "Quote everything in a map",
+		document:    quoteNestedDocument,
+		expression:  `(.m | ..) |= dq`,
+		expected:    []string{"D0, P[], (!!map)::m: &x {b: \"cat\", n: {k: [\"1\", \"true\", \"z\"]}} # line\nal: *x\nl:\n    - one # c\n    - [p, {q: r}]\nt: &s \"plain\"\nu: *s\n"},
+	},
+	{
+		skipDoc:     true,
+		description: "Quote everything in a map, and its keys",
+		document:    quoteNestedDocument,
+		expression:  `(.m | ...) |= dq`,
+		expected:    []string{"D0, P[], (!!map)::m: &x {\"b\": \"cat\", \"n\": {\"k\": [\"1\", \"true\", \"z\"]}} # line\nal: *x\nl:\n    - one # c\n    - [p, {q: r}]\nt: &s \"plain\"\nu: *s\n"},
+	},
+	{
+		skipDoc:     true,
+		description: "Quote everything in a map, updating the map itself",
+		document:    quoteNestedDocument,
+		expression:  `.m |= (.. |= dq)`,
+		expected:    []string{"D0, P[], (!!map)::m: &x {b: \"cat\", n: {k: [\"1\", \"true\", \"z\"]}} # line\nal: *x\nl:\n    - one # c\n    - [p, {q: r}]\nt: &s \"plain\"\nu: *s\n"},
+	},
+	{
+		skipDoc:     true,
+		description: "Merge keys are not quoted, as they would no longer merge",
+		document:    "a: &x {b: c}\nm:\n    <<: *x\nn: {\"<<\": z}\n",
+		expression:  `... |= sq`,
+		expected:    []string{"D0, P[], (!!map)::'a': &x {'b': 'c'}\n'm':\n    <<: *x\n'n': {'<<': 'z'}\n"},
+	},
+	{
+		skipDoc:     true,
+		description: "Update a map before the values in it",
+		document:    "m: {b: cat}",
+		expression:  `(.m.b, .m) |= dq`,
+		expected:    []string{"D0, P[], (!!map)::m: {b: \"cat\"}\n"},
+	},
+	{
+		skipDoc:     true,
+		description: "Changing a copy of a map or array does not change the original",
+		document:    "a: [{c: 1}]",
+		expression:  `.b = dq(.a) | .b[0].c = 2 | .d += dq(.a) | .d[0].c = 3 | . *= {"e": dq(.a)} | .e[0].c = 4 | dq(.a) as $v | .f = [$v] | .f[0][0].c = 5`,
+		expected:    []string{"D0, P[], (!!map)::a: [{c: 1}]\nb: [{c: 2}]\nd: [{c: 3}]\ne: [{c: 4}]\nf:\n    - [{c: 5}]\n"},
+	},
+	{
+		skipDoc:     true,
+		description: "Quote every value in several files",
+		document:    "a: [x]",
+		document2:   "b: {c: 'y'}",
+		expression:  `.. |= dq`,
+		expected:    []string{"D0, P[], (!!map)::a: [\"x\"]\n", "D0, P[], (!!map)::b: {c: \"y\"}\n"},
 	},
 	{
 		skipDoc:     true,

@@ -1,16 +1,13 @@
 package yqlib
 
-import (
-	"container/list"
-	"fmt"
-)
+import "container/list"
 
 type quotePreferences struct {
 	style Style
 }
 
 // quoteOperator returns copies of scalars with a different style. It quotes its argument, or the
-// current nodes when it has none.
+// current nodes when it has none. Maps, arrays and merge keys are returned unchanged.
 func quoteOperator(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {
 	operation := expressionNode.Operation
 	log.Debugf("quoteOperator %v", operation.StringValue)
@@ -29,7 +26,15 @@ func quoteOperator(d *dataTreeNavigator, context Context, expressionNode *Expres
 	for el := nodes.MatchingNodes.Front(); el != nil; el = el.Next() {
 		node := el.Value.(*CandidateNode)
 		if node.Kind == MappingNode || node.Kind == SequenceNode {
-			return Context{}, fmt.Errorf("cannot %v %v, can only operate on scalars", operation.StringValue, node.Tag)
+			// return the node itself, as assigning a copy would replace its children, and lose later
+			// updates to them, e.g. `(.m.b, .m) |= dq`
+			results.PushBack(node)
+			continue
+		}
+		if node.IsMapKey && node.Tag == "!!merge" {
+			// a quoted << is an ordinary key, so the merge would be lost
+			results.PushBack(node)
+			continue
 		}
 		quoted := node.Copy()
 		setStyle(quoted, style)

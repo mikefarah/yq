@@ -18,7 +18,9 @@ result also replaces the quotes of the target, e.g. `.a = dq("x")`.
 - In YAML, `unquote` keeps quotes that are needed, e.g. around the string `"true"`.
 - Quoting a number, boolean or null makes it text in YAML, e.g. `dq(5)` is written as `"5"`.
 - When editing HCL, `unquote` turns text into an expression, and makes an escaped `$${` a live `${`. See [HCL](../usage/hcl.md).
-- Maps and arrays cause an error, as only scalars can be quoted. Aliases are left as they are.
+- Use `.. |= dq` to quote every value, or `... |= dq` to include the keys.
+- Maps, arrays, aliases and merge keys (`<<`) are left as they are, so `.m |= dq` does nothing when `.m` is a map.
+  Use `.m[] |= dq` for the values directly in it, or `(.m | ..) |= dq` for everything in it.
 
 See [style](style.md) for other styles, such as `literal` and `folded`.
 
@@ -82,7 +84,7 @@ c: 'x: y'
 ```
 
 ## Quote every value
-Select the scalars, as maps and arrays cannot be quoted.
+Use `...` instead of `..` to quote the keys too.
 
 Given a sample.yml file of:
 ```yaml
@@ -93,7 +95,7 @@ b:
 ```
 then
 ```bash
-yq '(.. | select(kind == "scalar")) |= dq' sample.yml
+yq '.. |= dq' sample.yml
 ```
 will output
 ```yaml
