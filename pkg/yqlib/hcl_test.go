@@ -276,6 +276,22 @@ var hclFormatScenarios = []formatScenario{
 		scenarioType: "roundtrip",
 	},
 	{
+		description:    "Editing a value that contains $${",
+		subdescription: "`$${` is plain text and `${` is live, but yq reads both as `${`. Once the value changes, yq can't tell them apart, so it makes them all plain text and logs a warning.",
+		input:          `name = "$${id}-${var.x}-app"`,
+		expression:     `.name |= sub("app"; "web")`,
+		expected:       "name = \"$${id}-$${var.x}-web\"\n",
+		scenarioType:   "edit",
+	},
+	{
+		description:    "Choose which parts are live",
+		subdescription: "Write the whole value with `unquote` (`uq`) to have it written exactly as typed.",
+		input:          `name = "$${id}-${var.x}-app"`,
+		expression:     `.name = uq("$${id}-${var.x}-web")`,
+		expected:       "name = \"$${id}-${var.x}-web\"\n",
+		scenarioType:   "edit",
+	},
+	{
 		description:  "Parse HCL: Sample Doc",
 		input:        multipleBlockLabelKeys,
 		expected:     multipleBlockLabelKeysExpectedYaml,
@@ -1016,6 +1032,13 @@ func unquotedExpressionsHclPreferences() HclPreferences {
 	return prefs
 }
 
+// editingHclPreferences are the preferences that yq uses when both the input and output are HCL.
+func editingHclPreferences() HclPreferences {
+	prefs := NewDefaultHclPreferences()
+	prefs.EditingHcl = true
+	return prefs
+}
+
 func testHclScenario(t *testing.T, s formatScenario) {
 	var decoder Decoder
 	encoder := NewHclEncoder(ConfiguredHclPreferences)
@@ -1026,6 +1049,9 @@ func testHclScenario(t *testing.T, s formatScenario) {
 		return
 	case "roundtrip":
 		decoder = NewHclDecoder()
+	case "edit":
+		decoder = NewHclDecoder()
+		encoder = NewHclEncoder(editingHclPreferences())
 	case "roundtrip-unquoted":
 		decoder = NewHclDecoder()
 		encoder = NewHclEncoder(unquotedExpressionsHclPreferences())
@@ -1066,7 +1092,9 @@ func documentHclScenario(_ *testing.T, w *bufio.Writer, i interface{}) {
 	case "", "decode":
 		documentHclDecodeScenario(w, s)
 	case "roundtrip":
-		documentHclRoundTripScenario(w, s)
+		documentHclRoundTripScenario(w, s, NewHclEncoder(ConfiguredHclPreferences))
+	case "edit":
+		documentHclRoundTripScenario(w, s, NewHclEncoder(editingHclPreferences()))
 	case "encode":
 		documentHclEncodeScenario(w, s, "", NewHclEncoder(ConfiguredHclPreferences))
 	case "encode-unquoted":
@@ -1098,7 +1126,7 @@ func documentHclDecodeScenario(w *bufio.Writer, s formatScenario) {
 	writeOrPanic(w, fmt.Sprintf("```yaml\n%v```\n\n", mustProcessFormatScenario(s, NewHclDecoder(), NewYamlEncoder(ConfiguredYamlPreferences))))
 }
 
-func documentHclRoundTripScenario(w *bufio.Writer, s formatScenario) {
+func documentHclRoundTripScenario(w *bufio.Writer, s formatScenario, encoder Encoder) {
 	writeOrPanic(w, fmt.Sprintf("## %v\n", s.description))
 
 	if s.subdescription != "" {
@@ -1117,7 +1145,7 @@ func documentHclRoundTripScenario(w *bufio.Writer, s formatScenario) {
 	writeOrPanic(w, fmt.Sprintf("```bash\nyq%v sample.hcl\n```\n", expression))
 	writeOrPanic(w, "will output\n")
 
-	writeOrPanic(w, fmt.Sprintf("```hcl\n%v```\n\n", mustProcessFormatScenario(s, NewHclDecoder(), NewHclEncoder(ConfiguredHclPreferences))))
+	writeOrPanic(w, fmt.Sprintf("```hcl\n%v```\n\n", mustProcessFormatScenario(s, NewHclDecoder(), encoder)))
 }
 
 func documentHclEncodeScenario(w *bufio.Writer, s formatScenario, flags string, encoder Encoder) {

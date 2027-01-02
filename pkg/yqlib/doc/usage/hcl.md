@@ -40,8 +40,8 @@ When editing HCL (HCL input and output, or `-n`), a string is written as what it
   [quote operators](../operators/quote-operators.md).
 - Do not use `.. |= uq` on HCL files. It does this to every value, so text such as `"web"` becomes an expression,
   and escapes are lost. `-P` is ignored for HCL output, with a warning, as it would have the same effect.
-- `${...}` is live in quotes, and `$${` gives the characters `${`. When a value that has escapes in the file changes,
-  every `${` in it is escaped, with a warning, as yq cannot tell which to keep.
+- `${...}` is live in quotes, and `$${` gives the plain characters `${`. Take care when changing a value that contains
+  `$${`: see the examples below.
 - Escaped text that is added to the end of another string, or put in `"\(...)"`, is no longer escaped. Check the result
   when combining values that contain `$${`.
 - Values from `strenv`, `env` and `load` work like strings in the expression, so an untrusted one can add code.
@@ -138,6 +138,38 @@ service "cat" {
     command = ["/usr/local/bin/awesome-app", "management"]
   }
 }
+```
+
+## Editing a value that contains $${
+`$${` is plain text and `${` is live, but yq reads both as `${`. Once the value changes, yq can't tell them apart, so it makes them all plain text and logs a warning.
+
+Given a sample.hcl file of:
+```hcl
+name = "$${id}-${var.x}-app"
+```
+then
+```bash
+yq '.name |= sub("app"; "web")' sample.hcl
+```
+will output
+```hcl
+name = "$${id}-$${var.x}-web"
+```
+
+## Choose which parts are live
+Write the whole value with `unquote` (`uq`) to have it written exactly as typed.
+
+Given a sample.hcl file of:
+```hcl
+name = "$${id}-${var.x}-app"
+```
+then
+```bash
+yq '.name = uq("$${id}-${var.x}-web")' sample.hcl
+```
+will output
+```hcl
+name = "$${id}-${var.x}-web"
 ```
 
 ## Parse HCL: Sample Doc
