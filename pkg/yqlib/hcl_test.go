@@ -1629,3 +1629,40 @@ func TestHclEditingWarnsAboutEscapes(t *testing.T) {
 		test.AssertResult(t, !s.warns, showHclEscapedWarning)
 	}
 }
+
+func TestHclEditingDirectives(t *testing.T) {
+	defer func() { showHclEscapedWarning = true }()
+	prefs := NewDefaultHclPreferences()
+	prefs.EditingHcl = true
+	const edit = `.a |= sub("app"; "web")`
+	for _, s := range []struct {
+		input, expression, expected string
+		warns                       bool
+	}{
+		// live directives stay live
+		{`"%{ if var.p }a%{ endif }-app"`, edit, `"%{ if var.p }a%{ endif }-web"`, false},
+		{`"%{ for x in var.l }${x},%{ endfor }-app"`, edit, `"%{ for x in var.l }${x},%{ endfor }-web"`, false},
+		{`"%{~ if var.p ~}a%{~ else ~}b%{~ endif ~}-app"`, edit, `"%{~ if var.p ~}a%{~ else ~}b%{~ endif ~}-web"`, false},
+		{`"${var.x}-%{ if var.p }a%{ endif }-app"`, edit, `"${var.x}-%{ if var.p }a%{ endif }-web"`, false},
+		{"<<EOT\n%{ if var.p }\na\n%{ endif }\napp\nEOT", edit, `"%{ if var.p }\na\n%{ endif }\nweb\n"`, false},
+		{`"%{ if var.p }a%{ endif }-app"`, `.a = "%{ if var.q }b%{ endif }"`, `"%{ if var.q }b%{ endif }"`, false},
+		// escaped text never becomes live, even next to or inside something live
+		{`"%%{ if x }-app"`, edit, `"%%{ if x }-web"`, true},
+		{`"%%{ if x }-${var.x}-app"`, edit, `"%%{ if x }-$${var.x}-web"`, true},
+		{`"$${id}-${var.x}-app"`, edit, `"$${id}-$${var.x}-web"`, true},
+		{`"\u0024{z}-app"`, edit, `"$${z}-web"`, true},
+		{`"\u0025{ if x }-${var.x}-app"`, edit, `"%%{ if x }-$${var.x}-web"`, true},
+		{`"\U00000025{ if x }-${var.x}-app"`, edit, `"%%{ if x }-$${var.x}-web"`, true},
+		{`"%{ if var.p }a%{ endif }-%%{ if x }-app"`, edit, `"%%{ if var.p }a%%{ endif }-%%{ if x }-web"`, true},
+		{`"%{ if var.p }%%{ if x }%{ endif }-app"`, edit, `"%%{ if var.p }%%%{ if x }%%{ endif }-web"`, true},
+		{"<<-EOT\n  %%{ if x }\n  ${var.x}-app\nEOT", edit, `"%%{ if x }\n$${var.x}-web\n"`, true},
+	} {
+		t.Run(s.input+" "+s.expression, func(t *testing.T) {
+			showHclEscapedWarning = true
+			result, err := processFormatScenario(formatScenario{input: "a = " + s.input + "\n", expression: s.expression}, NewHclDecoder(), NewHclEncoder(prefs))
+			test.AssertResult(t, nil, err)
+			test.AssertResult(t, "a = "+s.expected+"\n", result)
+			test.AssertResult(t, s.warns, !showHclEscapedWarning)
+		})
+	}
+}

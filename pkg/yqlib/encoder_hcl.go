@@ -466,7 +466,7 @@ func hasHiddenHclEscapes(raw *RawExpression) bool {
 	if raw.StringLiteral {
 		return countHclTemplates(raw.Value) > 0
 	}
-	return slices.ContainsFunc([]string{"$${", "%{", `\u`, `\U`}, func(escape string) bool {
+	return slices.ContainsFunc([]string{"$${", "%%{", `\u`, `\U`}, func(escape string) bool {
 		return strings.Contains(raw.Source, escape)
 	})
 }
