@@ -277,7 +277,7 @@ var hclFormatScenarios = []formatScenario{
 	},
 	{
 		description:    "Editing a value that contains $${",
-		subdescription: "`$${` is plain text and `${` is live, but yq reads both as `${`. Once the value changes, yq can't tell them apart, so it makes them all plain text and logs a warning.",
+		subdescription: "`$${` is plain text and `${` is live. Values you don't change are written back exactly as they were in the file. When you change one, yq has to write it again from the value it read, where both are just `${`. It can't tell which were live, so it makes them all plain text and logs a warning.",
 		input:          `name = "$${id}-${var.x}-app"`,
 		expression:     `.name |= sub("app"; "web")`,
 		expected:       "name = \"$${id}-$${var.x}-web\"\n",
