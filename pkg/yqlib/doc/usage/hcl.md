@@ -31,10 +31,10 @@ When editing HCL (HCL input and output, or `-n`), a string is written as what it
 | `.size = "hello world"` | `size = "hello world"` | `size = "hello world"` |
 | `.size = "large"` | `size = large` | `size = "large"` |
 
-- Use `dq` to put quotes around a value, e.g. `.size = dq("large")`.
+- Use `double_quote` (`dq`) to put quotes around a value, e.g. `.size = dq("large")`.
 - A new attribute is an expression if it looks like one, e.g. `var.x` or `lower(var.x)`. Single words, numbers and dates
   are quoted. `example.com` looks like an expression, so use `dq("example.com")`.
-- Use `uq` to write a value without quotes, if it is valid, e.g. to replace text with an expression:
+- Use `unquote` (`uq`) to write a value without quotes, if it is valid, e.g. to replace text with an expression:
   `.size = uq("var.large")`, or to add a keyword: `.type = uq("string")`.
 - They also work in lists, e.g. `.domains += [dq("example.com"), uq("var.b")]`. See
   [quote operators](../operators/quote-operators.md).
