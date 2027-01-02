@@ -1511,6 +1511,7 @@ tags = {
 		{`.new = unquote("string")`, "new", `string`},
 		{`.name |= unquote`, "name", `"${var.env}-app"`},
 		{`.note |= unquote`, "note", `"${id}-app"`},
+		{`.note = uq("${var.x}-app")`, "note", `"${var.x}-app"`},
 		{`.tags |= dq`, "tags", "{\n  Name = \"web\"\n}"},
 		// and do not change what they read
 		{`.new = unquote(.text)`, "text", `"small"`},
@@ -1594,7 +1595,7 @@ func TestHclEditingWarnsAboutEscapes(t *testing.T) {
 	for _, s := range []struct {
 		expression string
 		warns      bool
-	}{{".", false}, {`.a = "${c}"`, true}} {
+	}{{".", false}, {`.a = uq("${c}")`, false}, {`.a = "${c}"`, true}} {
 		_, err := processFormatScenario(formatScenario{input: "a = \"$${b}\"\n", expression: s.expression}, NewHclDecoder(), NewHclEncoder(prefs))
 		test.AssertResult(t, nil, err)
 		test.AssertResult(t, !s.warns, showHclEscapedWarning)
