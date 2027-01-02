@@ -1442,6 +1442,9 @@ call = f(
   var.b
 )
 const = true ? "var.x" : ""
+tags = {
+  Name = "web"
+}
 `
 	for _, s := range []struct{ expression, path, expected string }{
 		// replacing code
@@ -1490,6 +1493,25 @@ const = true ? "var.x" : ""
 		{`.size style=""`, "size", `var.small`},
 		{`.name style=""`, "name", `"${var.env}-app"`},
 		{`.note style=""`, "note", `"${id}-app"`},
+		// quote operators write the same as styles
+		{`.list += [unquote("var.b"), dq("test.org")]`, "list", `["x.a", var.a, var.b, "test.org"]`},
+		{`.list += unquote("var.b")`, "list", `["x.a", var.a, var.b]`},
+		{`.list |= map(dq)`, "list", `["x.a", "var.a"]`},
+		{`.tags.Domain = dq("test.org")`, "tags", "{\n  Name = \"web\"\n  Domain = \"test.org\"\n}"},
+		{`.tags += {"Name": uq("var.n"), "Domain": dq("var.x")}`, "tags", "{\n  Name = var.n\n  Domain = \"var.x\"\n}"},
+		{`.size = dq("large")`, "size", `"large"`},
+		{`.size |= dq`, "size", `"var.small"`},
+		{`.text = unquote("var.x")`, "text", `var.x`},
+		{`.text |= unquote`, "text", `small`},
+		{`.text = unquote("hello world")`, "text", `"hello world"`},
+		{`.new = unquote("string")`, "new", `string`},
+		{`.name |= unquote`, "name", `"${var.env}-app"`},
+		{`.note |= unquote`, "note", `"${id}-app"`},
+		// and do not change what they read
+		{`.new = unquote(.text)`, "text", `"small"`},
+		{`.new = unquote(.note)`, "note", `"$${id}-app"`},
+		{`.new = dq(.size)`, "size", `var.small`},
+		{`.new = (.list | map(unquote))`, "list", `["x.a", var.a]`},
 	} {
 		t.Run(s.expression, func(t *testing.T) {
 			prefs := NewDefaultHclPreferences()
@@ -1500,6 +1522,13 @@ const = true ? "var.x" : ""
 			test.AssertResult(t, s.path+" = "+s.expected+"\n", result)
 		})
 	}
+}
+
+func TestQuoteOperatorsConvertingToHclWriteText(t *testing.T) {
+	scenario := formatScenario{input: "a: x\n", expression: `.a = unquote("var.b") | .b = [dq("${c}"), uq("f(x)")]`}
+	result, err := processFormatScenario(scenario, NewYamlDecoder(ConfiguredYamlPreferences), NewHclEncoder(NewDefaultHclPreferences()))
+	test.AssertResult(t, nil, err)
+	test.AssertResult(t, "a = \"var.b\"\nb = [\"$${c}\", \"f(x)\"]\n", result)
 }
 
 func TestHclEditingWarnsAboutEscapes(t *testing.T) {

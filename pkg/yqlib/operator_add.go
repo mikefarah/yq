@@ -28,7 +28,7 @@ func toNodes(candidate *CandidateNode, lhs *CandidateNode) []*CandidateNode {
 	case SequenceNode:
 		return clone.Content
 	default:
-		if len(lhs.Content) > 0 {
+		if len(lhs.Content) > 0 && !candidate.overrideStyle {
 			clone.Style = lhs.Content[0].Style
 		}
 		return []*CandidateNode{clone}

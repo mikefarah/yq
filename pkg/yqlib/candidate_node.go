@@ -139,6 +139,9 @@ type CandidateNode struct {
 	EncodeHint EncodeHint
 	// RawExpression is set by decoders for scalars read from source expressions.
 	RawExpression *RawExpression
+	// overrideStyle is set by the quote operators, so that assigning this node also replaces the
+	// style of the target.
+	overrideStyle bool
 }
 
 func (n *CandidateNode) CreateChild() *CandidateNode {
@@ -463,6 +466,7 @@ func (n *CandidateNode) doCopy(cloneContent bool, cloneKey bool) *CandidateNode 
 
 		EncodeHint:    n.EncodeHint,
 		RawExpression: n.RawExpression,
+		overrideStyle: n.overrideStyle,
 	}
 
 	if cloneContent {
@@ -470,6 +474,15 @@ func (n *CandidateNode) doCopy(cloneContent bool, cloneKey bool) *CandidateNode 
 	}
 
 	return clone
+}
+
+// clearChildOverrideStyles makes quoted values ordinary ones once their collection is assigned, so
+// that assigning them somewhere else later keeps the style of that target.
+func (n *CandidateNode) clearChildOverrideStyles() {
+	for _, child := range n.Content {
+		child.overrideStyle = false
+		child.clearChildOverrideStyles()
+	}
 }
 
 // updates this candidate from the given candidate node
@@ -488,6 +501,7 @@ func (n *CandidateNode) UpdateFrom(other *CandidateNode, prefs assignPreferences
 	n.Content = make([]*CandidateNode, 0)
 	n.Kind = other.Kind
 	n.AddChildren(other.Content)
+	n.clearChildOverrideStyles()
 
 	n.Value = other.Value
 
@@ -533,7 +547,7 @@ func (n *CandidateNode) UpdateAttributesFrom(other *CandidateNode, prefs assignP
 	// merge will pickup the style of the new thing
 	// when autocreating nodes
 
-	if n.Style == 0 {
+	if n.Style == 0 || other.overrideStyle {
 		n.Style = other.Style
 	}
 

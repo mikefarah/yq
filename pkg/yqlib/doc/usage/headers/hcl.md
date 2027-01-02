@@ -36,6 +36,8 @@ When editing HCL (HCL input and output, or `-n`), a string is written as what it
   are quoted. `example.com` looks like an expression, so set its style.
 - Set `style=""` to write a value without quotes, if it is valid, e.g. to replace text with an expression:
   `.size = "var.large" | .size style=""`, or to add a keyword: `.type = "string" | .type style=""`.
+- `dq` and `unquote` are [shortcuts](../operators/quote-operators.md) for these styles, e.g.
+  `.domains += [dq("example.com"), unquote("var.b")]`.
 - Do not use `... style=""` on HCL files. It does this to every value, so text such as `"web"` becomes an expression,
   and escapes are lost. `-P` is ignored for HCL output, with a warning, as it is a shorthand for this.
 - `${...}` is live in quotes, and `$${` gives the characters `${`. When a value that has escapes in the file changes,
