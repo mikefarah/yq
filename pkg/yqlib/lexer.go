@@ -148,6 +148,12 @@ func handleToken(tokens []*token, index int, postProcessedTokens []*token) (toke
 		skipNextToken = true
 	}
 
+	if index != len(tokens)-1 && tokenIsOpType(currentToken, quoteOpType) &&
+		tokens[index+1].TokenType == openBracket && tokens[index+1].Match == "(" {
+		log.Debug("quote operator has an argument")
+		currentToken.Operation.OperationType = quoteArgOpType
+	}
+
 	log.Debug("adding token to the fixed list")
 	postProcessedTokens = append(postProcessedTokens, currentToken)
 

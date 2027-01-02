@@ -162,6 +162,9 @@ var participleYqRules = []*participleYqRule{
 	simpleOp("del", deleteChildOpType),
 
 	assignableOp("style", getStyleOpType, assignStyleOpType),
+	{"DoubleQuote", `(double_?quote|dq)\b`, opTokenWithPrefs(quoteOpType, nil, quotePreferences{style: DoubleQuotedStyle}), 0},
+	{"SingleQuote", `(single_?quote|sq)\b`, opTokenWithPrefs(quoteOpType, nil, quotePreferences{style: SingleQuotedStyle}), 0},
+	{"Unquote", `(unquote|uq)\b`, opTokenWithPrefs(quoteOpType, nil, quotePreferences{}), 0},
 	assignableOp("tag|type", getTagOpType, assignTagOpType),
 	simpleOp("kind", getKindOpType),
 	assignableOp("anchor", getAnchorOpType, assignAnchorOpType),

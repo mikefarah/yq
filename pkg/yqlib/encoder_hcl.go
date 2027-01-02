@@ -531,7 +531,7 @@ func mustEscapeHcl(valueNode *CandidateNode) bool {
 	}
 	if showHclEscapedWarning && valueNode.Value != raw.Value {
 		log.Warningf("HCL output: escaping every ${ and %%{ in %q, as the value in the file had escapes and yq cannot tell which to keep. "+
-			"To write a new template, set style=\"\" on it. Further warnings are suppressed.", valueNode.Value)
+			"To write a new template, use unquote (uq), e.g. .x = uq(\"${var.y}\"). Further warnings are suppressed.", valueNode.Value)
 		showHclEscapedWarning = false
 	}
 	return true

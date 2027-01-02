@@ -24,6 +24,14 @@ func parseStyle(customStyle string) (Style, error) {
 	return 0, nil
 }
 
+func setStyle(node *CandidateNode, style Style) {
+	node.Style = style
+	if style == 0 {
+		// an unquoted expression, however it was written in the file
+		node.RawExpression = &RawExpression{}
+	}
+}
+
 func assignStyleOperator(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {
 
 	log.Debugf("AssignStyleOperator")
@@ -65,11 +73,7 @@ func assignStyleOperator(d *dataTreeNavigator, context Context, expressionNode *
 			}
 		}
 
-		candidate.Style = style
-		if style == 0 {
-			// an unquoted expression, however it was written in the file
-			candidate.RawExpression = &RawExpression{}
-		}
+		setStyle(candidate, style)
 	}
 
 	return context, nil

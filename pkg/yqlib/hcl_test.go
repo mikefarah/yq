@@ -276,6 +276,22 @@ var hclFormatScenarios = []formatScenario{
 		scenarioType: "roundtrip",
 	},
 	{
+		description:    "Editing a value that contains $${",
+		subdescription: "`$${` is plain text and `${` is live. Values you don't change are written back exactly as they were in the file. When you change one, yq has to write it again from the value it read, where both are just `${`. It can't tell which were live, so it makes them all plain text and logs a warning.",
+		input:          `name = "$${id}-${var.x}-app"`,
+		expression:     `.name |= sub("app"; "web")`,
+		expected:       "name = \"$${id}-$${var.x}-web\"\n",
+		scenarioType:   "edit",
+	},
+	{
+		description:    "Choose which parts are live",
+		subdescription: "Write the whole value with `unquote` (`uq`) to have it written exactly as typed.",
+		input:          `name = "$${id}-${var.x}-app"`,
+		expression:     `.name = uq("$${id}-${var.x}-web")`,
+		expected:       "name = \"$${id}-${var.x}-web\"\n",
+		scenarioType:   "edit",
+	},
+	{
 		description:  "Parse HCL: Sample Doc",
 		input:        multipleBlockLabelKeys,
 		expected:     multipleBlockLabelKeysExpectedYaml,
@@ -1016,6 +1032,13 @@ func unquotedExpressionsHclPreferences() HclPreferences {
 	return prefs
 }
 
+// editingHclPreferences are the preferences that yq uses when both the input and output are HCL.
+func editingHclPreferences() HclPreferences {
+	prefs := NewDefaultHclPreferences()
+	prefs.EditingHcl = true
+	return prefs
+}
+
 func testHclScenario(t *testing.T, s formatScenario) {
 	var decoder Decoder
 	encoder := NewHclEncoder(ConfiguredHclPreferences)
@@ -1026,6 +1049,9 @@ func testHclScenario(t *testing.T, s formatScenario) {
 		return
 	case "roundtrip":
 		decoder = NewHclDecoder()
+	case "edit":
+		decoder = NewHclDecoder()
+		encoder = NewHclEncoder(editingHclPreferences())
 	case "roundtrip-unquoted":
 		decoder = NewHclDecoder()
 		encoder = NewHclEncoder(unquotedExpressionsHclPreferences())
@@ -1066,7 +1092,9 @@ func documentHclScenario(_ *testing.T, w *bufio.Writer, i interface{}) {
 	case "", "decode":
 		documentHclDecodeScenario(w, s)
 	case "roundtrip":
-		documentHclRoundTripScenario(w, s)
+		documentHclRoundTripScenario(w, s, NewHclEncoder(ConfiguredHclPreferences))
+	case "edit":
+		documentHclRoundTripScenario(w, s, NewHclEncoder(editingHclPreferences()))
 	case "encode":
 		documentHclEncodeScenario(w, s, "", NewHclEncoder(ConfiguredHclPreferences))
 	case "encode-unquoted":
@@ -1098,7 +1126,7 @@ func documentHclDecodeScenario(w *bufio.Writer, s formatScenario) {
 	writeOrPanic(w, fmt.Sprintf("```yaml\n%v```\n\n", mustProcessFormatScenario(s, NewHclDecoder(), NewYamlEncoder(ConfiguredYamlPreferences))))
 }
 
-func documentHclRoundTripScenario(w *bufio.Writer, s formatScenario) {
+func documentHclRoundTripScenario(w *bufio.Writer, s formatScenario, encoder Encoder) {
 	writeOrPanic(w, fmt.Sprintf("## %v\n", s.description))
 
 	if s.subdescription != "" {
@@ -1117,7 +1145,7 @@ func documentHclRoundTripScenario(w *bufio.Writer, s formatScenario) {
 	writeOrPanic(w, fmt.Sprintf("```bash\nyq%v sample.hcl\n```\n", expression))
 	writeOrPanic(w, "will output\n")
 
-	writeOrPanic(w, fmt.Sprintf("```hcl\n%v```\n\n", mustProcessFormatScenario(s, NewHclDecoder(), NewHclEncoder(ConfiguredHclPreferences))))
+	writeOrPanic(w, fmt.Sprintf("```hcl\n%v```\n\n", mustProcessFormatScenario(s, NewHclDecoder(), encoder)))
 }
 
 func documentHclEncodeScenario(w *bufio.Writer, s formatScenario, flags string, encoder Encoder) {
@@ -1442,6 +1470,9 @@ call = f(
   var.b
 )
 const = true ? "var.x" : ""
+tags = {
+  Name = "web"
+}
 `
 	for _, s := range []struct{ expression, path, expected string }{
 		// replacing code
@@ -1490,6 +1521,31 @@ const = true ? "var.x" : ""
 		{`.size style=""`, "size", `var.small`},
 		{`.name style=""`, "name", `"${var.env}-app"`},
 		{`.note style=""`, "note", `"${id}-app"`},
+		// quote operators write the same as styles
+		{`.list += [unquote("var.b"), dq("test.org")]`, "list", `["x.a", var.a, var.b, "test.org"]`},
+		{`.list += unquote("var.b")`, "list", `["x.a", var.a, var.b]`},
+		{`.list |= map(dq)`, "list", `["x.a", "var.a"]`},
+		{`.tags.Domain = dq("test.org")`, "tags", "{\n  Name = \"web\"\n  Domain = \"test.org\"\n}"},
+		{`.tags += {"Name": uq("var.n"), "Domain": dq("var.x")}`, "tags", "{\n  Name = var.n\n  Domain = \"var.x\"\n}"},
+		{`.size = dq("large")`, "size", `"large"`},
+		{`.size = uq("var.large")`, "size", `var.large`},
+		{`.text = dq("large")`, "text", `"large"`},
+		{`.text = uq("var.large")`, "text", `var.large`},
+		{`.type = uq("string")`, "type", `string`},
+		{`.size |= dq`, "size", `"var.small"`},
+		{`.text = unquote("var.x")`, "text", `var.x`},
+		{`.text |= unquote`, "text", `small`},
+		{`.text = unquote("hello world")`, "text", `"hello world"`},
+		{`.new = unquote("string")`, "new", `string`},
+		{`.name |= unquote`, "name", `"${var.env}-app"`},
+		{`.note |= unquote`, "note", `"${id}-app"`},
+		{`.note = uq("${var.x}-app")`, "note", `"${var.x}-app"`},
+		{`.tags |= dq`, "tags", "{\n  Name = \"web\"\n}"},
+		// and do not change what they read
+		{`.new = unquote(.text)`, "text", `"small"`},
+		{`.new = unquote(.note)`, "note", `"$${id}-app"`},
+		{`.new = dq(.size)`, "size", `var.small`},
+		{`.new = (.list | map(unquote))`, "list", `["x.a", var.a]`},
 	} {
 		t.Run(s.expression, func(t *testing.T) {
 			prefs := NewDefaultHclPreferences()
@@ -1502,6 +1558,63 @@ const = true ? "var.x" : ""
 	}
 }
 
+func TestQuoteOperatorsOnEveryHclValue(t *testing.T) {
+	const input = `# why
+size = var.small
+name = "${var.env}-app"
+note = "$${id}-app"
+count = 5
+list = ["x.a", var.a]
+tags = {
+  Name = "web"
+}
+block "l" {
+  cat = f(var.x)
+}
+`
+	for _, s := range []struct{ expression, expected string }{
+		{`.. |= dq`, `# why
+size = "var.small"
+name = "${var.env}-app"
+note = "$${id}-app"
+count = 5
+list = ["x.a", "var.a"]
+tags = {
+  Name = "web"
+}
+block "l" {
+  cat = "f(var.x)"
+}
+`},
+		{`.. |= uq`, `# why
+size = var.small
+name = "${var.env}-app"
+note = "${id}-app"
+count = 5
+list = [x.a, var.a]
+tags = {
+  Name = web
+}
+block "l" {
+  cat = f(var.x)
+}
+`},
+	} {
+		prefs := NewDefaultHclPreferences()
+		prefs.EditingHcl = true
+		result, err := processFormatScenario(formatScenario{input: input, expression: s.expression}, NewHclDecoder(), NewHclEncoder(prefs))
+		test.AssertResult(t, nil, err)
+		test.AssertResult(t, s.expected, result)
+	}
+}
+
+func TestQuoteOperatorsConvertingToHclWriteText(t *testing.T) {
+	scenario := formatScenario{input: "a: x\n", expression: `.a = unquote("var.b") | .b = [dq("${c}"), uq("f(x)")]`}
+	result, err := processFormatScenario(scenario, NewYamlDecoder(ConfiguredYamlPreferences), NewHclEncoder(NewDefaultHclPreferences()))
+	test.AssertResult(t, nil, err)
+	test.AssertResult(t, "a = \"var.b\"\nb = [\"$${c}\", \"f(x)\"]\n", result)
+}
+
 func TestHclEditingWarnsAboutEscapes(t *testing.T) {
 	showHclEscapedWarning = true
 	defer func() { showHclEscapedWarning = true }()
@@ -1510,7 +1623,7 @@ func TestHclEditingWarnsAboutEscapes(t *testing.T) {
 	for _, s := range []struct {
 		expression string
 		warns      bool
-	}{{".", false}, {`.a = "${c}"`, true}} {
+	}{{".", false}, {`.a = uq("${c}")`, false}, {`.a = "${c}"`, true}} {
 		_, err := processFormatScenario(formatScenario{input: "a = \"$${b}\"\n", expression: s.expression}, NewHclDecoder(), NewHclEncoder(prefs))
 		test.AssertResult(t, nil, err)
 		test.AssertResult(t, !s.warns, showHclEscapedWarning)
