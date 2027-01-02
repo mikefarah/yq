@@ -62,3 +62,24 @@ myArray:
     b: banana yum
 ```
 
+## Update selected array elements
+Use `select` in the first expression to choose which elements to update. Elements that do not match are left unchanged in the output.
+
+Given a sample.yml file of:
+```yaml
+myArray:
+  - a: apple
+  - a: banana
+```
+then
+```bash
+yq 'with(.myArray[] | select(.a == "apple"); .b = .a + " yum")' sample.yml
+```
+will output
+```yaml
+myArray:
+  - a: apple
+    b: apple yum
+  - a: banana
+```
+
