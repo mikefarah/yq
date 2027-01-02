@@ -31,16 +31,15 @@ When editing HCL (HCL input and output, or `-n`), a string is written as what it
 | `.size = "hello world"` | `size = "hello world"` | `size = "hello world"` |
 | `.size = "large"` | `size = large` | `size = "large"` |
 
-- Set `style="double"` to put quotes around a value, e.g. `.size = "large" | .size style="double"`.
+- Use `dq` to put quotes around a value, e.g. `.size = dq("large")`.
 - A new attribute is an expression if it looks like one, e.g. `var.x` or `lower(var.x)`. Single words, numbers and dates
-  are quoted. `example.com` looks like an expression, so set its style.
-- Set `style=""` to write a value without quotes, if it is valid, e.g. to replace text with an expression:
-  `.size = "var.large" | .size style=""`, or to add a keyword: `.type = "string" | .type style=""`.
-- `dq` and `unquote` are [shortcuts](../operators/quote-operators.md) for these styles, e.g.
-  `.domains += [dq("example.com"), unquote("var.b")]`.
-- Do not use `... style=""` on HCL files. It does this to every value, so text such as `"web"` becomes an expression,
-  and escapes are lost. `-P` is ignored for HCL output, with a warning, as it is a shorthand for this.
-  Likewise, `.. |= uq` makes all text expressions, and `.. |= dq` makes expressions text.
+  are quoted. `example.com` looks like an expression, so use `dq("example.com")`.
+- Use `uq` to write a value without quotes, if it is valid, e.g. to replace text with an expression:
+  `.size = uq("var.large")`, or to add a keyword: `.type = uq("string")`.
+- They also work in lists, e.g. `.domains += [dq("example.com"), uq("var.b")]`. See
+  [quote operators](../operators/quote-operators.md).
+- Do not use `.. |= uq` on HCL files. It does this to every value, so text such as `"web"` becomes an expression,
+  and escapes are lost. `-P` is ignored for HCL output, with a warning, as it would have the same effect.
 - `${...}` is live in quotes, and `$${` gives the characters `${`. When a value that has escapes in the file changes,
   every `${` in it is escaped, with a warning, as yq cannot tell which to keep.
 - Escaped text that is added to the end of another string, or put in `"\(...)"`, is no longer escaped. Check the result
