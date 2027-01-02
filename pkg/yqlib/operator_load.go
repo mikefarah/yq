@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -32,18 +33,19 @@ const errPathEscapesMessage = "path escapes from parent"
 //
 // This controls what can be read. It does not hide what exists elsewhere: a name that goes through
 // an outside link or directory and leads back into an allowed directory only loads if that exists.
+// On Windows, it doesn't load if that is on a network path, as those are not looked up.
 func openLoadFile(filename string) (*os.File, error) {
 	if ConfiguredSecurityPreferences.AllowLoadAnyPath {
 		return os.Open(filename) // #nosec G304 -- explicitly allowed by --security-allow-load-any-path
 	}
 
-	realName, err := resolvePath(filename)
+	realName, err := resolveLoadName(filename)
 	if err != nil {
 		realName = ""
 	}
 	var insideErr error
 	var unusable []string
-	for i, dir := range append([]string{"."}, ConfiguredSecurityPreferences.AllowLoadDirs...) {
+	for i, dir := range loadDirs() {
 		if dir == "" {
 			continue
 		}
@@ -75,6 +77,11 @@ func openLoadFile(filename string) (*os.File, error) {
 		return nil, insideErr
 	}
 	return nil, loadRejectedError(unusable)
+}
+
+// loadDirs returns the working directory followed by the AllowLoadDirs.
+func loadDirs() []string {
+	return append([]string{"."}, ConfiguredSecurityPreferences.AllowLoadDirs...)
 }
 
 // loadRejectedError deliberately doesn't say why a file could not be loaded, as that could tell
@@ -154,6 +161,19 @@ func underlyingPathError(err error) error {
 func isPathEscapesError(err error) bool {
 	var pathErr *os.PathError
 	return errors.As(err, &pathErr) && pathErr.Err.Error() == errPathEscapesMessage
+}
+
+// resolveLoadName is resolvePath for the name of a file to load. On Windows it doesn't look up network
+// paths outside the loadDirs.
+func resolveLoadName(filename string) (string, error) {
+	if runtime.GOOS == "windows" {
+		var err error
+		filename, err = followLinksToAllowedPaths(filename, loadDirs(), false)
+		if err != nil {
+			return "", err
+		}
+	}
+	return resolvePath(filename)
 }
 
 // resolvePath returns the absolute path of name with all symbolic links resolved. ".." is

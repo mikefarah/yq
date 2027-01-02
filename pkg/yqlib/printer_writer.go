@@ -195,8 +195,7 @@ func (sp *multiPrintWriter) createLocalFile(name string) (*os.File, error) {
 	// Without the restriction, yq writes to an existing file directly, following symbolic links.
 	couldWriteDirectly := preservePermissions
 	if err == nil && !preservePermissions {
-		_, statErr := os.Stat(name)
-		couldWriteDirectly = statErr == nil
+		couldWriteDirectly = linkTargetMayExist(workingDirectory, name)
 	}
 	var source *os.File
 	if preservePermissions {

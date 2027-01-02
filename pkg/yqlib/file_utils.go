@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 func tryRenameFile(from string, to string) error {
@@ -114,7 +115,7 @@ func relativeToWorkingDirectory(workingDirectory string, name string) (string, e
 		return relative, nil
 	}
 	realWorkingDirectory, wdErr := filepath.EvalSymlinks(workingDirectory)
-	realParent, parentErr := evalSymlinksAllowingMissing(filepath.Dir(name))
+	realParent, parentErr := resolveOutputDirectory(workingDirectory, filepath.Dir(name))
 	if wdErr == nil && parentErr == nil {
 		realRelative, realErr := filepath.Rel(realWorkingDirectory, filepath.Join(realParent, filepath.Base(name)))
 		if realErr == nil && filepath.IsLocal(realRelative) {
@@ -122,6 +123,30 @@ func relativeToWorkingDirectory(workingDirectory string, name string) (string, e
 		}
 	}
 	return relative, err
+}
+
+// resolveOutputDirectory is evalSymlinksAllowingMissing for the directory of an output file. On Windows
+// it doesn't look up network paths outside workingDirectory.
+func resolveOutputDirectory(workingDirectory string, path string) (string, error) {
+	if runtime.GOOS == "windows" {
+		var err error
+		path, err = followLinksToAllowedPaths(path, []string{workingDirectory}, true)
+		if err != nil {
+			return "", err
+		}
+	}
+	return evalSymlinksAllowingMissing(path)
+}
+
+// linkTargetMayExist returns whether the target of the symbolic link name exists. On Windows it doesn't
+// look up network paths outside workingDirectory, and returns true for them.
+func linkTargetMayExist(workingDirectory string, name string) bool {
+	if runtime.GOOS == "windows" {
+		_, err := followLinksToAllowedPaths(name, []string{workingDirectory}, false)
+		return !errors.Is(err, fs.ErrNotExist)
+	}
+	_, err := os.Stat(name)
+	return err == nil
 }
 
 // evalSymlinksAllowingMissing is filepath.EvalSymlinks for a path whose trailing
