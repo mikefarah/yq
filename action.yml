@@ -12,6 +12,6 @@ outputs:
     description: "The complete result from the yq command being run"
 runs:
   using: 'docker'
-  image: 'docker://mikefarah/yq:4-githubaction@sha256:e1b8c865f299ea6b02910a7ddf147d5d431244d4cc116f89c2148c9f53822906'
+  image: 'docker://mikefarah/yq:4-githubaction@sha256:9245d13011886bbc1465b32c8e36c0e3fef9631551ec8673e7fae2d547d9a5b5'
   args:
     - ${{ inputs.cmd }}
