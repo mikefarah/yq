@@ -3,6 +3,7 @@ package yqlib
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -415,6 +416,42 @@ func TestParseInt(t *testing.T) {
 			t.Errorf("Unexpected error for '%s': %v", tt.numberString, err)
 		}
 		test.AssertResultComplexWithContext(t, tt.expectedParsedNumber, actualNumber, tt.numberString)
+	}
+}
+
+func TestParseFloat64(t *testing.T) {
+	type parseFloat64Scenario struct {
+		tag           string
+		value         string
+		expected      float64
+		expectedError bool
+	}
+
+	scenarios := []parseFloat64Scenario{
+		{tag: "!!float", value: "1.5", expected: 1.5},
+		{tag: "!!int", value: "0x10", expected: 16},
+		{tag: "!!int", value: "-0o17", expected: -15},
+		// strconv.ParseFloat reads it first, so it is not limited to the int64 range
+		{tag: "!!int", value: "9223372036854775808", expected: 9223372036854775808},
+		// the integer fallback cannot read these either, so the strconv.ParseFloat error is kept
+		{tag: "!!int", value: "0b101", expectedError: true},
+		{tag: "!!int", value: "0x8000000000000000", expectedError: true},
+		{tag: "!!float", value: "0x10", expectedError: true},
+	}
+
+	for _, tt := range scenarios {
+		actual, err := parseFloat64(&CandidateNode{Kind: ScalarNode, Tag: tt.tag, Value: tt.value})
+		if tt.expectedError {
+			_, floatErr := strconv.ParseFloat(tt.value, 64)
+			if err == nil || err.Error() != floatErr.Error() {
+				t.Errorf("Expected error '%v' for %v %v, got '%v'", floatErr, tt.tag, tt.value, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("Unexpected error for %v %v: %v", tt.tag, tt.value, err)
+		}
+		test.AssertResultComplexWithContext(t, tt.expected, actual, tt.value)
 	}
 }
 
